@@ -1,6 +1,6 @@
 # Agent Orchestra → a simple, self-owned coding-agent app
 
-Status (2026-11-23): **Phases 0-4 are done; Phase 5 is next.** Phases 0-4 were first built in Python (PRs #1-#8), then the whole backend was ported to Go (engine in PR #9, everything else in PR #10) and the Python implementation was removed. **The Python implementation stopped after Phase 4**: Phase 5 (worktrees and review) was never started in Python and is to be built in Go. Live checks: Codex, Claude and Antigravity verified from the terminal (2026-11-21); Codex verified through the Go CLI and Go server, and the browser workspace verified against the Go server with a fake agent (2026-11-23). Still pending: OpenRouter live (needs the owner's key) and Claude/Antigravity through the server. Owner decisions since: backend in Go; browser workspace instead of a native window for now; strict config validation halted; Claude edit = auto mode. See `CHECKPOINT.md`.
+Status (2026-11-29): **Phases 0-4 are done; Phase 5 (worktrees and review) is implemented in Go on branch `claude/phase5-worktrees`, not yet merged; Phase 6 is next.** Earlier status (2026-11-23): Phases 0-4 were first built in Python (PRs #1-#8), then the whole backend was ported to Go (engine in PR #9, everything else in PR #10) and the Python implementation was removed. **The Python implementation stopped after Phase 4**: Phase 5 (worktrees and review) was never started in Python and is to be built in Go. Live checks: Codex, Claude and Antigravity verified from the terminal (2026-11-21); Codex verified through the Go CLI and Go server, and the browser workspace verified against the Go server with a fake agent (2026-11-23). Still pending: OpenRouter live (needs the owner's key) and Claude/Antigravity through the server. Owner decisions since: backend in Go; browser workspace instead of a native window for now; strict config validation halted; Claude edit = auto mode. See `CHECKPOINT.md`.
 
 ## 1. The goal in one paragraph
 
@@ -305,7 +305,7 @@ shortcuts for new session, stop and switch project.
 Check: from a cold start, open a folder, send a prompt, approve an edit, read the diff,
 and switch model, without touching the terminal.
 
-### Phase 5: worktrees and review (3 to 4 days) — NEXT, to be built in Go
+### Phase 5: worktrees and review (3 to 4 days) — IMPLEMENTED in Go (2026-11-29; auto-verify after each turn not done)
 
 - New session option: "isolated". Creates `.orchestra/worktrees/<slug>` on a new branch.
 - The single-writer lock becomes one lock per worktree, so parallel sessions are legal

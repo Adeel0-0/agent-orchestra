@@ -13,6 +13,24 @@ export type Session = {
   title: string;
   status: string;
   backend_session_id: string | null;
+  worktree: string | null;
+};
+export type ReviewState = {
+  isolated: boolean;
+  status: string;
+  verify_command: string | null;
+  branch: string | null;
+  target_branch: string | null;
+  ahead: number | null;
+  dirty: number | null;
+  has_remote: boolean;
+  gh_available: boolean;
+};
+export type VerifyState = {
+  running: boolean;
+  ok: boolean | null;
+  message: string;
+  output: string;
 };
 export type Model = { id: string; name?: string; context_length?: number };
 export type Health = {

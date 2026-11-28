@@ -44,6 +44,7 @@ type leaseLock interface {
 type lease struct {
 	lock  leaseLock
 	owner string
+	dir   string // the .orchestra folder; set for review holds only
 }
 
 type turn struct {
@@ -84,6 +85,11 @@ type Manager struct {
 	permissions map[string]map[string]bool
 	leases      map[string]lease
 	snapRev     map[string]int64
+	holds       map[string][]string // folders held by a running review action, by session
+
+	jobs          sync.WaitGroup // background review jobs (Verify)
+	verifyTimeout time.Duration
+	prCommand     func(cwd string, args ...string) (string, error)
 }
 
 // NewManager creates a session manager over store.
@@ -93,6 +99,7 @@ func NewManager(store *Store, factory Factory) *Manager {
 		players: map[string]players.Player{}, turns: map[string]*turn{},
 		subs: map[string]map[*Subscription]struct{}{}, paths: map[string]string{},
 		permissions: map[string]map[string]bool{}, leases: map[string]lease{}, snapRev: map[string]int64{},
+		holds: map[string][]string{}, verifyTimeout: defaultVerifyTime, prCommand: runGH,
 	}
 }
 
@@ -182,6 +189,9 @@ func (m *Manager) Start(sid string, prompt any) error {
 	if err != nil {
 		return err
 	}
+	if closedStatus(session.Status) {
+		return conflictErr("This session was " + session.Status + "; start a new session")
+	}
 	m.mu.Lock()
 	t := m.turns[sid]
 	m.mu.Unlock()
@@ -202,7 +212,7 @@ func (m *Manager) Start(sid string, prompt any) error {
 	if err := m.checkOverlap(cwd); err != nil {
 		return err
 	}
-	lock, err := bus.NewLockManager(filepath.Join(cwd, ".orchestra"))
+	lock, err := openRuntimeLock(cwd)
 	if err != nil {
 		return err
 	}
@@ -259,6 +269,13 @@ func (m *Manager) checkOverlap(cwd string) error {
 	for _, path := range m.paths {
 		if overlaps(cwd, path) {
 			return conflictErr("Another session is running in this project or an overlapping folder")
+		}
+	}
+	for _, folders := range m.holds {
+		for _, path := range folders {
+			if overlaps(cwd, path) {
+				return conflictErr("A review action (commit, merge, verify...) is running in this folder")
+			}
 		}
 	}
 	return nil

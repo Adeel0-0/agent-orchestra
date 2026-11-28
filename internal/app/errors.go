@@ -48,7 +48,10 @@ func statusFor(err error) (int, bool) {
 	var nf *NotFoundError
 	var conflict *ConflictError
 	var req *RequestError
+	var git *gitError
 	switch {
+	case errors.As(err, &git):
+		return 409, true // a repository state the user can fix, shown as git said it
 	case errors.As(err, &tooLarge):
 		return 413, true
 	case errors.As(err, &nf):

@@ -402,6 +402,12 @@ func (s *Store) knownPlayer(id string) bool {
 // and baseCommit are any so JSON values are validated here with the Python messages;
 // model and title may be nil (title nil means "New session").
 func (s *Store) CreateSession(pid string, player, mdl, permission, title any, baseCommit *string) (Session, error) {
+	return s.CreateSessionIn(pid, player, mdl, permission, title, baseCommit, nil)
+}
+
+// CreateSessionIn is CreateSession for a session that works in worktree (an isolated
+// session's own git worktree) instead of the project folder; nil means the project.
+func (s *Store) CreateSessionIn(pid string, player, mdl, permission, title any, baseCommit, worktree *string) (Session, error) {
 	if _, err := s.Project(pid); err != nil {
 		return Session{}, err
 	}
@@ -434,7 +440,7 @@ func (s *Store) CreateSession(pid string, player, mdl, permission, title any, ba
 	sid, now := model.RandomHex(16), model.Now()
 	err := s.tx(func(tx *sql.Tx) error {
 		_, err := tx.Exec("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-			sid, pid, playerID, modelValue, t, nil, nil, "idle", now, now, perm, baseCommit)
+			sid, pid, playerID, modelValue, t, worktree, nil, "idle", now, now, perm, baseCommit)
 		return err
 	})
 	if err != nil {

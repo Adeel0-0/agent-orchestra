@@ -254,6 +254,10 @@ func (a *App) sessionRoute(w http.ResponseWriter, r *http.Request, sid string, r
 		if methodAllowed(w, r, http.MethodPost) {
 			a.serve(w, r, func(w http.ResponseWriter, r *http.Request) error { return a.cancel(w, r, sid) })
 		}
+	case len(rest) == 1 && rest[0] == "review":
+		if methodAllowed(w, r, http.MethodGet, http.MethodPost) {
+			a.serve(w, r, func(w http.ResponseWriter, r *http.Request) error { return a.review(w, r, sid) })
+		}
 	case len(rest) == 1 && rest[0] == "diff":
 		if methodAllowed(w, r, http.MethodGet) {
 			a.serve(w, r, func(w http.ResponseWriter, r *http.Request) error { return a.diff(w, r, sid) })
@@ -348,7 +352,7 @@ func (a *App) sessions(w http.ResponseWriter, r *http.Request, pid string) error
 		writeJSON(w, 200, list)
 		return nil
 	}
-	data, err := readBody(r, []string{"player", "model", "permission", "title"}, maxBodyBytes)
+	data, err := readBody(r, []string{"player", "model", "permission", "title", "isolated"}, maxBodyBytes)
 	if err != nil {
 		return err
 	}
@@ -369,13 +373,69 @@ func (a *App) sessions(w http.ResponseWriter, r *http.Request, pid string) error
 		b := pyStrip(*head)
 		base = &b
 	}
-	session, err := a.Store.CreateSession(pid, valueOr(data, "player", defaults.Get("default_player")),
-		data["model"], valueOr(data, "permission", defaults.Get("permission")),
-		valueOr(data, "title", "New session"), base)
+	isolated, ok := valueOr(data, "isolated", false).(bool)
+	if !ok {
+		return requestErr("isolated must be true or false")
+	}
+	player, perm := valueOr(data, "player", defaults.Get("default_player")), valueOr(data, "permission", defaults.Get("permission"))
+	title := valueOr(data, "title", "New session")
+	var session Session
+	if isolated {
+		if base == nil {
+			return requestErr("Isolated sessions need a git project with at least one commit")
+		}
+		session, err = a.Manager.CreateIsolatedSession(pid, player, data["model"], perm, title, *base)
+	} else {
+		session, err = a.Store.CreateSession(pid, player, data["model"], perm, title, base)
+	}
 	if err != nil {
 		return err
 	}
 	writeJSON(w, 201, session)
+	return nil
+}
+
+// review is GET (what the review buttons can do) and POST {action, ...} for
+// commit, discard, merge, pr and verify on one session.
+func (a *App) review(w http.ResponseWriter, r *http.Request, sid string) error {
+	if r.Method != http.MethodPost {
+		state, err := a.Manager.ReviewState(sid)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, state)
+		return nil
+	}
+	data, err := readBody(r, []string{"action", "message", "confirm", "title", "body"}, maxBodyBytes)
+	if err != nil {
+		return err
+	}
+	var result map[string]any
+	switch data["action"] {
+	case "commit":
+		result, err = a.Manager.Commit(sid, data["message"])
+	case "discard":
+		err = a.Manager.Discard(sid, data["confirm"])
+	case "merge":
+		result, err = a.Manager.Merge(sid)
+	case "pr":
+		result, err = a.Manager.OpenPR(sid, data["title"], data["body"])
+	case "verify":
+		if err = a.Manager.Verify(sid); err == nil {
+			writeJSON(w, 202, map[string]any{"status": "verifying"})
+			return nil
+		}
+	default:
+		return requestErr("action must be commit, discard, merge, pr or verify")
+	}
+	if err != nil {
+		return err
+	}
+	if result == nil {
+		result = map[string]any{}
+	}
+	result["ok"] = true
+	writeJSON(w, 200, result)
 	return nil
 }
 
@@ -527,15 +587,34 @@ func (a *App) diff(w http.ResponseWriter, r *http.Request, sid string) error {
 		writeJSON(w, 200, orderedObject{{"base_commit", nil}, {"diff", ""}, {"untracked", []string{}}, {"truncated", false}})
 		return nil
 	}
+	if closedStatus(session.Status) {
+		// The worktree is gone; its changes now live in the project (merged) or nowhere.
+		writeJSON(w, 200, orderedObject{{"base_commit", *session.BaseCommit}, {"diff", ""}, {"untracked", []string{}}, {"truncated", false}})
+		return nil
+	}
 	cwd, err := a.Manager.folderOf(session)
 	if err != nil {
 		return err
 	}
-	output, truncated, err := gitRead(cwd, gitOutputLimit, "diff", "--no-ext-diff", "--no-textconv", *session.BaseCommit, "--")
+	// An isolated session's worktree is agent-controlled: name its repository
+	// explicitly instead of following its .git file (see sessionRepo).
+	var pin []string
+	if session.Worktree != nil && *session.Worktree != "" {
+		project, err := a.Store.Project(session.ProjectID)
+		if err != nil {
+			return err
+		}
+		repo, err := openSessionRepo(project.Path, cwd)
+		if err != nil {
+			return err
+		}
+		pin = repo.args()
+	}
+	output, truncated, err := gitRead(cwd, gitOutputLimit, append(pin, "diff", "--no-ext-diff", "--no-textconv", *session.BaseCommit, "--")...)
 	if err != nil {
 		return err
 	}
-	untracked, more, err := gitRead(cwd, gitOutputLimit, "ls-files", "--others", "--exclude-standard", "-z")
+	untracked, more, err := gitRead(cwd, gitOutputLimit, append(pin, "ls-files", "--others", "--exclude-standard", "-z")...)
 	if err != nil {
 		return err
 	}

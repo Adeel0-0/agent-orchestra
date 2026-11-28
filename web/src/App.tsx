@@ -25,11 +25,19 @@ import {
   ChevronDown,
 } from "lucide-react";
 import type { Api } from "./api";
-import type { Project, Session, Health, Settings, DiffResult } from "./types";
+import type {
+  Project,
+  Session,
+  Health,
+  Settings,
+  DiffResult,
+  ReviewState,
+} from "./types";
 import { useSessionEvents, useTheme } from "./hooks";
-import { activity } from "./timeline";
+import { activity, latestVerify } from "./timeline";
 import { Transcript } from "./Transcript";
 import { DiffPane } from "./DiffPane";
+import { ReviewBar } from "./ReviewBar";
 
 const AGENTS = [
   { id: "codex", name: "Codex" },
@@ -49,6 +57,8 @@ const statusName = (status: string) =>
     cleanup_failed: "Needs attention",
     error: "Error",
     cancelling: "Stopping",
+    merged: "Merged",
+    discarded: "Discarded",
   })[status] ?? status;
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
@@ -127,8 +137,10 @@ export function App({ api }: { api: Api }) {
     [sessionAgent, setSessionAgent] = useState("codex"),
     [sessionModel, setSessionModel] = useState(""),
     [permission, setPermission] = useState("edit"),
+    [isolated, setIsolated] = useState(false),
     [modalBusy, setModalBusy] = useState(false);
   const [diff, setDiff] = useState<DiffResult | null>(null),
+    [review, setReview] = useState<ReviewState | null>(null),
     [showDiff, setShowDiff] = useState(innerWidth >= 1150),
     [showNav, setShowNav] = useState(innerWidth >= 760),
     [filter, setFilter] = useState("");
@@ -277,11 +289,60 @@ export function App({ api }: { api: Api }) {
     setDiff(null);
     void refreshDiff();
   }, [refreshDiff]);
+  const refreshReview = useCallback(async () => {
+    if (!sessionId) return;
+    const scope = viewScope.current;
+    if (scope.key !== JSON.stringify([projectId, sessionId])) return;
+    try {
+      const result = await api.request<ReviewState>(
+        `/api/sessions/${sessionId}/review`,
+      );
+      if (viewScope.current === scope) setReview(result);
+    } catch {
+      if (viewScope.current === scope) setReview(null);
+    }
+  }, [api, projectId, sessionId]);
+  useEffect(() => {
+    setReview(null);
+    void refreshReview();
+  }, [refreshReview]);
   const settled = () => {
     void refreshSessions().catch((e) => setError(message(e)));
     void refreshDiff();
+    void refreshReview();
   };
   const { events, connection } = useSessionEvents(api, sessionId, settled);
+  const lastType = events.at(-1)?.type ?? "";
+  useEffect(() => {
+    // Review and verify events change branch, diff and badge state.
+    if (lastType.startsWith("review.") || lastType === "verify.result") {
+      void refreshReview();
+      void refreshDiff();
+      void refreshSessions().catch(() => undefined);
+    }
+  }, [lastType, events.length, refreshReview, refreshDiff, refreshSessions]);
+  const verify = latestVerify(events);
+  async function act(
+    action: string,
+    extra: Record<string, unknown> = {},
+  ): Promise<boolean> {
+    if (!sessionId) return false;
+    setError("");
+    try {
+      await api.request(`/api/sessions/${sessionId}/review`, "POST", {
+        action,
+        ...extra,
+      });
+      return true;
+    } catch (e) {
+      setError(message(e));
+      return false;
+    } finally {
+      void refreshReview();
+      void refreshDiff();
+      void refreshSessions().catch(() => undefined);
+    }
+  }
   useEffect(() => {
     if ((events.at(-1)?.seq ?? 0) > submittedSeq.current) setStarting(false);
   }, [events]);
@@ -338,12 +399,14 @@ export function App({ api }: { api: Api }) {
     setSessionAgent(agent || settings.default_player);
     setSessionModel(model);
     setPermission(settings.permission);
+    setIsolated(false);
     setDialog("session");
   }
   async function createSession(
     chosenAgent: string,
     chosenModel: string,
     chosenPermission: string,
+    chosenIsolated = false,
   ): Promise<Session> {
     if (!projectId) throw new Error("Open a project first.");
     if (chosenAgent === "openrouter" && !chosenModel.trim())
@@ -356,6 +419,7 @@ export function App({ api }: { api: Api }) {
         player: chosenAgent,
         model: chosenModel.trim() || null,
         permission: chosenPermission,
+        ...(chosenIsolated ? { isolated: true } : {}),
       },
     );
     if (viewScope.current !== scope)
@@ -378,11 +442,14 @@ export function App({ api }: { api: Api }) {
     let active = session;
     const scope = projectScope.current;
     try {
-      if (!active || changedBackend)
+      const closed =
+        active?.status === "merged" || active?.status === "discarded";
+      if (!active || changedBackend || closed)
         active = await createSession(
           agent,
           model,
           session?.permission ?? settings.permission,
+          Boolean(active?.worktree),
         );
       if (projectScope.current !== scope) return;
       submittedSeq.current =
@@ -821,9 +888,14 @@ export function App({ api }: { api: Api }) {
       </main>
       <DiffPane
         diff={diff}
-        refresh={() => void refreshDiff()}
+        refresh={() => {
+          void refreshDiff();
+          void refreshReview();
+        }}
         close={() => setShowDiff(false)}
-      />
+      >
+        <ReviewBar review={review} verify={verify} busy={busy} act={act} />
+      </DiffPane>
       {dialog === "folder" && (
         <Dialog
           title="Open a project"
@@ -878,7 +950,12 @@ export function App({ api }: { api: Api }) {
               event.preventDefault();
               setModalBusy(true);
               try {
-                await createSession(sessionAgent, sessionModel, permission);
+                await createSession(
+                  sessionAgent,
+                  sessionModel,
+                  permission,
+                  isolated,
+                );
                 setDialog(null);
                 composer.current?.focus();
               } catch (e) {
@@ -942,6 +1019,20 @@ export function App({ api }: { api: Api }) {
               CLI agents use their own sandbox. OpenRouter asks for each command
               in edit mode. Full access allows commands without a prompt.
             </p>
+            <label className="check-field">
+              <input
+                type="checkbox"
+                checked={isolated}
+                onChange={(event) => setIsolated(event.target.checked)}
+              />
+              <span>
+                <strong>Isolated copy</strong>
+                <small>
+                  Work on a new Git branch in a separate folder, then commit,
+                  merge or open a pull request. Needs a Git project.
+                </small>
+              </span>
+            </label>
             <div className="dialog-actions">
               <button
                 type="button"

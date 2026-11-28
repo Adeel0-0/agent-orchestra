@@ -1,7 +1,15 @@
 import { test, expect, type WebSocketRoute } from "@playwright/test";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { resolve } from "node:path";
-let child: ChildProcessWithoutNullStreams, url: string;
+import {
+  execFileSync,
+  spawn,
+  type ChildProcessWithoutNullStreams,
+} from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+let child: ChildProcessWithoutNullStreams,
+  url: string,
+  reviewUrl: string,
+  project: string;
 const fixtureErrors: string[] = [];
 test.beforeAll(async () => {
   test.setTimeout(180000); // first `go run` compiles the fixture server
@@ -11,7 +19,11 @@ test.beforeAll(async () => {
     env: process.env,
     stdio: "pipe",
   });
-  url = await new Promise<string>((yes, no) => {
+  const ready = await new Promise<{
+    url: string;
+    review_url: string;
+    project: string;
+  }>((yes, no) => {
     let output = "";
     const timer = setTimeout(
       () => no(new Error("Fixture server timed out")),
@@ -22,7 +34,7 @@ test.beforeAll(async () => {
       const match = output.match(/ORCHESTRA_E2E_READY (.+)\r?\n/);
       if (match) {
         clearTimeout(timer);
-        yes(JSON.parse(match[1]).url);
+        yes(JSON.parse(match[1]));
       }
     });
     child.stderr.on("data", (chunk) => fixtureErrors.push(String(chunk)));
@@ -31,6 +43,7 @@ test.beforeAll(async () => {
       no(new Error(`Fixture exited ${code}`));
     });
   });
+  ({ url, review_url: reviewUrl, project } = ready);
 });
 test.afterAll(async () => {
   if (child && !child.killed) {
@@ -208,4 +221,72 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
   expect(browserErrors).toEqual([]);
   await page.close();
   await Promise.all(servers.map((server) => server.close()));
+});
+
+test("isolated session: approve an edit, commit, verify state and merge back", async ({
+  page,
+}) => {
+  const browserErrors: string[] = [];
+  page.on("pageerror", (error) => browserErrors.push(error.message));
+  // git may check files out with CRLF (core.autocrlf); compare text only.
+  const greeting = () =>
+    readFileSync(join(project, "greeting.py"), "utf8").replaceAll("\r", "");
+  // The first test left its edit uncommitted in the project; start clean.
+  execFileSync("git", ["-C", project, "checkout", "--", "greeting.py"]);
+  await page.goto(reviewUrl);
+  // The project opened by the first test is remembered and selected again.
+  await expect(
+    page.getByText("Sample project", { exact: true }).first(),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "New session", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Session agent").selectOption("codex");
+  await page.getByRole("checkbox", { name: /Isolated copy/ }).check();
+  await page.getByRole("button", { name: "Create session" }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  const review = page.getByRole("region", { name: "Review" });
+  await expect(review.getByText(/^orchestra\//)).toBeVisible();
+  await page
+    .getByRole("textbox", { name: "Message" })
+    .fill("Change the greeting in isolation");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await page.getByRole("button", { name: "Allow edit" }).click();
+  await expect(
+    page.getByText("The file now prints", { exact: false }).last(),
+  ).toBeVisible();
+  // The agent worked in its own folder: the project is untouched.
+  expect(greeting()).toBe('print("hello")\n');
+  await expect(
+    review.getByText("1 uncommitted · 0 commits ahead"),
+  ).toBeVisible();
+  await expect(review.getByRole("button", { name: "Merge" })).toBeDisabled();
+  await review.getByRole("button", { name: "Commit" }).click();
+  await review.getByLabel("Commit message").fill("Say goodbye");
+  await review
+    .getByRole("button", { name: "Commit", exact: true })
+    .last()
+    .click();
+  await expect(
+    review.getByText("0 uncommitted · 1 commit ahead"),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Committed [0-9a-f]+: Say goodbye/),
+  ).toBeVisible();
+  await review.getByRole("button", { name: "Merge" }).click();
+  await expect(review.getByRole("alert")).toContainText("Merge orchestra/");
+  await review
+    .getByRole("alert")
+    .getByRole("button", { name: "Merge" })
+    .click();
+  await expect(review.getByText(/This session was merged/)).toBeVisible();
+  await expect(page.getByText("Git diff is unavailable")).toHaveCount(0);
+  expect(greeting()).toBe('print("goodbye")\n');
+  await page.screenshot({
+    path: "test-results/review-merged.png",
+    fullPage: true,
+  });
+  expect(browserErrors).toEqual([]);
+  await page.close();
 });

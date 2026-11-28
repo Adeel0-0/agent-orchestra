@@ -1,0 +1,525 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Adeel0-0/agent-orchestra/internal/bus"
+	"github.com/Adeel0-0/agent-orchestra/internal/config"
+	"github.com/Adeel0-0/agent-orchestra/internal/runner"
+)
+
+// Phase 5: isolated sessions and the review actions on them.
+//
+// Every action holds the folders it touches the way a turn does: no turn can start
+// there while the action runs, the action refuses to start while a turn runs, and the
+// folder's engine writer lock is taken so outside agents are kept out too. Git never
+// trusts files inside a worktree (see sessionRepo in worktree.go).
+
+const (
+	statusMerged      = "merged"
+	statusDiscarded   = "discarded"
+	reviewLease       = 900 // seconds: covers a merge's git calls at their 2-minute timeouts
+	defaultVerifyTime = 10 * time.Minute
+	verifyOutputBytes = 8 * 1024
+	maxCommitMessage  = 5000
+	maxPRText         = 20000
+	ghTimeout         = 90 * time.Second
+)
+
+// closedStatus reports whether a session's worktree is gone for good.
+func closedStatus(status string) bool { return status == statusMerged || status == statusDiscarded }
+
+// CreateIsolatedSession creates a session that works in its own git worktree on a new
+// branch, starting from base (the project's HEAD).
+func (m *Manager) CreateIsolatedSession(pid string, player, mdl, permission, title any, base string) (Session, error) {
+	project, err := m.store.Project(pid)
+	if err != nil {
+		return Session{}, err
+	}
+	if base == "" {
+		return Session{}, requestErr("Isolated sessions need a git project with at least one commit")
+	}
+	path, branch, err := createWorktree(project.Path, m.store.Root(), pid, base)
+	if err != nil {
+		return Session{}, err
+	}
+	session, err := m.store.CreateSessionIn(pid, player, mdl, permission, title, &base, &path)
+	if err != nil {
+		if rmErr := removeWorktree(project.Path, worktreeRoot(m.store.Root()), path, branch, true, false); rmErr != nil {
+			log.Printf("orchestra app: removing unused worktree %s: %v", path, rmErr)
+		}
+		return Session{}, err
+	}
+	return session, nil
+}
+
+// hold reserves folders for one review action of sid. The returned function releases
+// them. It fails while a turn or another action of the session runs, or while
+// anything else holds one of the folders.
+func (m *Manager) hold(sid string, leaseSeconds int, folders ...string) (func(), error) {
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+	m.mu.Lock()
+	closed, t, busy := m.closed, m.turns[sid], m.holds[sid] != nil
+	m.mu.Unlock()
+	if closed {
+		return nil, conflictErr("Session manager is shutting down")
+	}
+	if t != nil && t.running() {
+		return nil, conflictErr("Wait for the running turn to finish, or stop it first")
+	}
+	if busy {
+		return nil, conflictErr("Another review action is already running in this session")
+	}
+	owner := "review-" + sid + "-" + m.launch
+	var leases []lease
+	releaseAll := func() {
+		for _, ls := range leases {
+			if _, err := os.Stat(ls.dir); err != nil {
+				continue // the folder was deleted with the worktree (discard, merge)
+			}
+			if _, err := ls.lock.Release(ls.owner, false); err != nil {
+				log.Printf("orchestra app: writer lock release failed for session %s: %v", sid, err)
+			}
+		}
+	}
+	for _, folder := range folders {
+		if err := m.checkOverlap(folder); err != nil {
+			releaseAll()
+			return nil, err
+		}
+		lock, err := openRuntimeLock(folder)
+		if err != nil {
+			releaseAll()
+			return nil, err
+		}
+		ok, err := lock.Acquire(sid, owner, "local app review", leaseSeconds, false)
+		if err != nil || !ok {
+			releaseAll()
+			if err == nil {
+				err = conflictErr("The folder's writer lock is held by another agent")
+			}
+			return nil, err
+		}
+		leases = append(leases, lease{lock: lock, owner: owner, dir: filepath.Join(folder, ".orchestra")})
+	}
+	m.mu.Lock()
+	m.holds[sid] = folders
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		delete(m.holds, sid)
+		m.mu.Unlock()
+		releaseAll()
+	}, nil
+}
+
+// openRuntimeLock opens folder's engine writer lock and makes sure the .orchestra
+// runtime folder ignores itself, so lock files never show up as untracked changes in
+// the user's repository or in commits. A .orchestra that is a link (which an agent
+// could plant to redirect lock writes elsewhere) is refused.
+func openRuntimeLock(folder string) (*bus.LockManager, error) {
+	dir := filepath.Join(folder, ".orchestra")
+	if info, err := os.Lstat(dir); err == nil &&
+		(info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !info.IsDir()) {
+		return nil, conflictErr("The folder's .orchestra entry is not a plain folder; remove it and try again")
+	}
+	lock, err := bus.NewLockManager(dir)
+	if err != nil {
+		return nil, err
+	}
+	ignore := filepath.Join(dir, ".gitignore")
+	if _, err := os.Lstat(ignore); errors.Is(err, os.ErrNotExist) {
+		if err := os.WriteFile(ignore, []byte(runtimeIgnore), 0o644); err != nil {
+			log.Printf("orchestra app: could not write %s: %v", ignore, err)
+		}
+	}
+	return lock, nil
+}
+
+// isolated loads a session that has a live worktree, plus its project folder.
+func (m *Manager) isolated(sid string) (Session, string, error) {
+	session, err := m.store.Session(sid)
+	if err != nil {
+		return session, "", err
+	}
+	if session.Worktree == nil || *session.Worktree == "" {
+		return session, "", requestErr("Review actions need an isolated session")
+	}
+	if closedStatus(session.Status) {
+		return session, "", conflictErr("This session was already " + session.Status)
+	}
+	project, err := m.store.Project(session.ProjectID)
+	if err != nil {
+		return session, "", err
+	}
+	if _, err := os.Stat(*session.Worktree); err != nil {
+		return session, "", requestErr("The session's worktree folder is missing")
+	}
+	return session, project.Path, nil
+}
+
+// repoFor opens an isolated session's worktree and checks it is still on its branch.
+func repoFor(session Session, project string) (*sessionRepo, error) {
+	repo, err := openSessionRepo(project, *session.Worktree)
+	if err != nil {
+		return nil, err
+	}
+	return repo, repo.onBranch()
+}
+
+// ReviewState describes what the review buttons can do right now.
+func (m *Manager) ReviewState(sid string) (map[string]any, error) {
+	session, err := m.store.Session(sid)
+	if err != nil {
+		return nil, err
+	}
+	project, err := m.store.Project(session.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	cfg, _ := config.Load(project.Path)
+	state := map[string]any{
+		"isolated": session.Worktree != nil && *session.Worktree != "", "status": session.Status,
+		"verify_command": cfg.Pipeline.VerifyCommand, "branch": nil, "target_branch": nil,
+		"ahead": nil, "dirty": nil, "has_remote": false, "gh_available": false, "problem": nil,
+	}
+	if !state["isolated"].(bool) || closedStatus(session.Status) {
+		return state, nil
+	}
+	repo, err := repoFor(session, project.Path)
+	if repo != nil {
+		state["branch"] = repo.branch
+	}
+	if err != nil {
+		state["problem"] = err.Error()
+		return state, nil
+	}
+	pgit := projectGit(project.Path)
+	if target, err := currentBranch(pgit); err == nil && target != "HEAD" {
+		state["target_branch"] = target
+		if n, err := aheadCount(pgit, target, repo.branch); err == nil {
+			state["ahead"] = n
+		}
+	}
+	if changed, err := changedPaths(repo.git); err == nil {
+		state["dirty"] = len(changed)
+	}
+	_, remoteErr := pgit(gitTimeout, "remote", "get-url", "--end-of-options", remoteName(cfg))
+	state["has_remote"] = remoteErr == nil
+	_, ghErr := exec.LookPath("gh")
+	state["gh_available"] = ghErr == nil
+	return state, nil
+}
+
+func remoteName(cfg config.Config) string {
+	if cfg.Git.Remote != "" {
+		return cfg.Git.Remote
+	}
+	return "origin"
+}
+
+// Commit stages everything the session changed (except .orchestra/) and commits it
+// on the session branch.
+func (m *Manager) Commit(sid string, message any) (map[string]any, error) {
+	msg, ok := message.(string)
+	if !ok || pyStrip(msg) == "" || len(msg) > maxCommitMessage {
+		return nil, requestErr("message must contain 1 to 5000 characters")
+	}
+	session, project, err := m.isolated(sid)
+	if err != nil {
+		return nil, err
+	}
+	release, err := m.hold(sid, reviewLease, *session.Worktree)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	repo, err := repoFor(session, project)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := repo.git(gitWriteTimeout, "add", "-A", "--", ".", ":(exclude).orchestra"); err != nil {
+		return nil, conflictErr("Staging failed: " + err.Error())
+	}
+	staged, err := repo.git(gitTimeout, "diff", "--cached", "--name-only", "-z")
+	if err != nil {
+		return nil, err
+	}
+	if strings.Trim(staged, "\x00") == "" {
+		return nil, conflictErr("Nothing to commit: the session has no changes")
+	}
+	// A git repository the agent created inside its worktree would be committed as a
+	// submodule, and later git commands could run under that repository's config.
+	raw, err := repo.git(gitTimeout, "diff", "--cached", "--raw", "--no-abbrev")
+	if err != nil {
+		return nil, err
+	}
+	var nested []string
+	for _, line := range strings.Split(raw, "\n") {
+		if fields := strings.Fields(line); len(fields) >= 6 && (fields[0] == ":160000" || fields[1] == "160000") {
+			nested = append(nested, fields[len(fields)-1])
+		}
+	}
+	if len(nested) > 0 {
+		repo.git(gitWriteTimeout, "reset", "-q")
+		return nil, conflictErr("The session contains a nested git repository (" + strings.Join(nested, ", ") +
+			"); delete its .git folder, or move it out of the session, before committing")
+	}
+	if _, err := repo.git(gitWriteTimeout, "commit", "-q", "-m", msg); err != nil {
+		return nil, conflictErr("Commit failed: " + err.Error())
+	}
+	head, err := repo.git(gitTimeout, "rev-parse", "--short", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	commit := strings.TrimSpace(head)
+	m.publishQuiet(sid, map[string]any{"type": "review.committed", "commit": commit,
+		"message": "Committed " + commit + ": " + firstLine(pyStrip(msg))})
+	return map[string]any{"commit": commit}, nil
+}
+
+// Discard deletes the session's worktree, its uncommitted work and its branch. It
+// works even when the worktree was damaged, and only ever deletes the branch
+// Orchestra created for the session.
+func (m *Manager) Discard(sid string, confirm any) error {
+	if confirm != true {
+		return requestErr("Discarding deletes the session's work; repeat with confirm=true")
+	}
+	session, project, err := m.isolated(sid)
+	if err != nil {
+		return err
+	}
+	wt := *session.Worktree
+	release, err := m.hold(sid, reviewLease, wt)
+	if err != nil {
+		return err
+	}
+	defer release() // releasing a lock whose folder is gone is a no-op
+	branch := branchPrefix + filepath.Base(wt)
+	_, linkErr := openSessionRepo(project, wt)
+	damaged := errors.Is(linkErr, errForgedLink)
+	if err := removeWorktree(project, worktreeRoot(m.store.Root()), wt, branch, true, damaged); err != nil {
+		return conflictErr("Could not fully remove the worktree: " + err.Error())
+	}
+	if err := m.store.UpdateSession(sid, map[string]any{"status": statusDiscarded}); err != nil {
+		return err
+	}
+	m.publishQuiet(sid, map[string]any{"type": "review.discarded", "message": "Session discarded: worktree and branch deleted."})
+	return nil
+}
+
+// mergeArgs is the git command that brings the session branch into the project's
+// current branch. --no-ff keeps one merge commit per session, so a session can be
+// found and reverted as a unit.
+func mergeArgs(branch, message string) []string {
+	return []string{"merge", "--no-ff", "--no-edit", "-m", message, "--end-of-options", "refs/heads/" + branch}
+}
+
+// Merge merges the session branch into the project's current branch, then removes
+// the worktree and branch. A conflict aborts the merge and changes nothing.
+func (m *Manager) Merge(sid string) (map[string]any, error) {
+	session, project, err := m.isolated(sid)
+	if err != nil {
+		return nil, err
+	}
+	wt := *session.Worktree
+	release, err := m.hold(sid, reviewLease, wt, project)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	repo, err := repoFor(session, project)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(msg string) (map[string]any, error) { return nil, conflictErr(msg) }
+	if changed, err := changedPaths(repo.git); err != nil || len(changed) > 0 {
+		return fail("Commit or discard the session's uncommitted changes before merging")
+	}
+	pgit := projectGit(project)
+	target, err := currentBranch(pgit)
+	if err != nil || target == "HEAD" {
+		return fail("The project has no checked-out branch to merge into")
+	}
+	if changed, err := changedPaths(pgit); err != nil || len(changed) > 0 {
+		return fail("The project folder has uncommitted changes; commit or stash them before merging")
+	}
+	if n, err := aheadCount(pgit, target, repo.branch); err != nil || n == 0 {
+		return fail("Nothing to merge: the session branch has no new commits")
+	}
+	msg := fmt.Sprintf("Merge %s: %s", repo.branch, session.Title)
+	if _, err := pgit(gitWriteTimeout, mergeArgs(repo.branch, msg)...); err != nil {
+		reason := err.Error()
+		pgit(gitWriteTimeout, "merge", "--abort")
+		return fail("Merge stopped with a conflict, nothing was changed: " + reason)
+	}
+	head, _ := pgit(gitTimeout, "rev-parse", "--short", "HEAD")
+	result := map[string]any{"commit": strings.TrimSpace(head), "target_branch": target}
+	note := fmt.Sprintf("Merged %s into %s.", repo.branch, target)
+	if err := removeWorktree(project, worktreeRoot(m.store.Root()), wt, repo.branch, false, false); err != nil {
+		note += " Cleanup left something behind: " + err.Error()
+	}
+	if err := m.store.UpdateSession(sid, map[string]any{"status": statusMerged}); err != nil {
+		return nil, err
+	}
+	m.publishQuiet(sid, map[string]any{"type": "review.merged", "commit": result["commit"],
+		"target_branch": target, "message": note})
+	return result, nil
+}
+
+// OpenPR pushes the session branch and opens a pull request with the GitHub CLI.
+// Both run in the project folder, whose remote and credentials belong to the user;
+// nothing in the worktree decides where the branch is pushed.
+func (m *Manager) OpenPR(sid string, title, body any) (map[string]any, error) {
+	session, project, err := m.isolated(sid)
+	if err != nil {
+		return nil, err
+	}
+	prTitle, ok := optionalText(title, session.Title)
+	if !ok {
+		return nil, requestErr("title must contain 1 to 20000 characters")
+	}
+	prBody, ok := optionalText(body, "Opened from an Agent Orchestra session.")
+	if !ok {
+		return nil, requestErr("body must contain 1 to 20000 characters")
+	}
+	release, err := m.hold(sid, reviewLease, *session.Worktree)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	repo, err := repoFor(session, project)
+	if err != nil {
+		return nil, err
+	}
+	cfg, _ := config.Load(project)
+	remote := remoteName(cfg)
+	pgit := projectGit(project)
+	if _, err := pgit(gitTimeout, "remote", "get-url", "--end-of-options", remote); err != nil {
+		return nil, conflictErr("The project has no '" + remote + "' remote to push to")
+	}
+	if changed, err := changedPaths(repo.git); err != nil || len(changed) > 0 {
+		return nil, conflictErr("Commit or discard the session's uncommitted changes before opening a pull request")
+	}
+	target, err := currentBranch(pgit)
+	if err != nil || target == "HEAD" {
+		return nil, conflictErr("The project has no checked-out branch to target")
+	}
+	if n, err := aheadCount(pgit, target, repo.branch); err != nil || n == 0 {
+		return nil, conflictErr("Nothing to propose: the session branch has no new commits")
+	}
+	ref := "refs/heads/" + repo.branch
+	if _, err := pgit(gitWriteTimeout, "push", "--end-of-options", remote, ref+":"+ref); err != nil {
+		return nil, conflictErr("Push failed: " + err.Error())
+	}
+	out, err := m.prCommand(project, "pr", "create", "--head", repo.branch, "--base", target, "--title", prTitle, "--body", prBody)
+	if err != nil {
+		return nil, err
+	}
+	url := lastLine(out)
+	m.publishQuiet(sid, map[string]any{"type": "review.pr", "url": url, "message": "Opened pull request " + url})
+	return map[string]any{"url": url}, nil
+}
+
+func optionalText(v any, fallback string) (string, bool) {
+	if v == nil {
+		return fallback, true
+	}
+	s, ok := v.(string)
+	return s, ok && pyStrip(s) != "" && len(s) <= maxPRText
+}
+
+// runGH runs the GitHub CLI without prompts.
+func runGH(cwd string, args ...string) (string, error) {
+	path, err := exec.LookPath("gh")
+	if err != nil {
+		return "", requestErr("The GitHub CLI (gh) is not installed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Dir = cwd
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GIT_TERMINAL_PROMPT=0")
+	stdout := &capWriter{limit: 64 * 1024, full: func() {}}
+	stderr := &capWriter{limit: 64 * 1024, full: func() {}}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	err = cmd.Run()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return "", conflictErr("gh timed out")
+	}
+	if err != nil {
+		return "", conflictErr("gh failed: " + urlUserinfo.ReplaceAllString(lastLine(decodeReplace(stderr.buf)), "$1"))
+	}
+	return decodeReplace(stdout.buf), nil
+}
+
+// Verify runs the project's pipeline.verify_command in the session's folder in the
+// background and publishes verify.started and verify.result. The command comes from
+// the project folder's orchestra.json, not the worktree's, so an agent cannot change
+// what Verify runs by editing its own copy. Verification runs the session's code (its
+// tests), so it is only as safe as that code.
+func (m *Manager) Verify(sid string) error {
+	session, err := m.store.Session(sid)
+	if err != nil {
+		return err
+	}
+	if closedStatus(session.Status) {
+		return conflictErr("This session was already " + session.Status)
+	}
+	project, err := m.store.Project(session.ProjectID)
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(project.Path)
+	if err != nil {
+		return requestErr("orchestra.json could not be read: " + err.Error())
+	}
+	if cfg.Pipeline.VerifyCommand == nil || pyStrip(*cfg.Pipeline.VerifyCommand) == "" {
+		return requestErr("Set pipeline.verify_command in the project's orchestra.json to use Verify")
+	}
+	command := *cfg.Pipeline.VerifyCommand
+	folder, err := m.folderOf(session)
+	if err != nil {
+		return err
+	}
+	timeout := m.verifyTimeout
+	release, err := m.hold(sid, int(timeout/time.Second)+60, folder)
+	if err != nil {
+		return err
+	}
+	m.publishQuiet(sid, map[string]any{"type": "verify.started", "command": command,
+		"message": "Verifying: " + command})
+	m.jobs.Add(1)
+	go func() {
+		defer m.jobs.Done()
+		defer release()
+		// cmd.exe would otherwise run a planted npm.cmd or go.bat from the folder
+		// before the real tool on PATH.
+		env := map[string]string{"NoDefaultCurrentDirectoryInExePath": "1"}
+		res := runner.New(folder).Run(runner.ShellCommand(command), runner.Options{Cwd: folder, Timeout: timeout, Env: env})
+		output := strings.TrimSpace(res.Stdout + "\n" + res.Stderr)
+		if len(output) > verifyOutputBytes {
+			output = "[earlier output cut]\n" + output[len(output)-verifyOutputBytes:]
+		}
+		msg := fmt.Sprintf("Verification passed in %.1fs", res.DurationSeconds)
+		if !res.Success {
+			msg = fmt.Sprintf("Verification failed (exit %d) in %.1fs", res.ExitCode, res.DurationSeconds)
+		}
+		m.publishQuiet(sid, map[string]any{"type": "verify.result", "ok": res.Success, "exit_code": res.ExitCode,
+			"duration_seconds": res.DurationSeconds, "command": command, "output": output, "message": msg})
+	}()
+	return nil
+}
+
+// WaitJobs blocks until background review jobs (Verify) have finished.
+func (m *Manager) WaitJobs() { m.jobs.Wait() }

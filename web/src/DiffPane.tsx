@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { FileDiff, ChevronRight, RefreshCw, X } from "lucide-react";
 import { splitDiff } from "./timeline";
 import type { DiffResult } from "./types";
@@ -6,10 +6,12 @@ export function DiffPane({
   diff,
   refresh,
   close,
+  children,
 }: {
   diff: DiffResult | null;
   refresh: () => void;
   close: () => void;
+  children?: ReactNode;
 }) {
   const files = useMemo(() => splitDiff(diff?.diff ?? ""), [diff?.diff]);
   const [chosen, setChosen] = useState("");
@@ -37,6 +39,7 @@ export function DiffPane({
           <X size={15} />
         </button>
       </div>
+      {children}
       {files.length === 0 && !diff?.untracked.length ? (
         <div className="changes-empty">
           <FileDiff size={28} />
