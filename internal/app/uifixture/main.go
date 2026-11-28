@@ -31,6 +31,11 @@ func main() {
 }
 
 func run() error {
+	// Review actions (commit, merge) create commits; give them a fixed identity.
+	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
+		"GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.invalid"} {
+		os.Setenv(k, v)
+	}
 	root, err := os.MkdirTemp("", "orchestra-ui-test-")
 	if err != nil {
 		return err
@@ -96,9 +101,11 @@ func run() error {
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 
-	line, _ := json.Marshal(map[string]string{
-		"url": fmt.Sprintf("http://127.0.0.1:%d/#bootstrap=%s", port, a.Bootstrap.Issue(60*time.Second)),
-	})
+	// One single-use bootstrap link per browser test.
+	link := func() string {
+		return fmt.Sprintf("http://127.0.0.1:%d/#bootstrap=%s", port, a.Bootstrap.Issue(120*time.Second))
+	}
+	line, _ := json.Marshal(map[string]string{"url": link(), "review_url": link(), "project": project})
 	fmt.Printf("ORCHESTRA_E2E_READY %s\n", line)
 
 	bufio.NewReader(os.Stdin).ReadString('\n') // the test writes a line (or closes stdin) to stop us

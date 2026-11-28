@@ -1,4 +1,4 @@
-import type { StreamEvent } from "./types";
+import type { StreamEvent, VerifyState } from "./types";
 export type Entry = {
   key: string;
   kind:
@@ -104,6 +104,14 @@ export function timeline(events: StreamEvent[]): Entry[] {
     } else if (e.type === "error" || e.type === "notice")
       rows.push({ key, kind: e.type, text: String(e.message ?? "") });
     else if (e.type === "usage") rows.push({ key, kind: "usage", data: e });
+    else if (e.type.startsWith("review.") || e.type === "verify.started")
+      rows.push({ key, kind: "notice", text: String(e.message ?? "") });
+    else if (e.type === "verify.result")
+      rows.push({
+        key,
+        kind: e.ok === true ? "notice" : "error",
+        text: String(e.message ?? ""),
+      });
   }
   return rows;
 }
@@ -140,4 +148,26 @@ export function activity(events: StreamEvent[], fallback: string): string {
       state = e.stop_reason === "end_turn" ? "idle" : String(e.stop_reason);
   }
   return state;
+}
+
+/** The newest verification in a session: running, passed or failed. */
+export function latestVerify(events: StreamEvent[]): VerifyState | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.type === "verify.started")
+      return {
+        running: true,
+        ok: null,
+        message: String(e.message ?? "Verifying"),
+        output: "",
+      };
+    if (e.type === "verify.result")
+      return {
+        running: false,
+        ok: e.ok === true,
+        message: String(e.message ?? ""),
+        output: String(e.output ?? ""),
+      };
+  }
+  return null;
 }

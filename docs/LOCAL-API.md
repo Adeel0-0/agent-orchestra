@@ -48,11 +48,13 @@ misclassified as client mistakes.
 | GET | `/api/capabilities` | Whether an authenticated native folder picker is available |
 | POST | `/api/folders/pick` | Empty object; native folder path or null, or an error in browser-only mode |
 | GET/POST | `/api/projects` | List projects / add `{"path":"D:/my-project"}` |
-| GET/POST | `/api/projects/{pid}/sessions` | List / create with `player`, optional `model`, `title`, `permission` |
+| GET/POST | `/api/projects/{pid}/sessions` | List / create with `player`, optional `model`, `title`, `permission`, `isolated` (`true`: own git worktree and branch) |
 | POST | `/api/sessions/{sid}/messages` | `{"prompt":"Explain the parser"}` |
 | POST | `/api/sessions/{sid}/cancel` | Cancel current turn; optional recovery confirmation described below |
 | POST | `/api/sessions/{sid}/permissions/{rid}` | `{"allow":true}` or `false` |
 | GET | `/api/sessions/{sid}/diff` | Saved Git base, tracked diff, untracked filenames and truncation flag |
+| GET | `/api/sessions/{sid}/review` | What review can do now: `isolated`, `status`, `branch`, `target_branch`, `ahead`, `dirty`, `has_remote`, `gh_available`, `verify_command`, `problem` |
+| POST | `/api/sessions/{sid}/review` | `{"action":"commit","message":"..."}`, `{"action":"merge"}`, `{"action":"pr","title":"...","body":"..."}` (optional), `{"action":"discard","confirm":true}`, `{"action":"verify"}` (202) |
 | GET/PUT | `/api/settings` | `default_player`, `permission`; response also includes `openrouter_key_present` |
 
 Settings never accept or return API keys. Health/key-presence checks do not establish
@@ -63,7 +65,40 @@ Git inspection disables external diffs, text conversion and repository filesyste
 monitor commands. It never stages, commits, pushes or invokes a verification/ship
 pipeline. Tracked diff output is capped at 1 MiB; untracked files are listed, not
 loaded into the diff. A project without a Git base returns an empty diff with a null
-base. Sessions use the selected folder; isolated worktrees arrive in Phase 5.
+base. Plain sessions use the project folder.
+
+## Isolated sessions and review (Phase 5)
+
+- **Where:** an isolated session runs `git worktree add -b orchestra/<id>` from the
+  project's HEAD into `<data folder>/worktrees/<project id>/<id>`, never inside the
+  project. Parallel isolated sessions are allowed; two turns in one folder are not.
+  `.orchestra/` in every folder Orchestra locks contains a `.gitignore` of `*`, so
+  lock files never appear in diffs or commits.
+- **Actions** (isolated sessions only, never while a turn runs; each holds the
+  folders it touches and their writer locks):
+  - **commit:** stages everything except `.orchestra/`; refuses a nested git
+    repository the agent created.
+  - **merge:** `git merge --no-ff` of the session branch into the project's
+    checked-out branch. Needs committed session work and a clean project; a
+    conflict is aborted and nothing changes. Afterwards the worktree and branch are
+    removed and the session is `merged`.
+  - **pr:** pushes `refs/heads/orchestra/<id>` from the project folder to the
+    project's remote (`git.remote`, default `origin`), then `gh pr create`.
+  - **discard:** needs `confirm: true`; removes the worktree, its uncommitted work and
+    the branch Orchestra created; the session is `discarded`.
+  - **verify** (any session): runs `pipeline.verify_command` from the **project's**
+    `orchestra.json` in the session folder, in the background; publishes
+    `verify.started` and `verify.result` (`ok`, `exit_code`, last 8 KB of output).
+    It runs the session's code (its tests), so treat it like running the agent's work.
+  - `merged` and `discarded` sessions refuse new turns.
+- **Safety:** agents can write anything in their worktree, so review git commands
+  never trust it: hooks are disabled (`core.hooksPath` at the null device, which
+  also skips the project's own hooks, including Git LFS `pre-push`), submodule
+  recursion is off, worktree commands name the repository with
+  `--git-dir/--work-tree`, a changed `.git` link or a worktree switched to another
+  branch is refused, and push and `gh` run in the project folder. Events
+  `review.committed`, `review.merged`, `review.pr`, `review.discarded` record each
+  action in the transcript.
 
 ## Event stream and approvals
 

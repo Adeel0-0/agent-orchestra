@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeEvents, timeline, splitDiff } from "./timeline";
+import { mergeEvents, timeline, splitDiff, latestVerify } from "./timeline";
 describe("durable transcript presentation", () => {
   it("deduplicates replay offsets and preserves event order", () => {
     const merged = mergeEvents(
@@ -56,5 +56,39 @@ describe("durable transcript presentation", () => {
     expect(files[0].path).toBe("a.py");
     expect(files[0].added).toBe(1);
     expect(files[0].removed).toBe(1);
+  });
+});
+
+describe("review and verify events", () => {
+  const ev = (seq: number, type: string, extra: object = {}) => ({
+    seq,
+    type,
+    ...extra,
+  });
+  it("shows review actions and verify results in the transcript", () => {
+    const rows = timeline([
+      ev(1, "review.committed", { message: "Committed abc: x" }),
+      ev(2, "verify.started", { message: "Verifying: npm test" }),
+      ev(3, "verify.result", { ok: false, message: "Verification failed" }),
+    ]);
+    expect(rows.map((r) => [r.kind, r.text])).toEqual([
+      ["notice", "Committed abc: x"],
+      ["notice", "Verifying: npm test"],
+      ["error", "Verification failed"],
+    ]);
+  });
+  it("reports the newest verification", () => {
+    expect(latestVerify([ev(1, "text.delta")])).toBeNull();
+    expect(latestVerify([ev(1, "verify.started")])?.running).toBe(true);
+    const done = latestVerify([
+      ev(1, "verify.started"),
+      ev(2, "verify.result", { ok: true, message: "passed", output: "ok" }),
+    ]);
+    expect(done).toEqual({
+      running: false,
+      ok: true,
+      message: "passed",
+      output: "ok",
+    });
   });
 });
