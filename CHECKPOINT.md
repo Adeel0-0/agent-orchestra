@@ -1,6 +1,6 @@
 # Checkpoint
 
-- **Status:** PHASE 5 IMPLEMENTED, UNCOMMITTED (2026-11-29) on branch `claude/phase5-worktrees`; all checks pass; writer released; awaiting owner review and OK to commit. See PHASE 5 at the end. Older status lines below are history.
+- **Status:** PHASE 5 IN REVIEW (2026-11-29): committed `fc3e469` on `claude/phase5-worktrees`, PR #12 open against main (mergeable, no CI in this repo). Writer released. See PHASE 5 at the end. Older status lines below are history.
 - **Objective:** Turn Agent Orchestra into a simple self-owned coding-agent app: open from terminal or window, open a project, use ChatGPT Plus, Google AI Pro and OpenRouter models. Plan in `docs/PLAN.md`.
 - **Branch:** worktree `D:\agent-orchestra\.claude\worktrees\youthful-rosalind-4b4ef5`, branch `codex/phase-4-window` fast-forwarded to `origin/main` `0e3d358` (no new commit). PR #6 (ECC rules, `claude/ecc-project-implementation-fa1178`) is open and unmerged.
 - **How the engine stands (main's design, kept as is):**
@@ -522,3 +522,4 @@ This is the current recovery state and supersedes earlier STOP/continuation next
 - **Not done / not verified:** auto-verify after each turn; review actions for plain (non-isolated) sessions; a real `gh pr create` (tested with a stub and a local bare remote); a live agent (Codex/Claude/Antigravity) in an isolated session; Linux/macOS test runs (vet only). Hooks are skipped for review actions, which also skips the project's own hooks (e.g. Git LFS pre-push).
 - **Owner decision open:** merge strategy in `mergeArgs` (`internal/app/review.go`) is `--no-ff`.
 - **Writer:** released by Claude at the end of this turn. Nothing committed or pushed. **Next:** owner reviews; on OK commit on `claude/phase5-worktrees` and open a PR.
+- **Published (2026-11-29, owner said yes):** committed `fc3e469`, pushed `claude/phase5-worktrees`, opened https://github.com/Adeel0-0/agent-orchestra/pull/12 (mergeable; the repo has no CI). Not merged. Next: owner reviews and merges PR #12; then Phase 6 (relay/race) or the open items above.
