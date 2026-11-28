@@ -86,9 +86,12 @@ type Manager struct {
 	leases      map[string]lease
 	snapRev     map[string]int64
 	holds       map[string][]string // folders held by a running review action, by session
+	runs        map[string]context.CancelFunc
 
 	jobs          sync.WaitGroup // background review jobs (Verify)
 	verifyTimeout time.Duration
+	runIdle       time.Duration // a run stops a member turn that shows no events this long
+	runStartMu    sync.Mutex    // makes the one-active-run-per-project check atomic
 	prCommand     func(cwd string, args ...string) (string, error)
 }
 
@@ -99,7 +102,7 @@ func NewManager(store *Store, factory Factory) *Manager {
 		players: map[string]players.Player{}, turns: map[string]*turn{},
 		subs: map[string]map[*Subscription]struct{}{}, paths: map[string]string{},
 		permissions: map[string]map[string]bool{}, leases: map[string]lease{}, snapRev: map[string]int64{},
-		holds: map[string][]string{}, verifyTimeout: defaultVerifyTime, prCommand: runGH,
+		holds: map[string][]string{}, runs: map[string]context.CancelFunc{}, runIdle: defaultRunIdle, verifyTimeout: defaultVerifyTime, prCommand: runGH,
 	}
 }
 
@@ -445,7 +448,6 @@ func (m *Manager) handleEvent(ctx context.Context, stop func(), sid string, e pl
 	case players.Error:
 		out.errored = true
 	case players.TurnCompleted:
-		out.completed = true
 		switch reason := e.Str("stop_reason"); {
 		case reason == "error" || out.errored:
 			out.status = "error"
@@ -458,6 +460,12 @@ func (m *Manager) handleEvent(ctx context.Context, stop func(), sid string, e pl
 	if _, err := m.Publish(sid, e.ToMap()); err != nil {
 		out.failure = err
 		stop()
+		return
+	}
+	if e.Type == players.TurnCompleted {
+		// Only a stored terminal event counts: otherwise the turn's cleanup writes
+		// one, so anyone following the journal (run coordinators) always sees an end.
+		out.completed = true
 	}
 }
 
@@ -700,6 +708,9 @@ func (m *Manager) Close() {
 	m.startMu.Lock()
 	m.mu.Lock()
 	m.closed = true
+	for _, cancel := range m.runs {
+		cancel() // run coordinators cancel their own turns
+	}
 	var running []string
 	for sid, t := range m.turns {
 		if t.running() {

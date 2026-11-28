@@ -26,6 +26,7 @@ const (
 	gitOutputLimit    = 1024 * 1024
 	gitTimeout        = 10 * time.Second
 	wsShutdownWait    = 10 * time.Second
+	jobsShutdownWait  = 15 * time.Second
 )
 
 // PlayerHealth is one installed-player check, as Python's registry.PlayerHealth.
@@ -136,6 +137,15 @@ func (a *App) Close() error {
 		case <-time.After(wsShutdownWait):
 			log.Printf("orchestra app: event streams still closing at shutdown")
 		}
+		// Run coordinators and verifications were cancelled by Manager.Close; give
+		// them a moment to record their final state before the store closes.
+		jobs := make(chan struct{})
+		go func() { a.Manager.WaitJobs(); close(jobs) }()
+		select {
+		case <-jobs:
+		case <-time.After(jobsShutdownWait):
+			log.Printf("orchestra app: background jobs still running at shutdown")
+		}
 		a.closeErr = a.Store.Close()
 	})
 	return a.closeErr
@@ -223,6 +233,24 @@ func (a *App) route(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 4 && parts[0] == "api" && parts[1] == "projects" && parts[2] != "" && parts[3] == "sessions":
 		if methodAllowed(w, r, http.MethodGet, http.MethodPost) {
 			a.serve(w, r, func(w http.ResponseWriter, r *http.Request) error { return a.sessions(w, r, parts[2]) })
+		}
+	case len(parts) == 4 && parts[0] == "api" && parts[1] == "projects" && parts[2] != "" && parts[3] == "runs":
+		if methodAllowed(w, r, http.MethodGet, http.MethodPost) {
+			a.serve(w, r, func(w http.ResponseWriter, r *http.Request) error { return a.runs(w, r, parts[2]) })
+		}
+	case len(parts) == 3 && parts[0] == "api" && parts[1] == "runs" && parts[2] != "":
+		if methodAllowed(w, r, http.MethodGet) {
+			a.serve(w, r, func(w http.ResponseWriter, r *http.Request) error {
+				run, err := a.Store.Run(parts[2])
+				if err == nil {
+					writeJSON(w, 200, run)
+				}
+				return err
+			})
+		}
+	case len(parts) == 4 && parts[0] == "api" && parts[1] == "runs" && parts[2] != "" && (parts[3] == "cancel" || parts[3] == "keep"):
+		if methodAllowed(w, r, http.MethodPost) {
+			a.serve(w, r, func(w http.ResponseWriter, r *http.Request) error { return a.runAction(w, r, parts[2], parts[3]) })
 		}
 	case len(parts) >= 4 && parts[0] == "api" && parts[1] == "sessions" && parts[2] != "":
 		a.sessionRoute(w, r, parts[2], parts[3:])
@@ -392,6 +420,51 @@ func (a *App) sessions(w http.ResponseWriter, r *http.Request, pid string) error
 		return err
 	}
 	writeJSON(w, 201, session)
+	return nil
+}
+
+// runs lists a project's runs (GET) or starts a race or relay (POST).
+func (a *App) runs(w http.ResponseWriter, r *http.Request, pid string) error {
+	if r.Method != http.MethodPost {
+		list, err := a.Store.Runs(pid)
+		if err == nil {
+			writeJSON(w, 200, list)
+		}
+		return err
+	}
+	data, err := readBody(r, []string{"kind", "prompt", "entrants", "implementer", "reviewer", "max_rounds"}, maxBodyBytes)
+	if err != nil {
+		return err
+	}
+	req, err := ParseRunRequest(data)
+	if err != nil {
+		return err
+	}
+	run, err := a.Manager.StartRun(pid, req)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 201, run)
+	return nil
+}
+
+func (a *App) runAction(w http.ResponseWriter, r *http.Request, id, action string) error {
+	if action == "cancel" {
+		if err := a.Manager.CancelRun(id); err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+		return nil
+	}
+	data, err := readBody(r, []string{"session_id"}, maxBodyBytes)
+	if err != nil {
+		return err
+	}
+	run, err := a.Manager.KeepRaceEntry(id, data["session_id"])
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, run)
 	return nil
 }
 
@@ -579,58 +652,15 @@ func (a *App) players(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *App) diff(w http.ResponseWriter, r *http.Request, sid string) error {
-	session, err := a.Store.Session(sid)
+	d, err := a.Manager.SessionDiff(sid)
 	if err != nil {
 		return err
 	}
-	if session.BaseCommit == nil || *session.BaseCommit == "" {
-		writeJSON(w, 200, orderedObject{{"base_commit", nil}, {"diff", ""}, {"untracked", []string{}}, {"truncated", false}})
-		return nil
+	var base any
+	if d.Base != "" {
+		base = d.Base
 	}
-	if closedStatus(session.Status) {
-		// The worktree is gone; its changes now live in the project (merged) or nowhere.
-		writeJSON(w, 200, orderedObject{{"base_commit", *session.BaseCommit}, {"diff", ""}, {"untracked", []string{}}, {"truncated", false}})
-		return nil
-	}
-	cwd, err := a.Manager.folderOf(session)
-	if err != nil {
-		return err
-	}
-	// An isolated session's worktree is agent-controlled: name its repository
-	// explicitly instead of following its .git file (see sessionRepo).
-	var pin []string
-	if session.Worktree != nil && *session.Worktree != "" {
-		project, err := a.Store.Project(session.ProjectID)
-		if err != nil {
-			return err
-		}
-		repo, err := openSessionRepo(project.Path, cwd)
-		if err != nil {
-			return err
-		}
-		pin = repo.args()
-	}
-	output, truncated, err := gitRead(cwd, gitOutputLimit, append(pin, "diff", "--no-ext-diff", "--no-textconv", *session.BaseCommit, "--")...)
-	if err != nil {
-		return err
-	}
-	untracked, more, err := gitRead(cwd, gitOutputLimit, append(pin, "ls-files", "--others", "--exclude-standard", "-z")...)
-	if err != nil {
-		return err
-	}
-	if output == nil {
-		return requestErr("Git diff is unavailable; the saved base may no longer exist")
-	}
-	names := []string{}
-	if untracked != nil {
-		for _, name := range strings.Split(*untracked, "\x00") {
-			if name != "" {
-				names = append(names, name)
-			}
-		}
-	}
-	writeJSON(w, 200, orderedObject{{"base_commit", *session.BaseCommit}, {"diff", *output},
-		{"untracked", names}, {"truncated", truncated || more}})
+	writeJSON(w, 200, orderedObject{{"base_commit", base}, {"diff", d.Diff}, {"untracked", d.Untracked}, {"truncated", d.Truncated}})
 	return nil
 }
 

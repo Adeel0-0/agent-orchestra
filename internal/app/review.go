@@ -313,6 +313,10 @@ func (m *Manager) Discard(sid string, confirm any) error {
 	if err := m.store.UpdateSession(sid, map[string]any{"status": statusDiscarded}); err != nil {
 		return err
 	}
+	// Other sessions on this worktree (a relay reviewer, a fallback agent) lost it too.
+	if err := m.store.CloseSessionsIn(wt, statusDiscarded); err != nil {
+		return err
+	}
 	m.publishQuiet(sid, map[string]any{"type": "review.discarded", "message": "Session discarded: worktree and branch deleted."})
 	return nil
 }
@@ -369,6 +373,9 @@ func (m *Manager) Merge(sid string) (map[string]any, error) {
 		note += " Cleanup left something behind: " + err.Error()
 	}
 	if err := m.store.UpdateSession(sid, map[string]any{"status": statusMerged}); err != nil {
+		return nil, err
+	}
+	if err := m.store.CloseSessionsIn(wt, statusMerged); err != nil {
 		return nil, err
 	}
 	m.publishQuiet(sid, map[string]any{"type": "review.merged", "commit": result["commit"],
@@ -469,39 +476,63 @@ func runGH(cwd string, args ...string) (string, error) {
 // what Verify runs by editing its own copy. Verification runs the session's code (its
 // tests), so it is only as safe as that code.
 func (m *Manager) Verify(sid string) error {
-	session, err := m.store.Session(sid)
+	run, err := m.startVerify(sid)
 	if err != nil {
 		return err
 	}
+	m.jobs.Add(1)
+	go func() {
+		defer m.jobs.Done()
+		run()
+	}()
+	return nil
+}
+
+// verifyConfigured reports whether the session's project has a verify command.
+func (m *Manager) verifyConfigured(session Session) bool {
+	project, err := m.store.Project(session.ProjectID)
+	if err != nil {
+		return false
+	}
+	cfg, err := config.Load(project.Path)
+	return err == nil && cfg.Pipeline.VerifyCommand != nil && pyStrip(*cfg.Pipeline.VerifyCommand) != ""
+}
+
+// startVerify validates, holds the folder and publishes verify.started. The returned
+// function runs the command, publishes verify.result, releases the folder and returns
+// the outcome; it must be called exactly once.
+func (m *Manager) startVerify(sid string) (func() VerifyOutcome, error) {
+	session, err := m.store.Session(sid)
+	if err != nil {
+		return nil, err
+	}
 	if closedStatus(session.Status) {
-		return conflictErr("This session was already " + session.Status)
+		return nil, conflictErr("This session was already " + session.Status)
 	}
 	project, err := m.store.Project(session.ProjectID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cfg, err := config.Load(project.Path)
 	if err != nil {
-		return requestErr("orchestra.json could not be read: " + err.Error())
+		return nil, requestErr("orchestra.json could not be read: " + err.Error())
 	}
 	if cfg.Pipeline.VerifyCommand == nil || pyStrip(*cfg.Pipeline.VerifyCommand) == "" {
-		return requestErr("Set pipeline.verify_command in the project's orchestra.json to use Verify")
+		return nil, requestErr("Set pipeline.verify_command in the project's orchestra.json to use Verify")
 	}
 	command := *cfg.Pipeline.VerifyCommand
 	folder, err := m.folderOf(session)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	timeout := m.verifyTimeout
 	release, err := m.hold(sid, int(timeout/time.Second)+60, folder)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	m.publishQuiet(sid, map[string]any{"type": "verify.started", "command": command,
 		"message": "Verifying: " + command})
-	m.jobs.Add(1)
-	go func() {
-		defer m.jobs.Done()
+	return func() VerifyOutcome {
 		defer release()
 		// cmd.exe would otherwise run a planted npm.cmd or go.bat from the folder
 		// before the real tool on PATH.
@@ -517,8 +548,70 @@ func (m *Manager) Verify(sid string) error {
 		}
 		m.publishQuiet(sid, map[string]any{"type": "verify.result", "ok": res.Success, "exit_code": res.ExitCode,
 			"duration_seconds": res.DurationSeconds, "command": command, "output": output, "message": msg})
-	}()
-	return nil
+		return VerifyOutcome{OK: res.Success, Message: msg}
+	}, nil
+}
+
+// SessionDiffResult is a session's changes against its starting commit.
+type SessionDiffResult struct {
+	Base      string // "" when the folder had no git base
+	Diff      string
+	Untracked []string
+	Truncated bool
+}
+
+// SessionDiff is the session's uncommitted and committed changes against its base
+// commit. An isolated session's repository is pinned (see sessionRepo); a closed
+// session's worktree is gone, so its diff is empty.
+func (m *Manager) SessionDiff(sid string) (SessionDiffResult, error) {
+	out := SessionDiffResult{Untracked: []string{}}
+	session, err := m.store.Session(sid)
+	if err != nil {
+		return out, err
+	}
+	if session.BaseCommit == nil || *session.BaseCommit == "" {
+		return out, nil
+	}
+	out.Base = *session.BaseCommit
+	if closedStatus(session.Status) {
+		return out, nil
+	}
+	cwd, err := m.folderOf(session)
+	if err != nil {
+		return out, err
+	}
+	var pin []string
+	if session.Worktree != nil && *session.Worktree != "" {
+		project, err := m.store.Project(session.ProjectID)
+		if err != nil {
+			return out, err
+		}
+		repo, err := openSessionRepo(project.Path, cwd)
+		if err != nil {
+			return out, err
+		}
+		pin = repo.args()
+	}
+	diff, truncated, err := gitRead(cwd, gitOutputLimit, append(pin, "diff", "--no-ext-diff", "--no-textconv", out.Base, "--")...)
+	if err != nil {
+		return out, err
+	}
+	untracked, more, err := gitRead(cwd, gitOutputLimit, append(pin, "ls-files", "--others", "--exclude-standard", "-z")...)
+	if err != nil {
+		return out, err
+	}
+	if diff == nil {
+		return out, requestErr("Git diff is unavailable; the saved base may no longer exist")
+	}
+	out.Diff, out.Truncated = *diff, truncated || more
+	if untracked != nil {
+		for _, name := range strings.Split(*untracked, "\x00") {
+			if name != "" {
+				out.Untracked = append(out.Untracked, name)
+			}
+		}
+	}
+	return out, nil
 }
 
 // WaitJobs blocks until background review jobs (Verify) have finished.
