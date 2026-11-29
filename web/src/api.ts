@@ -23,6 +23,15 @@ export class Api {
     }
     return response.json() as Promise<T>;
   }
+  /** An authenticated binary download, such as a pasted image. */
+  async blob(path: string, signal?: AbortSignal): Promise<Blob> {
+    const response = await fetch(path, {
+      signal,
+      headers: { Authorization: `Bearer ${this.token}` },
+    });
+    if (!response.ok) throw new Error(`Request failed (${response.status})`);
+    return response.blob();
+  }
   socket(session: string, after: number): WebSocket {
     return new WebSocket(
       `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/sessions/${encodeURIComponent(session)}/events?after=${after}`,

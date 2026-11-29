@@ -30,7 +30,9 @@ func newLocalSecurity(next http.Handler, port int, token string, public func(*ht
 	host := fmt.Sprintf("127.0.0.1:%d", port)
 	return &localSecurity{
 		next: next, token: token, host: host, origin: "http://" + host, public: public,
-		csp: "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws://" +
+		// blob: images are pasted pictures and attachments the page fetched with the
+		// launch token; only the page's own script can create blob URLs.
+		csp: "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' ws://" +
 			host + "; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
 	}
 }

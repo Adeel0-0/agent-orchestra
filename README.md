@@ -41,6 +41,8 @@ orchestra version
 
 `orchestra shortcut` adds a launcher that opens the workspace like a desktop app: a Start menu entry on Windows, an app-menu entry on Linux (`~/.local/share/applications`), and `~/Applications/Agent Orchestra.command` on macOS. It points at the `orchestra` you ran it with, so install first (`go install ...`) rather than using `go run`. The launcher opens a terminal window that keeps the local server running; close it to stop Orchestra. `orchestra shortcut --remove` takes it away again.
 
+**Images:** paste or drop up to 4 screenshots (PNG, JPEG, GIF or WebP, 5 MB each) into the message box of the browser workspace. Codex, Claude Code and OpenRouter vision models receive them; Antigravity cannot, and says so. Images are stored in Orchestra's data folder (`~/.orchestra/attachments/`), never in your project, and are not deleted automatically yet. OpenRouter re-sends only the most recent message's images on later requests.
+
 ### Release builds
 
 `go run ./tools/release -version v1.2.3` cross-compiles Orchestra for Windows, Linux and macOS (amd64 and arm64, no cgo) into `dist-release/`, with the browser workspace embedded and a `SHA256SUMS` file. It only builds; publishing them (for example with `gh release create`) is a separate step. Run `cd web; npm run build` first if the UI changed.

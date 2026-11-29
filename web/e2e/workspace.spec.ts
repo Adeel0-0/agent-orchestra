@@ -11,6 +11,7 @@ let child: ChildProcessWithoutNullStreams,
   reviewUrl: string,
   runUrl: string,
   uiUrl: string,
+  imageUrl: string,
   project: string;
 const fixtureErrors: string[] = [];
 test.beforeAll(async () => {
@@ -26,6 +27,7 @@ test.beforeAll(async () => {
     review_url: string;
     run_url: string;
     ui_url: string;
+    image_url: string;
     project: string;
   }>((yes, no) => {
     let output = "";
@@ -52,6 +54,7 @@ test.beforeAll(async () => {
     review_url: reviewUrl,
     run_url: runUrl,
     ui_url: uiUrl,
+    image_url: imageUrl,
     project,
   } = ready);
 });
@@ -402,6 +405,72 @@ test("session search, slash commands and desktop notification setting", async ({
   expect(
     await page.evaluate(() => localStorage.getItem("orchestra-notify")),
   ).toBeNull();
+  expect(browserErrors).toEqual([]);
+  await page.close();
+});
+
+test("paste an image into the message and see it in the transcript", async ({
+  page,
+}) => {
+  const browserErrors: string[] = [];
+  page.on("pageerror", (error) => browserErrors.push(error.message));
+  await page.goto(imageUrl);
+  await expect(
+    page.getByText("Sample project", { exact: true }).first(),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "New session", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Session agent").selectOption("claude");
+  await page.getByRole("button", { name: "Create session" }).click();
+  const box = page.getByRole("textbox", { name: "Message" });
+  // Paste a 1x1 PNG the way a browser delivers a screenshot from the clipboard.
+  await box.evaluate((el) => {
+    const bytes = Uint8Array.from(
+      atob(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      ),
+      (c) => c.charCodeAt(0),
+    );
+    const data = new DataTransfer();
+    data.items.add(new File([bytes], "shot.png", { type: "image/png" }));
+    el.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true }),
+    );
+  });
+  await expect(
+    page.getByRole("img", { name: "Attached image 1" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Remove image 1" }).click();
+  await expect(page.getByRole("img", { name: "Attached image 1" })).toHaveCount(
+    0,
+  );
+  await box.evaluate((el) => {
+    const bytes = Uint8Array.from(
+      atob(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      ),
+      (c) => c.charCodeAt(0),
+    );
+    const data = new DataTransfer();
+    data.items.add(new File([bytes], "shot.png", { type: "image/png" }));
+    el.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true }),
+    );
+  });
+  await box.fill("What is in this screenshot?");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(page.getByText("I can see 1 image(s).")).toBeVisible();
+  const shown = page.getByRole("img", { name: "Image you attached" });
+  await expect(shown).toBeVisible();
+  // The picture really loaded from the server (not a broken image).
+  await expect
+    .poll(() => shown.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBe(1);
+  await expect(page.getByRole("img", { name: "Attached image 1" })).toHaveCount(
+    0,
+  );
   expect(browserErrors).toEqual([]);
   await page.close();
 });

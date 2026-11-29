@@ -235,6 +235,9 @@ func TestAPIHostOriginTokenAndForwardingRestrictions(t *testing.T) {
 			t.Fatalf("missing %s", h)
 		}
 	}
+	if !strings.Contains(r.header.Get("Content-Security-Policy"), "img-src 'self' data: blob:;") {
+		t.Fatalf("csp = %s", r.header.Get("Content-Security-Policy"))
+	}
 	if !strings.Contains(r.header.Get("Content-Security-Policy"), "connect-src 'self' ws://127.0.0.1:8765;") {
 		t.Fatalf("csp = %s", r.header.Get("Content-Security-Policy"))
 	}

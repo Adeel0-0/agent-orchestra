@@ -42,6 +42,7 @@ import { ReviewBar } from "./ReviewBar";
 import { RunForm, RunView, runDot, runLabel } from "./Runs";
 import { COMMANDS, parseCommand, type Command } from "./commands";
 import { isFresh, notificationFor } from "./notify";
+import { imageProblem, readBase64, type PendingImage } from "./images";
 import type { SearchHit } from "./types";
 
 const NOTIFY_KEY = "orchestra-notify";
@@ -269,12 +270,55 @@ export function App({ api }: { api: Api }) {
   }, [sessionId]);
   const [runs, setRuns] = useState<Run[]>([]),
     [runView, setRunView] = useState<string | null>(null);
+  const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
+  async function addImages(files: File[]) {
+    setError("");
+    let count = pendingImages.length;
+    const added: PendingImage[] = [];
+    for (const file of files) {
+      const problem = imageProblem(file, count);
+      if (problem) {
+        setError(problem);
+        continue;
+      }
+      try {
+        added.push({
+          media_type: file.type,
+          data: await readBase64(file),
+          url: URL.createObjectURL(file),
+        });
+        count++;
+      } catch {
+        setError("That image could not be read.");
+      }
+    }
+    if (added.length) setPendingImages((list) => [...list, ...added]);
+  }
+  function removeImage(index: number) {
+    setPendingImages((list) => {
+      URL.revokeObjectURL(list[index].url);
+      return list.filter((_, i) => i !== index);
+    });
+  }
+  function clearImages() {
+    setPendingImages((list) => {
+      list.forEach((img) => URL.revokeObjectURL(img.url));
+      return [];
+    });
+  }
   const [hint, setHint] = useState(""),
     [notify, setNotify] = useState(storedNotify),
     [searchText, setSearchText] = useState(""),
     [searchHits, setSearchHits] = useState<SearchHit[] | null>(null),
     [searchPartial, setSearchPartial] = useState(false);
   useEffect(() => setHint(""), [sessionId]);
+  // Pasted images belong to the conversation they were pasted into: picking another
+  // session or project drops them. A session created by sending keeps them.
+  useEffect(() => clearImages(), [projectId]);
+  function pickSession(id: string) {
+    if (id !== sessionId) clearImages();
+    setSessionId(id);
+  }
   // Session search: titles, prompts and replies, after a short pause in typing.
   useEffect(() => {
     const q = searchText.trim();
@@ -651,7 +695,16 @@ export function App({ api }: { api: Api }) {
       setStarting(true);
       await api.request(`/api/sessions/${active.id}/messages`, "POST", {
         prompt,
+        ...(pendingImages.length
+          ? {
+              images: pendingImages.map(({ media_type, data }) => ({
+                media_type,
+                data,
+              })),
+            }
+          : {}),
       });
+      clearImages();
       if (
         viewScope.current.key === JSON.stringify([active.project_id, active.id])
       )
@@ -795,7 +848,7 @@ export function App({ api }: { api: Api }) {
                             key={hit.session_id}
                             className={`session-item search-hit ${hit.session_id === sessionId ? "selected" : ""}`}
                             onClick={() => {
-                              setSessionId(hit.session_id);
+                              pickSession(hit.session_id);
                               setSearchText("");
                               setShowNav(innerWidth >= 760);
                             }}
@@ -816,7 +869,7 @@ export function App({ api }: { api: Api }) {
                           key={item.id}
                           className={`session-item ${item.id === sessionId ? "selected" : ""}`}
                           onClick={() => {
-                            setSessionId(item.id);
+                            pickSession(item.id);
                             setShowNav(innerWidth >= 760);
                           }}
                           title={`${item.title} — ${agentName(item.player)}`}
@@ -1036,8 +1089,48 @@ export function App({ api }: { api: Api }) {
               </div>
             )}
             <div className="composer-area">
-              <form className="composer" onSubmit={submit}>
+              <form
+                className="composer"
+                onSubmit={submit}
+                onDragOver={(event) => {
+                  if (event.dataTransfer.types.includes("Files"))
+                    event.preventDefault();
+                }}
+                onDrop={(event) => {
+                  if (!event.dataTransfer.files.length) return;
+                  event.preventDefault();
+                  void addImages([...event.dataTransfer.files]);
+                }}
+              >
+                {pendingImages.length > 0 && (
+                  <div className="pending-images" aria-label="Attached images">
+                    {pendingImages.map((img, index) => (
+                      <div key={img.url} className="pending-image">
+                        <img
+                          src={img.url}
+                          alt={`Attached image ${index + 1}`}
+                        />
+                        <button
+                          type="button"
+                          className="icon-button"
+                          aria-label={`Remove image ${index + 1}`}
+                          onClick={() => removeImage(index)}
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <textarea
+                  onPaste={(event) => {
+                    const files = [...event.clipboardData.files].filter((f) =>
+                      f.type.startsWith("image/"),
+                    );
+                    if (!files.length) return;
+                    event.preventDefault();
+                    void addImages(files);
+                  }}
                   ref={composer}
                   aria-label="Message"
                   placeholder={
@@ -1336,7 +1429,7 @@ export function App({ api }: { api: Api }) {
             agentName={agentName}
             openSession={(sid) => {
               setRunView(null);
-              setSessionId(sid);
+              pickSession(sid);
               void refreshSessions();
             }}
             changed={() => {

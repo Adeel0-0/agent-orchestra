@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseCommand, COMMANDS } from "./commands";
 import { isFresh, notificationFor } from "./notify";
+import { imageProblem, MAX_IMAGES, MAX_IMAGE_BYTES } from "./images";
 
 describe("slash commands", () => {
   it("leaves ordinary prompts alone", () => {
@@ -97,5 +98,28 @@ describe("desktop notifications", () => {
     expect(
       notificationFor(ev("turn.completed", { stop_reason: "cancelled" }), "x"),
     ).toBeNull();
+  });
+});
+
+describe("pasted images", () => {
+  it("accepts supported images within the limits", () => {
+    expect(imageProblem({ type: "image/png", size: 1000 }, 0)).toBeNull();
+    expect(
+      imageProblem({ type: "image/webp", size: MAX_IMAGE_BYTES }, 3),
+    ).toBeNull();
+  });
+  it("explains what is wrong", () => {
+    expect(imageProblem({ type: "image/svg+xml", size: 10 }, 0)).toMatch(
+      /PNG, JPEG/,
+    );
+    expect(imageProblem({ type: "application/pdf", size: 10 }, 0)).toMatch(
+      /PNG, JPEG/,
+    );
+    expect(
+      imageProblem({ type: "image/png", size: MAX_IMAGE_BYTES + 1 }, 0),
+    ).toMatch(/5 MB/);
+    expect(imageProblem({ type: "image/png", size: 10 }, MAX_IMAGES)).toMatch(
+      /at most 4/,
+    );
   });
 });

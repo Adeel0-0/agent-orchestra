@@ -11,6 +11,9 @@ package players
 //	result {is_error, result, stop_reason, total_cost_usd, usage, permission_denials}
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"os"
 	"strings"
 	"unicode"
 )
@@ -190,6 +193,29 @@ func (ClaudeBackend) BuildCommand(prompt string, opts Options) ([]string, *strin
 		argv = append(argv, "--resume", opts.SessionID)
 	}
 	return argv, &prompt
+}
+
+// BuildImageCommand sends the prompt and images as one stream-json user message, the
+// input format Claude Code accepts for images in print mode. The images go on stdin
+// as base64, never in argv.
+func (b ClaudeBackend) BuildImageCommand(prompt string, images []Image, opts Options) ([]string, *string, error) {
+	argv, _ := b.BuildCommand(prompt, opts)
+	argv = append(argv, "--input-format", "stream-json")
+	content := []any{map[string]any{"type": "text", "text": prompt}}
+	for _, img := range images {
+		data, err := os.ReadFile(img.Path)
+		if err != nil {
+			return nil, nil, err
+		}
+		content = append(content, map[string]any{"type": "image", "source": map[string]any{
+			"type": "base64", "media_type": img.MediaType, "data": base64.StdEncoding.EncodeToString(data)}})
+	}
+	line, err := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": content}})
+	if err != nil {
+		return nil, nil, err
+	}
+	stdin := string(line) + "\n"
+	return argv, &stdin, nil
 }
 
 // NewMapper returns a Claude mapper.

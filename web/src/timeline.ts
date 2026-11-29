@@ -11,6 +11,7 @@ export type Entry = {
     | "usage";
   role?: "user" | "assistant";
   text?: string;
+  images?: { name: string; media_type: string }[];
   id?: string;
   name?: string;
   input?: unknown;
@@ -43,6 +44,9 @@ export function timeline(events: StreamEvent[]): Entry[] {
         kind: "message",
         role: "user",
         text: String(e.text ?? ""),
+        images: Array.isArray(e.images)
+          ? (e.images as { name: string; media_type: string }[])
+          : undefined,
       });
     else if (e.type === "text.delta" || e.type === "reasoning.delta") {
       const kind = e.type === "text.delta" ? "message" : "reasoning";

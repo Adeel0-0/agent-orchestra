@@ -1,0 +1,38 @@
+/** Images pasted or dropped into the composer, before they are sent. The server
+ * checks them again by content; these checks give an immediate, clear message. */
+export const MAX_IMAGES = 4;
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const IMAGE_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+];
+
+export type PendingImage = { media_type: string; data: string; url: string };
+
+/** Why a file cannot be attached, or null when it can. */
+export function imageProblem(
+  file: { type: string; size: number },
+  alreadyAttached: number,
+): string | null {
+  if (!IMAGE_TYPES.includes(file.type))
+    return "Only PNG, JPEG, GIF and WebP images can be attached.";
+  if (file.size > MAX_IMAGE_BYTES) return "Each image must be 5 MB or smaller.";
+  if (alreadyAttached >= MAX_IMAGES)
+    return "A message can carry at most 4 images.";
+  return null;
+}
+
+/** The file's bytes as base64 (no data: prefix). */
+export function readBase64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? "");
+      resolve(result.slice(result.indexOf(",") + 1));
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
