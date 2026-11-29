@@ -106,6 +106,20 @@ type Player interface {
 	AnswerPermission(requestID string, allow bool) error
 }
 
+// Image is a picture attached to a prompt: a file Orchestra stored outside the
+// project, already checked to be a PNG, JPEG, GIF or WebP image.
+type Image struct {
+	Path      string // absolute path of the stored file
+	MediaType string // image/png, image/jpeg, image/gif or image/webp
+}
+
+// ImageSender is implemented by players whose agent can look at images. A turn with
+// images is only started on a player that has it and returns true from AcceptsImages.
+type ImageSender interface {
+	AcceptsImages() bool
+	SendWithImages(ctx context.Context, prompt string, images []Image, emit func(Event)) error
+}
+
 // Snapshotter is implemented by players whose conversation lives in Orchestra
 // (OpenRouter), so the server can save and restore it across restarts.
 type Snapshotter interface {
@@ -246,6 +260,12 @@ type CLIBackend interface {
 	NewMapper(cwd string) Mapper
 }
 
+// ImageCommandBuilder is implemented by CLI backends that can pass images to their
+// agent; it builds the command for a turn with images.
+type ImageCommandBuilder interface {
+	BuildImageCommand(prompt string, images []Image, opts Options) (argv []string, stdin *string, err error)
+}
+
 // safeSessionID matches backend session ids that are safe to put in argv: they come
 // from the CLI's own output and are stored, so they are checked before reuse (an id
 // starting with "-" would be read as an option).
@@ -294,6 +314,31 @@ func (p *CLIPlayer) AnswerPermission(string, bool) error {
 // Send runs one turn. Cancelling ctx kills the CLI and everything it started.
 func (p *CLIPlayer) Send(ctx context.Context, prompt string, emit func(Event)) error {
 	argv, stdin := p.Backend.BuildCommand(prompt, p.Opts)
+	return p.sendCommand(ctx, argv, stdin, emit)
+}
+
+// AcceptsImages reports whether this CLI's backend can pass images.
+func (p *CLIPlayer) AcceptsImages() bool {
+	_, ok := p.Backend.(ImageCommandBuilder)
+	return ok
+}
+
+// SendWithImages runs one turn whose prompt carries images.
+func (p *CLIPlayer) SendWithImages(ctx context.Context, prompt string, images []Image, emit func(Event)) error {
+	builder, ok := p.Backend.(ImageCommandBuilder)
+	if !ok || len(images) == 0 {
+		return p.Send(ctx, prompt, emit)
+	}
+	argv, stdin, err := builder.BuildImageCommand(prompt, images, p.Opts)
+	if err != nil {
+		emit(ErrorEvent("Could not attach the images: " + err.Error()))
+		emit(NewEvent(TurnCompleted, map[string]any{"stop_reason": "error"}))
+		return nil
+	}
+	return p.sendCommand(ctx, argv, stdin, emit)
+}
+
+func (p *CLIPlayer) sendCommand(ctx context.Context, argv []string, stdin *string, emit func(Event)) error {
 	mapper := p.Backend.NewMapper(p.Opts.Cwd)
 	proc, err := runner.StartStream(argv, runner.StreamOptions{Cwd: p.Opts.Cwd, Stdin: stdin})
 	if err != nil {

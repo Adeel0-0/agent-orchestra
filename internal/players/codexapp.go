@@ -129,6 +129,7 @@ type codexTurn struct {
 	files    map[string][]string // fileChange item id -> paths
 	usage    [3]int64            // input, output, cached input tokens of this turn
 	nonce    string              // makes approval ids unique across turns (server ids restart at 0)
+	images   []Image             // attached to this turn's input
 	done     bool
 	failure  string
 }
@@ -142,6 +143,14 @@ func (t *codexTurn) request(method string, params map[string]any) error {
 // Send runs one turn. Cancelling ctx interrupts the turn, then stops the server and
 // everything it started.
 func (p *CodexAppPlayer) Send(ctx context.Context, prompt string, emit func(Event)) error {
+	return p.SendWithImages(ctx, prompt, nil, emit)
+}
+
+// AcceptsImages: the app server reads local image files (`localImage` input).
+func (p *CodexAppPlayer) AcceptsImages() bool { return true }
+
+// SendWithImages runs one turn whose input is the prompt followed by the images.
+func (p *CodexAppPlayer) SendWithImages(ctx context.Context, prompt string, images []Image, emit func(Event)) error {
 	conn, err := p.dial(p.Opts.Cwd)
 	if err != nil {
 		emit(ErrorEvent("Could not start `codex app-server`: " + err.Error()))
@@ -163,7 +172,7 @@ func (p *CodexAppPlayer) Send(ctx context.Context, prompt string, emit func(Even
 	}()
 
 	t := &codexTurn{p: p, conn: conn, emit: emit, waiting: map[int]string{}, files: map[string][]string{},
-		nonce: randomNonce()}
+		nonce: randomNonce(), images: images}
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
@@ -293,7 +302,7 @@ func (t *codexTurn) response(rawID any, msg map[string]any, prompt string) {
 		}
 		t.emit(NewEvent(SessionStarted, map[string]any{"backend_session_id": t.threadID, "model": modelValue}))
 		if err := t.request("turn/start", map[string]any{"threadId": t.threadID,
-			"input": []any{map[string]any{"type": "text", "text": prompt}}}); err != nil {
+			"input": t.input(prompt)}); err != nil {
 			t.failure = err.Error()
 		}
 	case "turn/start":
@@ -302,6 +311,15 @@ func (t *codexTurn) response(rawID any, msg map[string]any, prompt string) {
 		t.turnID = id
 		t.idsMu.Unlock()
 	}
+}
+
+// input is the turn's user input: the prompt, then each image as a local file.
+func (t *codexTurn) input(prompt string) []any {
+	in := []any{map[string]any{"type": "text", "text": prompt}}
+	for _, img := range t.images {
+		in = append(in, map[string]any{"type": "localImage", "path": img.Path})
+	}
+	return in
 }
 
 func (t *codexTurn) serverRequest(method string, rawID any, params map[string]any) {

@@ -176,6 +176,21 @@ func (m *Manager) folderOf(session Session) (string, error) {
 // the turn belongs to the manager, not the caller. prompt is any so JSON values are
 // validated here with the Python message.
 func (m *Manager) Start(sid string, prompt any) error {
+	return m.StartWithImages(sid, prompt, nil)
+}
+
+// Busy reports whether a turn is running in the session (a cheap early check; Start
+// still decides under its own lock).
+func (m *Manager) Busy(sid string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.turns[sid]
+	return t != nil && t.running()
+}
+
+// StartWithImages is Start for a prompt with attached images (already stored by
+// Store.SaveAttachments). Agents that cannot look at images refuse the turn.
+func (m *Manager) StartWithImages(sid string, prompt any, images []Attachment) error {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
 	m.mu.Lock()
@@ -237,7 +252,20 @@ func (m *Manager) Start(sid string, prompt any) error {
 	if err != nil {
 		return err
 	}
-	if _, err := m.Publish(sid, map[string]any{"type": "message.user", "text": text}); err != nil {
+	var pics []players.Image
+	userEvent := map[string]any{"type": "message.user", "text": text}
+	if len(images) > 0 {
+		if is, ok := player.(players.ImageSender); !ok || !is.AcceptsImages() {
+			return requestErr("This agent cannot look at images. Use Codex, Claude Code or an OpenRouter model with vision.")
+		}
+		var meta []any
+		for _, a := range images {
+			pics = append(pics, a.Image)
+			meta = append(meta, map[string]any{"name": a.Name, "media_type": a.Image.MediaType})
+		}
+		userEvent["images"] = meta // names only; the pictures stay in the data folder
+	}
+	if _, err := m.Publish(sid, userEvent); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -249,7 +277,7 @@ func (m *Manager) Start(sid string, prompt any) error {
 	m.turns[sid] = t
 	m.mu.Unlock()
 	started = true
-	go m.run(ctx, sid, text, player, ls, t)
+	go m.run(ctx, sid, text, pics, player, ls, t)
 	return nil
 }
 
@@ -356,7 +384,7 @@ type turnOutcome struct {
 	failure   error
 }
 
-func (m *Manager) run(ctx context.Context, sid, prompt string, player players.Player, ls lease, t *turn) {
+func (m *Manager) run(ctx context.Context, sid, prompt string, images []players.Image, player players.Player, ls lease, t *turn) {
 	defer close(t.done)
 	hbCtx, hbStop := context.WithCancel(context.Background())
 	hbDone := make(chan struct{})
@@ -368,7 +396,7 @@ func (m *Manager) run(ctx context.Context, sid, prompt string, player players.Pl
 	runCtx, stopRun := context.WithCancel(ctx)
 	out := &turnOutcome{status: "idle"}
 	emit := func(e players.Event) { m.handleEvent(runCtx, stopRun, sid, e, out) }
-	sendErr := safeSend(runCtx, player, prompt, emit)
+	sendErr := safeSend(runCtx, player, prompt, images, emit)
 
 	out.mu.Lock()
 	out.finished = true
@@ -469,12 +497,15 @@ func (m *Manager) handleEvent(ctx context.Context, stop func(), sid string, e pl
 	}
 }
 
-func safeSend(ctx context.Context, player players.Player, prompt string, emit func(players.Event)) (err error) {
+func safeSend(ctx context.Context, player players.Player, prompt string, images []players.Image, emit func(players.Event)) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panic: %v", r)
 		}
 	}()
+	if is, ok := player.(players.ImageSender); ok && len(images) > 0 {
+		return is.SendWithImages(ctx, prompt, images, emit)
+	}
 	return player.Send(ctx, prompt, emit)
 }
 

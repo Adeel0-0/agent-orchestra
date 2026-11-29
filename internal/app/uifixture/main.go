@@ -108,7 +108,7 @@ func run() error {
 	link := func() string {
 		return fmt.Sprintf("http://127.0.0.1:%d/#bootstrap=%s", port, a.Bootstrap.Issue(120*time.Second))
 	}
-	line, _ := json.Marshal(map[string]string{"url": link(), "review_url": link(), "run_url": link(), "ui_url": link(), "project": project})
+	line, _ := json.Marshal(map[string]string{"url": link(), "review_url": link(), "run_url": link(), "ui_url": link(), "image_url": link(), "project": project})
 	fmt.Printf("ORCHESTRA_E2E_READY %s\n", line)
 
 	bufio.NewReader(os.Stdin).ReadString('\n') // the test writes a line (or closes stdin) to stop us
@@ -203,6 +203,15 @@ func (p *autoPlayer) Send(ctx context.Context, _ string, emit func(players.Event
 		emit(players.NewEvent(players.FileChanged, map[string]any{"path": "greeting.py", "kind": "update"}))
 		emit(players.NewEvent(players.TextDelta, map[string]any{"text": "Updated greeting.py."}))
 	}
+	emit(players.NewEvent(players.TurnCompleted, map[string]any{"stop_reason": "end_turn"}))
+	return nil
+}
+
+// The fixture Claude can look at images: it says how many it received.
+func (p *autoPlayer) AcceptsImages() bool { return p.id == "claude" }
+
+func (p *autoPlayer) SendWithImages(ctx context.Context, prompt string, images []players.Image, emit func(players.Event)) error {
+	emit(players.NewEvent(players.TextDelta, map[string]any{"text": fmt.Sprintf("I can see %d image(s).", len(images))}))
 	emit(players.NewEvent(players.TurnCompleted, map[string]any{"stop_reason": "end_turn"}))
 	return nil
 }

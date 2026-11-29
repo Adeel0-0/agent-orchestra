@@ -211,6 +211,18 @@ export function Transcript({
                     {row.text ?? ""}
                   </Markdown>
                 </div>
+                {row.images && row.images.length > 0 && (
+                  <div className="message-images">
+                    {row.images.map((img) => (
+                      <AttachmentImage
+                        key={img.name}
+                        api={api}
+                        sid={sid}
+                        name={img.name}
+                      />
+                    ))}
+                  </div>
+                )}
               </article>
             ) : row.kind === "tool" ? (
               <Tool key={row.key} row={row} />
@@ -269,5 +281,46 @@ export function Transcript({
         </button>
       )}
     </div>
+  );
+}
+
+/** A pasted image from the session's attachments. The request needs the launch
+ * token, so the image is fetched and shown through a temporary object URL. */
+function AttachmentImage({
+  api,
+  sid,
+  name,
+}: {
+  api: Api;
+  sid: string;
+  name: string;
+}) {
+  const [url, setUrl] = useState<string | null>(null),
+    [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const abort = new AbortController();
+    let objectUrl: string | null = null;
+    api
+      .blob(
+        `/api/sessions/${encodeURIComponent(sid)}/attachments/${encodeURIComponent(name)}`,
+        abort.signal,
+      )
+      .then((blob) => {
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      })
+      .catch(() => !abort.signal.aborted && setFailed(true));
+    return () => {
+      abort.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [api, sid, name]);
+  if (failed) return <span className="image-missing">Image unavailable</span>;
+  return url ? (
+    <a href={url} target="_blank" rel="noreferrer" className="message-image">
+      <img src={url} alt="Image you attached" />
+    </a>
+  ) : (
+    <span className="message-image loading" aria-label="Loading image" />
   );
 }

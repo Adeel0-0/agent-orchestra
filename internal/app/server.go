@@ -292,6 +292,19 @@ func (a *App) sessionRoute(w http.ResponseWriter, r *http.Request, sid string, r
 		if methodAllowed(w, r, http.MethodPost) {
 			a.serve(w, r, func(w http.ResponseWriter, r *http.Request) error { return a.cancel(w, r, sid) })
 		}
+	case len(rest) == 2 && rest[0] == "attachments" && rest[1] != "":
+		if methodAllowed(w, r, http.MethodGet) {
+			a.serve(w, r, func(w http.ResponseWriter, r *http.Request) error {
+				path, media, err := a.Store.AttachmentPath(sid, rest[1])
+				if err != nil {
+					return err
+				}
+				w.Header().Set("Content-Type", media)
+				w.Header().Set("Content-Disposition", "inline")
+				http.ServeFile(w, r, path)
+				return nil
+			})
+		}
 	case len(rest) == 1 && rest[0] == "review":
 		if methodAllowed(w, r, http.MethodGet, http.MethodPost) {
 			a.serve(w, r, func(w http.ResponseWriter, r *http.Request) error { return a.review(w, r, sid) })
@@ -523,11 +536,22 @@ func (a *App) review(w http.ResponseWriter, r *http.Request, sid string) error {
 }
 
 func (a *App) messages(w http.ResponseWriter, r *http.Request, sid string) error {
-	data, err := readBody(r, []string{"prompt"}, maxBodyBytes)
+	data, err := readBody(r, []string{"prompt", "images"}, maxMessageBytes)
 	if err != nil {
 		return err
 	}
-	if err := a.Manager.Start(sid, data["prompt"]); err != nil {
+	var images []Attachment
+	if raw, ok := data["images"]; ok && raw != nil {
+		// Refuse early, before decoding and writing up to 20 MB of images.
+		if a.Manager.Busy(sid) {
+			return conflictErr("A turn is already running in this session")
+		}
+		if images, err = a.Store.SaveAttachments(sid, raw); err != nil {
+			return err
+		}
+	}
+	if err := a.Manager.StartWithImages(sid, data["prompt"], images); err != nil {
+		a.Store.DeleteAttachments(images)
 		return err
 	}
 	session, err := a.Store.Session(sid)
