@@ -54,6 +54,7 @@ func commands() []command {
 			flags: []flagSpec{{Name: "force", Kind: "bool"}}, run: cmdInit},
 	}
 	cmds = append(cmds, backendCommands()...)
+	cmds = append(cmds, packagingCommands()...)
 	return append(cmds, openRouterCommands()...)
 }
 
@@ -64,6 +65,9 @@ func run(args []string, out, errOut io.Writer) int {
 	// Like Python: no arguments (or a leading --browser) opens the workspace.
 	if len(args) == 0 || args[0] == "--browser" {
 		args = append([]string{"ui"}, args...)
+	}
+	if args[0] == "--version" {
+		args = []string{"version"}
 	}
 	if args[0] == "-h" || args[0] == "--help" {
 		usage(out, cmds)

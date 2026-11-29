@@ -35,7 +35,15 @@ Then:
 ```bash
 orchestra doctor      # which agents are installed and signed in
 orchestra             # open the workspace in your browser
+orchestra shortcut    # add "Agent Orchestra" to the Start menu / app menu
+orchestra version
 ```
+
+`orchestra shortcut` adds a launcher that opens the workspace like a desktop app: a Start menu entry on Windows, an app-menu entry on Linux (`~/.local/share/applications`), and `~/Applications/Agent Orchestra.command` on macOS. It points at the `orchestra` you ran it with, so install first (`go install ...`) rather than using `go run`. The launcher opens a terminal window that keeps the local server running; close it to stop Orchestra. `orchestra shortcut --remove` takes it away again.
+
+### Release builds
+
+`go run ./tools/release -version v1.2.3` cross-compiles Orchestra for Windows, Linux and macOS (amd64 and arm64, no cgo) into `dist-release/`, with the browser workspace embedded and a `SHA256SUMS` file. It only builds; publishing them (for example with `gh release create`) is a separate step. Run `cd web; npm run build` first if the UI changed.
 
 The workspace has projects and sessions, a streaming chat with approval buttons, agent and model selection, a diff of changed files, settings and light/dark themes. Type or paste the project folder path (there is no native folder picker yet). It runs on a private `127.0.0.1` port; Ctrl+C in the terminal stops it and the agents. Reloading the page needs a fresh launch, because the one-use bootstrap link has been spent. See [docs/WINDOW.md](docs/WINDOW.md).
 
