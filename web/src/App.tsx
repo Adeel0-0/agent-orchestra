@@ -40,6 +40,18 @@ import { Transcript } from "./Transcript";
 import { DiffPane } from "./DiffPane";
 import { ReviewBar } from "./ReviewBar";
 import { RunForm, RunView, runDot, runLabel } from "./Runs";
+import { COMMANDS, parseCommand, type Command } from "./commands";
+import { isFresh, notificationFor } from "./notify";
+import type { SearchHit } from "./types";
+
+const NOTIFY_KEY = "orchestra-notify";
+function storedNotify(): boolean {
+  try {
+    return localStorage.getItem(NOTIFY_KEY) === "on";
+  } catch {
+    return false;
+  }
+}
 
 const AGENTS = [
   { id: "codex", name: "Codex" },
@@ -257,6 +269,68 @@ export function App({ api }: { api: Api }) {
   }, [sessionId]);
   const [runs, setRuns] = useState<Run[]>([]),
     [runView, setRunView] = useState<string | null>(null);
+  const [hint, setHint] = useState(""),
+    [notify, setNotify] = useState(storedNotify),
+    [searchText, setSearchText] = useState(""),
+    [searchHits, setSearchHits] = useState<SearchHit[] | null>(null),
+    [searchPartial, setSearchPartial] = useState(false);
+  useEffect(() => setHint(""), [sessionId]);
+  // Session search: titles, prompts and replies, after a short pause in typing.
+  useEffect(() => {
+    const q = searchText.trim();
+    if (!projectId || q.length < 2) {
+      setSearchHits(null);
+      return;
+    }
+    let stale = false;
+    // Aborting tells the server to stop searching for a query typed over.
+    const abort = new AbortController();
+    const timer = setTimeout(() => {
+      api
+        .request<{ hits: SearchHit[]; partial: boolean }>(
+          `/api/projects/${projectId}/search?q=${encodeURIComponent(q)}`,
+          "GET",
+          undefined,
+          abort.signal,
+        )
+        .then((res) => {
+          if (stale) return;
+          setSearchHits(res.hits);
+          setSearchPartial(res.partial);
+        })
+        .catch((e) => {
+          if (!stale && !abort.signal.aborted) setError(message(e));
+        });
+    }, 250);
+    return () => {
+      stale = true;
+      abort.abort();
+      clearTimeout(timer);
+    };
+  }, [api, projectId, searchText]);
+  async function toggleNotify(on: boolean) {
+    if (on) {
+      if (typeof Notification === "undefined") {
+        setError("This browser cannot show desktop notifications.");
+        return;
+      }
+      const permission =
+        Notification.permission === "granted"
+          ? "granted"
+          : await Notification.requestPermission();
+      if (permission !== "granted") {
+        setError("The browser did not allow notifications for Orchestra.");
+        return;
+      }
+    }
+    try {
+      if (on) localStorage.setItem(NOTIFY_KEY, "on");
+      else localStorage.removeItem(NOTIFY_KEY);
+    } catch {
+      // Not remembered across reloads; still works for this tab.
+    }
+    setNotify(on);
+  }
   const refreshRuns = useCallback(async () => {
     if (!projectId) {
       setRuns([]);
@@ -364,6 +438,42 @@ export function App({ api }: { api: Api }) {
     }
   }, [lastType, events.length, refreshReview, refreshDiff, refreshSessions]);
   const verify = latestVerify(events);
+  // Desktop notifications for the open session while the tab is in the background.
+  // Events already in the transcript when a session opens are never announced.
+  const announced = useRef<{
+    sid: string | null;
+    seq: number;
+    openedAt: number;
+  }>({ sid: null, seq: 0, openedAt: 0 });
+  useEffect(() => {
+    const last = events.at(-1)?.seq ?? 0;
+    const seen = announced.current;
+    if (seen.sid !== sessionId) {
+      // Server timestamps are seconds; allow a little clock skew.
+      announced.current = {
+        sid: sessionId,
+        seq: last,
+        openedAt: Date.now() / 1000 - 2,
+      };
+      return;
+    }
+    const canShow =
+      notify &&
+      document.hidden &&
+      typeof Notification !== "undefined" &&
+      Notification.permission === "granted";
+    if (canShow)
+      for (const e of events) {
+        if (!isFresh(e, seen.seq, seen.openedAt)) continue;
+        const notice = notificationFor(e, session?.title ?? "Orchestra");
+        if (notice)
+          new Notification(notice.title, {
+            body: notice.body,
+            tag: `${sessionId}-${e.seq}`,
+          });
+      }
+    announced.current = { ...seen, seq: Math.max(seen.seq, last) };
+  }, [events, sessionId, notify, session?.title]);
   async function act(
     action: string,
     extra: Record<string, unknown> = {},
@@ -476,10 +586,52 @@ export function App({ api }: { api: Api }) {
     setModel(created.model ?? "");
     return created;
   }
+  function runCommand(command: Command) {
+    setError("");
+    setHint("");
+    switch (command.kind) {
+      case "new":
+        newSession();
+        break;
+      case "stop":
+        if (busy) void stop();
+        else setHint("Nothing is running.");
+        break;
+      case "verify":
+        if (session) void act("verify");
+        else setError("Open a session first.");
+        break;
+      case "model":
+        if (command.arg) {
+          setModel(command.arg);
+          setHint(
+            `Model set to ${command.arg}; your next message starts a new session with it.`,
+          );
+        } else setHint("Usage: /model <model id>");
+        break;
+      case "help":
+        setHint(COMMANDS.map((c) => `${c.name}: ${c.help}`).join(" · "));
+        break;
+      case "unknown":
+        setError(
+          `Unknown command ${command.arg}. Type /help for the list, or start the message with a space to send it to the agent as it is.`,
+        );
+        break;
+    }
+  }
   async function submit(event?: FormEvent) {
     event?.preventDefault();
+    const command = parseCommand(prompt);
+    if (command.kind !== "none") {
+      // Commands act on the workspace and are never sent to the agent. An unknown
+      // one keeps the text, so a prompt like "/tmp is full" is not lost.
+      if (command.kind !== "unknown") setPrompt("");
+      runCommand(command);
+      return;
+    }
     if (!prompt.trim() || busy || submitting) return;
     setError("");
+    setHint("");
     setSubmitting(true);
     let active = session;
     const scope = projectScope.current;
@@ -621,20 +773,58 @@ export function App({ api }: { api: Api }) {
                 </button>
                 {item.id === projectId && (
                   <div className="session-list">
-                    {sessions.map((item) => (
-                      <button
-                        key={item.id}
-                        className={`session-item ${item.id === sessionId ? "selected" : ""}`}
-                        onClick={() => {
-                          setSessionId(item.id);
-                          setShowNav(innerWidth >= 760);
-                        }}
-                        title={`${item.title} — ${agentName(item.player)}`}
-                      >
-                        <span className={`status-dot ${item.status}`} />
-                        <span>{item.title}</span>
-                      </button>
-                    ))}
+                    {sessions.length > 0 && (
+                      <input
+                        className="session-search"
+                        aria-label="Search sessions"
+                        placeholder="Search sessions"
+                        value={searchText}
+                        onChange={(event) => setSearchText(event.target.value)}
+                      />
+                    )}
+                    {searchHits &&
+                      (searchHits.length === 0 ? (
+                        <p className="rail-empty">
+                          {searchPartial
+                            ? "No match in the sessions searched so far. Try more specific words."
+                            : "No sessions match."}
+                        </p>
+                      ) : (
+                        searchHits.map((hit) => (
+                          <button
+                            key={hit.session_id}
+                            className={`session-item search-hit ${hit.session_id === sessionId ? "selected" : ""}`}
+                            onClick={() => {
+                              setSessionId(hit.session_id);
+                              setSearchText("");
+                              setShowNav(innerWidth >= 760);
+                            }}
+                          >
+                            <span>{hit.title}</span>
+                            {hit.where !== "title" && (
+                              <small>
+                                {hit.where === "prompt" ? "You: " : "Agent: "}
+                                {hit.snippet}
+                              </small>
+                            )}
+                          </button>
+                        ))
+                      ))}
+                    {!searchHits &&
+                      sessions.map((item) => (
+                        <button
+                          key={item.id}
+                          className={`session-item ${item.id === sessionId ? "selected" : ""}`}
+                          onClick={() => {
+                            setSessionId(item.id);
+                            setShowNav(innerWidth >= 760);
+                          }}
+                          title={`${item.title} — ${agentName(item.player)}`}
+                        >
+                          <span className={`status-dot ${item.status}`} />
+                          <span>{item.title}</span>
+                        </button>
+                      ))}
                     <button className="new-session-inline" onClick={newSession}>
                       <Plus size={14} />
                       New session
@@ -942,7 +1132,8 @@ export function App({ api }: { api: Api }) {
                     ? "A new session will start with this agent and model."
                     : connection === "reconnecting"
                       ? "Reconnecting. Your agent continues working."
-                      : "Enter to send · Shift+Enter for a new line"}
+                      : hint ||
+                        "Enter to send · Shift+Enter for a new line · /help for commands"}
                 </span>
                 <span>Local workspace</span>
               </div>
@@ -1173,6 +1364,21 @@ export function App({ api }: { api: Api }) {
               <option value="light">Light</option>
               <option value="dark">Dark</option>
             </select>
+          </label>
+          <label className="check-field">
+            <input
+              type="checkbox"
+              checked={notify}
+              onChange={(event) => void toggleNotify(event.target.checked)}
+            />
+            <span>
+              <strong>Desktop notifications</strong>
+              <small>
+                When Orchestra is in the background, tell me when the open
+                session needs an approval, finishes a turn or finishes
+                verifying.
+              </small>
+            </span>
           </label>
           <label className="field">
             Default agent

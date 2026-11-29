@@ -108,7 +108,7 @@ func run() error {
 	link := func() string {
 		return fmt.Sprintf("http://127.0.0.1:%d/#bootstrap=%s", port, a.Bootstrap.Issue(120*time.Second))
 	}
-	line, _ := json.Marshal(map[string]string{"url": link(), "review_url": link(), "run_url": link(), "project": project})
+	line, _ := json.Marshal(map[string]string{"url": link(), "review_url": link(), "run_url": link(), "ui_url": link(), "project": project})
 	fmt.Printf("ORCHESTRA_E2E_READY %s\n", line)
 
 	bufio.NewReader(os.Stdin).ReadString('\n') // the test writes a line (or closes stdin) to stop us

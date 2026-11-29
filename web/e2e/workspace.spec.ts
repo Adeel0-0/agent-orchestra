@@ -10,6 +10,7 @@ let child: ChildProcessWithoutNullStreams,
   url: string,
   reviewUrl: string,
   runUrl: string,
+  uiUrl: string,
   project: string;
 const fixtureErrors: string[] = [];
 test.beforeAll(async () => {
@@ -24,6 +25,7 @@ test.beforeAll(async () => {
     url: string;
     review_url: string;
     run_url: string;
+    ui_url: string;
     project: string;
   }>((yes, no) => {
     let output = "";
@@ -45,7 +47,13 @@ test.beforeAll(async () => {
       no(new Error(`Fixture exited ${code}`));
     });
   });
-  ({ url, review_url: reviewUrl, run_url: runUrl, project } = ready);
+  ({
+    url,
+    review_url: reviewUrl,
+    run_url: runUrl,
+    ui_url: uiUrl,
+    project,
+  } = ready);
 });
 test.afterAll(async () => {
   if (child && !child.killed) {
@@ -336,6 +344,64 @@ test("runs: a race keeps one entry, a relay finishes after an approving review",
   await run.getByRole("button", { name: "Open session" }).first().click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
   await expect(page.getByText("Updated greeting.py.").first()).toBeVisible();
+  expect(browserErrors).toEqual([]);
+  await page.close();
+});
+
+test("session search, slash commands and desktop notification setting", async ({
+  page,
+  context,
+}) => {
+  const browserErrors: string[] = [];
+  page.on("pageerror", (error) => browserErrors.push(error.message));
+  await context.grantPermissions(["notifications"]);
+  await page.goto(uiUrl);
+  await expect(
+    page.getByText("Sample project", { exact: true }).first(),
+  ).toBeVisible();
+
+  // Search finds a session by its assistant reply, not only by title.
+  await page.getByLabel("Search sessions").fill("offline acceptance");
+  const hit = page.locator(".search-hit").first();
+  await expect(hit).toContainText("Agent:");
+  await expect(hit).toContainText("offline acceptance");
+  await page.getByLabel("Search sessions").fill("no such words anywhere");
+  await expect(page.getByText("No sessions match.")).toBeVisible();
+  await page.getByLabel("Search sessions").fill("");
+  await expect(page.locator(".search-hit")).toHaveCount(0);
+
+  // Slash commands act on the workspace and never reach the agent.
+  const box = page.getByRole("textbox", { name: "Message" });
+  await box.fill("/help");
+  await box.press("Enter");
+  await expect(page.getByText(/\/verify: Run the project/)).toBeVisible();
+  await box.fill("/model fixture-large");
+  await box.press("Enter");
+  await expect(page.getByLabel("Model", { exact: true })).toHaveValue(
+    "fixture-large",
+  );
+  await box.fill("/deploy");
+  await box.press("Enter");
+  await expect(page.getByText("Unknown command /deploy")).toBeVisible();
+  // An unknown command keeps the text, so a prompt like "/tmp is full" is not lost.
+  await expect(box).toHaveValue("/deploy");
+  // A prompt that only starts like a command goes to the agent: no command runs.
+  await box.fill("/help me read this stack trace");
+  await expect(box).toHaveValue("/help me read this stack trace");
+
+  // Notifications are opt-in and remembered.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("checkbox", { name: /Desktop notifications/ }).check();
+  await expect(
+    page.getByRole("checkbox", { name: /Desktop notifications/ }),
+  ).toBeChecked();
+  expect(
+    await page.evaluate(() => localStorage.getItem("orchestra-notify")),
+  ).toBe("on");
+  await page.getByRole("checkbox", { name: /Desktop notifications/ }).uncheck();
+  expect(
+    await page.evaluate(() => localStorage.getItem("orchestra-notify")),
+  ).toBeNull();
   expect(browserErrors).toEqual([]);
   await page.close();
 });

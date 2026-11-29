@@ -26,6 +26,12 @@ export type ReviewState = {
   has_remote: boolean;
   gh_available: boolean;
 };
+export type SearchHit = {
+  session_id: string;
+  title: string;
+  where: "title" | "prompt" | "reply";
+  snippet: string;
+};
 export type PlayerSpec = {
   player: string;
   model: string | null;
