@@ -88,7 +88,8 @@ func builtin() []Spec {
 		{
 			ID: players.CodexID, DisplayName: players.CodexDisplayName, Executable: players.CodexExecutable,
 			InstallHint: players.CodexInstallHint, LoginHint: players.CodexLoginHint,
-			LoginCheck: players.CodexLoginCheck, New: cliNew(players.NewCodex),
+			// App server with live approvals; ORCHESTRA_CODEX_TRANSPORT=exec falls back to `codex exec`.
+			LoginCheck: players.CodexLoginCheck, New: players.NewCodexPlayer,
 		},
 		{
 			ID: players.AntigravityID, DisplayName: players.AntigravityDisplayName,

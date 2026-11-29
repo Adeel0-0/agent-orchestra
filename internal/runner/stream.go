@@ -30,6 +30,9 @@ type StreamOptions struct {
 	Cwd   string
 	Env   map[string]string
 	Stdin *string // written then closed; nil means no stdin
+	// Interactive keeps stdin open for WriteLine (a JSON-RPC conversation such as
+	// `codex app-server`). It cannot be combined with Stdin.
+	Interactive bool
 }
 
 // Process is a running command whose stdout is read line by line as it is printed.
@@ -39,6 +42,9 @@ type Process struct {
 	group  *processGroup
 	stdout io.ReadCloser
 	stderr *lockedBuffer
+
+	stdinMu sync.Mutex     // one writer at a time, so lines never interleave
+	stdin   io.WriteCloser // nil unless Interactive or after CloseStdin
 
 	waitOnce sync.Once
 	exitCode int
@@ -80,11 +86,23 @@ func StartStream(argv []string, opts StreamOptions) (*Process, error) {
 	}
 	cmd.Dir = opts.Cwd
 	cmd.Env = mergeEnv(opts.Env)
+	if opts.Stdin != nil && opts.Interactive {
+		return nil, errors.New("Stdin and Interactive cannot be combined")
+	}
 	if opts.Stdin != nil {
 		cmd.Stdin = strings.NewReader(*opts.Stdin)
 	}
+	var stdin io.WriteCloser
+	if opts.Interactive {
+		if stdin, err = cmd.StdinPipe(); err != nil {
+			return nil, err
+		}
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		if stdin != nil {
+			stdin.Close()
+		}
 		return nil, err
 	}
 	stderr := &lockedBuffer{}
@@ -104,7 +122,31 @@ func StartStream(argv []string, opts StreamOptions) (*Process, error) {
 		group.close()
 		return nil, err
 	}
-	return &Process{cmd: cmd, group: group, stdout: stdout, stderr: stderr, exitCode: -1}, nil
+	return &Process{cmd: cmd, group: group, stdout: stdout, stderr: stderr, stdin: stdin, exitCode: -1}, nil
+}
+
+// ErrStdinClosed is returned by WriteLine when stdin is not open for writing.
+var ErrStdinClosed = errors.New("process stdin is closed")
+
+// WriteLine writes data and a newline to an Interactive process's stdin.
+func (p *Process) WriteLine(data []byte) error {
+	p.stdinMu.Lock()
+	defer p.stdinMu.Unlock()
+	if p.stdin == nil {
+		return ErrStdinClosed
+	}
+	_, err := p.stdin.Write(append(append([]byte(nil), data...), '\n'))
+	return err
+}
+
+// CloseStdin closes an Interactive process's stdin; later WriteLine calls fail.
+func (p *Process) CloseStdin() {
+	p.stdinMu.Lock()
+	defer p.stdinMu.Unlock()
+	if p.stdin != nil {
+		p.stdin.Close()
+		p.stdin = nil
+	}
 }
 
 // Lines calls fn for every non-empty stdout line (without its line ending) until
