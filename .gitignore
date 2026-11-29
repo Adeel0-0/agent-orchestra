@@ -44,3 +44,6 @@ web/test-results/
 # Go binary build output
 /orchestra.exe
 /bin/
+
+# Release builds (go run ./tools/release)
+dist-release/
