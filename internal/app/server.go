@@ -234,6 +234,16 @@ func (a *App) route(w http.ResponseWriter, r *http.Request) {
 		if methodAllowed(w, r, http.MethodGet, http.MethodPost) {
 			a.serve(w, r, func(w http.ResponseWriter, r *http.Request) error { return a.sessions(w, r, parts[2]) })
 		}
+	case len(parts) == 4 && parts[0] == "api" && parts[1] == "projects" && parts[2] != "" && parts[3] == "search":
+		if methodAllowed(w, r, http.MethodGet) {
+			a.serve(w, r, func(w http.ResponseWriter, r *http.Request) error {
+				res, err := a.Store.SearchSessions(r.Context(), parts[2], r.URL.Query().Get("q"))
+				if err == nil {
+					writeJSON(w, 200, res)
+				}
+				return err
+			})
+		}
 	case len(parts) == 4 && parts[0] == "api" && parts[1] == "projects" && parts[2] != "" && parts[3] == "runs":
 		if methodAllowed(w, r, http.MethodGet, http.MethodPost) {
 			a.serve(w, r, func(w http.ResponseWriter, r *http.Request) error { return a.runs(w, r, parts[2]) })
