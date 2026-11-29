@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 let child: ChildProcessWithoutNullStreams,
   url: string,
   reviewUrl: string,
+  runUrl: string,
   project: string;
 const fixtureErrors: string[] = [];
 test.beforeAll(async () => {
@@ -22,6 +23,7 @@ test.beforeAll(async () => {
   const ready = await new Promise<{
     url: string;
     review_url: string;
+    run_url: string;
     project: string;
   }>((yes, no) => {
     let output = "";
@@ -43,7 +45,7 @@ test.beforeAll(async () => {
       no(new Error(`Fixture exited ${code}`));
     });
   });
-  ({ url, review_url: reviewUrl, project } = ready);
+  ({ url, review_url: reviewUrl, run_url: runUrl, project } = ready);
 });
 test.afterAll(async () => {
   if (child && !child.killed) {
@@ -287,6 +289,53 @@ test("isolated session: approve an edit, commit, verify state and merge back", a
     path: "test-results/review-merged.png",
     fullPage: true,
   });
+  expect(browserErrors).toEqual([]);
+  await page.close();
+});
+
+test("runs: a race keeps one entry, a relay finishes after an approving review", async ({
+  page,
+}) => {
+  const browserErrors: string[] = [];
+  page.on("pageerror", (error) => browserErrors.push(error.message));
+  const greeting = () =>
+    readFileSync(join(project, "greeting.py"), "utf8").replaceAll("\r", "");
+  await page.goto(runUrl);
+  await expect(
+    page.getByText("Sample project", { exact: true }).first(),
+  ).toBeVisible();
+
+  // Race: two agents edit the same file in their own copies; keep the second.
+  await page.getByRole("button", { name: "New run" }).click();
+  await page.getByLabel("Run task").fill("Change the greeting");
+  await page.getByLabel("Entrant 1 agent").selectOption("antigravity");
+  await page.getByLabel("Entrant 2 agent").selectOption("antigravity");
+  await page.getByRole("button", { name: "Start race" }).click();
+  const run = page.getByRole("dialog");
+  await expect(run.getByText("Finished")).toBeVisible();
+  await expect(run.getByRole("button", { name: "Keep this one" })).toHaveCount(
+    2,
+  );
+  await run.getByRole("button", { name: "Keep this one" }).nth(1).click();
+  await run.getByRole("button", { name: "Keep and merge" }).click();
+  await expect(run.getByText("Kept", { exact: true })).toBeVisible();
+  expect(greeting()).toBe('print("hi from antigravity")\n');
+  await page.screenshot({ path: "test-results/run-race.png", fullPage: true });
+  await page.getByRole("button", { name: "Close run" }).click();
+
+  // Relay: the implementer edits, the reviewer approves in round 1.
+  await page.getByRole("button", { name: "New run" }).click();
+  await page.getByRole("radio", { name: /Relay/ }).check();
+  await page.getByLabel("Run task").fill("Tidy the greeting");
+  await page.getByLabel("Implementer agent").selectOption("antigravity");
+  await page.getByLabel("Reviewer agent").selectOption("claude");
+  await page.getByRole("button", { name: "Start relay" }).click();
+  await expect(run.getByText("Finished")).toBeVisible();
+  await expect(run.getByText("Round 1: approved")).toBeVisible();
+  await page.screenshot({ path: "test-results/run-relay.png", fullPage: true });
+  await run.getByRole("button", { name: "Open session" }).first().click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  await expect(page.getByText("Updated greeting.py.").first()).toBeVisible();
   expect(browserErrors).toEqual([]);
   await page.close();
 });

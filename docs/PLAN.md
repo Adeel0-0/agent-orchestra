@@ -1,6 +1,6 @@
 # Agent Orchestra → a simple, self-owned coding-agent app
 
-Status (2026-11-29): **Phases 0-4 are done; Phase 5 (worktrees and review) is implemented in Go on branch `claude/phase5-worktrees`, not yet merged; Phase 6 is next.** Earlier status (2026-11-23): Phases 0-4 were first built in Python (PRs #1-#8), then the whole backend was ported to Go (engine in PR #9, everything else in PR #10) and the Python implementation was removed. **The Python implementation stopped after Phase 4**: Phase 5 (worktrees and review) was never started in Python and is to be built in Go. Live checks: Codex, Claude and Antigravity verified from the terminal (2026-11-21); Codex verified through the Go CLI and Go server, and the browser workspace verified against the Go server with a fake agent (2026-11-23). Still pending: OpenRouter live (needs the owner's key) and Claude/Antigravity through the server. Owner decisions since: backend in Go; browser workspace instead of a native window for now; strict config validation halted; Claude edit = auto mode. See `CHECKPOINT.md`.
+Status (2026-11-29): **Phases 0-5 are done (Phase 5 merged in PR #12); Phase 6 (race, relay, quota fallback) is implemented on branch `claude/phase6-orchestra`, not yet merged; Phase 7 is next.** Earlier status (2026-11-23): Phases 0-4 were first built in Python (PRs #1-#8), then the whole backend was ported to Go (engine in PR #9, everything else in PR #10) and the Python implementation was removed. **The Python implementation stopped after Phase 4**: Phase 5 (worktrees and review) was never started in Python and is to be built in Go. Live checks: Codex, Claude and Antigravity verified from the terminal (2026-11-21); Codex verified through the Go CLI and Go server, and the browser workspace verified against the Go server with a fake agent (2026-11-23). Still pending: OpenRouter live (needs the owner's key) and Claude/Antigravity through the server. Owner decisions since: backend in Go; browser workspace instead of a native window for now; strict config validation halted; Claude edit = auto mode. See `CHECKPOINT.md`.
 
 ## 1. The goal in one paragraph
 
@@ -317,7 +317,7 @@ and switch model, without touching the terminal.
 Check: two sessions with different players edit the same file in parallel without
 touching each other's work.
 
-### Phase 6: the orchestra part (4 to 5 days)
+### Phase 6: the orchestra part (4 to 5 days) — IMPLEMENTED in Go (2026-11-29): race, relay and quota fallback; the "cheap model explores first" step is not built, and fallback waits on `ClassifyError`
 
 This is what the paid tools charge for, and what the name promises.
 

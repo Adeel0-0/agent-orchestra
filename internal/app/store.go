@@ -196,7 +196,7 @@ func (s *Store) openDB() error {
 		return err
 	}
 	s.conn = conn
-	for _, stmt := range []string{"PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=ON", "PRAGMA journal_mode=WAL", schema} {
+	for _, stmt := range []string{"PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=ON", "PRAGMA journal_mode=WAL", schema, runsSchema} {
 		if _, err := conn.ExecContext(context.Background(), stmt); err != nil {
 			return err
 		}
@@ -205,6 +205,9 @@ func (s *Store) openDB() error {
 }
 
 func (s *Store) recover() error {
+	if err := s.interruptRuns(); err != nil {
+		return err
+	}
 	type row struct{ id, status string }
 	var rows []row
 	err := s.query(func(c *sql.Conn) error {

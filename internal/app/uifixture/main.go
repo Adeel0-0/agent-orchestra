@@ -73,6 +73,9 @@ func run() error {
 	a, err := app.New(app.Config{
 		Store: store, Port: port, Web: webui.FS(),
 		Factory: func(s app.Session, cwd string) (players.Player, error) {
+			if s.Player == "antigravity" || s.Player == "claude" {
+				return &autoPlayer{id: s.Player, cwd: cwd}, nil
+			}
 			id := "offline-test"
 			if s.BackendSessionID != nil {
 				id = *s.BackendSessionID
@@ -105,7 +108,7 @@ func run() error {
 	link := func() string {
 		return fmt.Sprintf("http://127.0.0.1:%d/#bootstrap=%s", port, a.Bootstrap.Issue(120*time.Second))
 	}
-	line, _ := json.Marshal(map[string]string{"url": link(), "review_url": link(), "project": project})
+	line, _ := json.Marshal(map[string]string{"url": link(), "review_url": link(), "run_url": link(), "project": project})
 	fmt.Printf("ORCHESTRA_E2E_READY %s\n", line)
 
 	bufio.NewReader(os.Stdin).ReadString('\n') // the test writes a line (or closes stdin) to stop us
@@ -175,6 +178,31 @@ func (p *fakePlayer) Send(ctx context.Context, _ string, emit func(players.Event
 	emit(players.NewEvent(players.ToolFinished, map[string]any{"id": "edit-1", "ok": allow}))
 	emit(players.NewEvent(players.TextDelta, map[string]any{"text": text}))
 	emit(players.NewEvent(players.Usage, map[string]any{"input_tokens": 120, "output_tokens": 32, "cost_usd": 0}))
+	emit(players.NewEvent(players.TurnCompleted, map[string]any{"stop_reason": "end_turn"}))
+	return nil
+}
+
+// autoPlayer is a fixture agent that edits without asking (as Antigravity, it plays a
+// race entrant or relay implementer) or reviews and approves (as Claude).
+type autoPlayer struct {
+	id  string
+	cwd string
+}
+
+func (p *autoPlayer) ID() string                         { return p.id }
+func (p *autoPlayer) SessionID() string                  { return "" }
+func (p *autoPlayer) AnswerPermission(string, bool) error { return nil }
+
+func (p *autoPlayer) Send(ctx context.Context, _ string, emit func(players.Event)) error {
+	if p.id == "claude" {
+		emit(players.NewEvent(players.TextDelta, map[string]any{"text": "The change is correct.\nVERDICT: APPROVE"}))
+	} else {
+		if err := os.WriteFile(filepath.Join(p.cwd, "greeting.py"), []byte("print(\"hi from "+p.id+"\")\n"), 0o644); err != nil {
+			return err
+		}
+		emit(players.NewEvent(players.FileChanged, map[string]any{"path": "greeting.py", "kind": "update"}))
+		emit(players.NewEvent(players.TextDelta, map[string]any{"text": "Updated greeting.py."}))
+	}
 	emit(players.NewEvent(players.TurnCompleted, map[string]any{"stop_reason": "end_turn"}))
 	return nil
 }

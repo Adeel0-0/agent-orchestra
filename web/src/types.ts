@@ -26,6 +26,45 @@ export type ReviewState = {
   has_remote: boolean;
   gh_available: boolean;
 };
+export type PlayerSpec = {
+  player: string;
+  model: string | null;
+  fallback?: PlayerSpec[];
+};
+export type RunMember = {
+  session_id: string;
+  role: "entrant" | "implementer" | "reviewer";
+  slot: number;
+  player: string;
+  model: string | null;
+  worktree: string;
+  active: boolean;
+};
+export type RunRound = {
+  round: number;
+  implementer: string;
+  reviewer: string;
+  verdict: "approve" | "changes" | "none";
+  review: string;
+};
+export type Run = {
+  id: string;
+  project_id: string;
+  kind: "race" | "relay";
+  status: string;
+  created: number;
+  updated: number;
+  state: {
+    prompt: string;
+    max_rounds?: number;
+    members: RunMember[];
+    rounds: RunRound[];
+    verify: Record<string, { ok: boolean; message: string }>;
+    winner?: string;
+    error?: string;
+    notes: string[];
+  };
+};
 export type VerifyState = {
   running: boolean;
   ok: boolean | null;

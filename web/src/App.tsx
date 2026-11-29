@@ -32,12 +32,14 @@ import type {
   Settings,
   DiffResult,
   ReviewState,
+  Run,
 } from "./types";
 import { useSessionEvents, useTheme } from "./hooks";
 import { activity, latestVerify } from "./timeline";
 import { Transcript } from "./Transcript";
 import { DiffPane } from "./DiffPane";
 import { ReviewBar } from "./ReviewBar";
+import { RunForm, RunView, runDot, runLabel } from "./Runs";
 
 const AGENTS = [
   { id: "codex", name: "Codex" },
@@ -68,12 +70,14 @@ function Dialog({
   close,
   label,
   error,
+  wide,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   label?: string;
   error?: string;
+  wide?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -84,7 +88,7 @@ function Dialog({
   return (
     <dialog
       ref={dialog}
-      className="dialog"
+      className={wide ? "dialog wide" : "dialog"}
       onCancel={(event) => {
         event.preventDefault();
         close();
@@ -131,7 +135,7 @@ export function App({ api }: { api: Api }) {
     [starting, setStarting] = useState(false),
     [submitting, setSubmitting] = useState(false);
   const [dialog, setDialog] = useState<
-      "folder" | "session" | "settings" | "projects" | null
+      "folder" | "session" | "settings" | "projects" | "run" | null
     >(null),
     [folder, setFolder] = useState(""),
     [sessionAgent, setSessionAgent] = useState("codex"),
@@ -251,6 +255,44 @@ export function App({ api }: { api: Api }) {
     }
     setStarting(false);
   }, [sessionId]);
+  const [runs, setRuns] = useState<Run[]>([]),
+    [runView, setRunView] = useState<string | null>(null);
+  const refreshRuns = useCallback(async () => {
+    if (!projectId) {
+      setRuns([]);
+      return;
+    }
+    try {
+      const list = await api.request<Run[]>(`/api/projects/${projectId}/runs`);
+      if (projectScope.current.key === projectId) setRuns(list);
+    } catch {
+      // The run list is secondary; sessions still work without it.
+    }
+  }, [api, projectId]);
+  useEffect(() => {
+    setRuns([]);
+    void refreshRuns();
+  }, [refreshRuns]);
+  async function startRun(body: Record<string, unknown>) {
+    if (!projectId) return;
+    setModalBusy(true);
+    setError("");
+    try {
+      const run = await api.request<Run>(
+        `/api/projects/${projectId}/runs`,
+        "POST",
+        body,
+      );
+      setDialog(null);
+      setRunView(run.id);
+      await refreshRuns();
+      await refreshSessions();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setModalBusy(false);
+    }
+  }
   const refreshSessions = useCallback(async () => {
     if (projectId) {
       const scope = projectScope.current;
@@ -596,6 +638,28 @@ export function App({ api }: { api: Api }) {
                     <button className="new-session-inline" onClick={newSession}>
                       <Plus size={14} />
                       New session
+                    </button>
+                    {runs.length > 0 && <p className="run-heading">Runs</p>}
+                    {runs.map((run) => (
+                      <button
+                        key={run.id}
+                        className={`session-item ${run.id === runView ? "selected" : ""}`}
+                        onClick={() => setRunView(run.id)}
+                        title={run.state.prompt}
+                      >
+                        <span className={`status-dot ${runDot(run.status)}`} />
+                        <span>{runLabel(run)}</span>
+                      </button>
+                    ))}
+                    <button
+                      className="new-session-inline"
+                      onClick={() => {
+                        setError("");
+                        setDialog("run");
+                      }}
+                    >
+                      <Plus size={14} />
+                      New run
                     </button>
                   </div>
                 )}
@@ -1046,6 +1110,49 @@ export function App({ api }: { api: Api }) {
               </button>
             </div>
           </form>
+        </Dialog>
+      )}
+      {dialog === "run" && (
+        <Dialog
+          title="New run"
+          error={error}
+          wide
+          close={() => setDialog(null)}
+        >
+          <RunForm
+            agents={AGENTS}
+            models={allModels}
+            busy={modalBusy}
+            submit={startRun}
+            cancel={() => setDialog(null)}
+          />
+        </Dialog>
+      )}
+      {runView && (
+        <Dialog
+          title={
+            runs.find((r) => r.id === runView)?.kind === "relay"
+              ? "Relay"
+              : "Race"
+          }
+          label="Close run"
+          wide
+          close={() => setRunView(null)}
+        >
+          <RunView
+            api={api}
+            runId={runView}
+            agentName={agentName}
+            openSession={(sid) => {
+              setRunView(null);
+              setSessionId(sid);
+              void refreshSessions();
+            }}
+            changed={() => {
+              void refreshRuns();
+              void refreshSessions();
+            }}
+          />
         </Dialog>
       )}
       {dialog === "settings" && (

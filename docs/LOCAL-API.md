@@ -55,6 +55,10 @@ misclassified as client mistakes.
 | GET | `/api/sessions/{sid}/diff` | Saved Git base, tracked diff, untracked filenames and truncation flag |
 | GET | `/api/sessions/{sid}/review` | What review can do now: `isolated`, `status`, `branch`, `target_branch`, `ahead`, `dirty`, `has_remote`, `gh_available`, `verify_command`, `problem` |
 | POST | `/api/sessions/{sid}/review` | `{"action":"commit","message":"..."}`, `{"action":"merge"}`, `{"action":"pr","title":"...","body":"..."}` (optional), `{"action":"discard","confirm":true}`, `{"action":"verify"}` (202) |
+| GET/POST | `/api/projects/{pid}/runs` | List runs / start a race or relay (below) |
+| GET | `/api/runs/{id}` | One run: `kind`, `status`, `state` (prompt, members, rounds, verify, winner, notes, error) |
+| POST | `/api/runs/{id}/cancel` | Stop a running run; its current turns are cancelled |
+| POST | `/api/runs/{id}/keep` | `{"session_id":"..."}`: keep one finished race entry (commit + merge it, discard the rest) |
 | GET/PUT | `/api/settings` | `default_player`, `permission`; response also includes `openrouter_key_present` |
 
 Settings never accept or return API keys. Health/key-presence checks do not establish
@@ -99,6 +103,42 @@ base. Plain sessions use the project folder.
   branch is refused, and push and `gh` run in the project folder. Events
   `review.committed`, `review.merged`, `review.pr`, `review.discarded` record each
   action in the transcript.
+
+## Runs: race and relay (Phase 6)
+
+A run groups sessions of one project and is driven by the server, not the browser.
+Every member works in an isolated session (see above), so nothing reaches the
+project until you merge. Agent slots are `{"player": "codex", "model": null,
+"fallback": [{"player": "claude", "model": null}]}`; `fallback` (up to 3) is used
+when a turn ends with an error whose kind is `quota`.
+
+- **Race:** `{"kind":"race","prompt":"...","entrants":[slot, slot, ...]}` (2 to 4).
+  All entrants get the same prompt and run in parallel, each in its own worktree.
+  When all have finished, each is verified (if `pipeline.verify_command` is set).
+  Status becomes `done`; `keep` merges the chosen entry and discards the others
+  (status `kept`).
+- **Relay:** `{"kind":"relay","prompt":"...","implementer":slot,"reviewer":slot,
+  "max_rounds":3}` (1 to 5). The implementer works in an isolated session. The
+  reviewer works in a read-only session on the same worktree; it receives the task
+  and the diff and must end with `VERDICT: APPROVE` or `VERDICT: CHANGES`. A missing
+  verdict counts as changes. Requested changes become the implementer's next prompt.
+  The relay stops on approval or after `max_rounds`, then verifies. The reviewer's
+  permission requests are denied automatically; the implementer's wait for you in
+  its session. Each round posts `REVIEW_REQUEST` and `REVIEW_VERDICT` to the
+  project's `.orchestra/events.jsonl`.
+- **Status:** `running`, `done`, `kept` (`keeping` while the merge runs), `failed`
+  (see `state.error`), `cancelled`, or `interrupted` (the server stopped while it
+  ran). One run at a time per project.
+- **Safety:** a second agent never starts in a folder whose changes touch agent
+  configuration or instruction files (`.claude/`, `.codex/`, `.gemini/`, `.agents/`,
+  `.cursor/`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`): the relay stops
+  before the reviewer, and a fallback is refused, with the files named. Only the
+  reviewer's last line outside code blocks counts as its verdict, and the verdict
+  only ends the relay; it never merges anything. A member turn with no events for
+  30 minutes (for example an unanswered approval) is stopped and fails the run.
+- **Fallback needs error classification:** a turn's error kind comes from
+  `players.ClassifyError`, which is still a stub returning `other`, so real quota
+  errors do not trigger a fallback until it is written.
 
 ## Event stream and approvals
 
