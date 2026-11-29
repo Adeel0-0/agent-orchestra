@@ -22,6 +22,17 @@ func project() string {
 	return "/project"
 }
 
+// localizeFixture rewrites the recorded project folder (C:\project, recorded on
+// Windows) to project() on other systems, so the same recordings test path handling
+// on Linux and macOS. Commands such as "powershell.exe ..." are left as recorded.
+func localizeFixture(line string) string {
+	if runtime.GOOS == "windows" {
+		return line
+	}
+	return strings.NewReplacer(`C:\\project\\`, "/project/", `C:/project/`, "/project/",
+		`C:\\project`, "/project", `C:/project`, "/project").Replace(line)
+}
+
 func readFixtureLines(t *testing.T, name string) []map[string]any {
 	t.Helper()
 	f, err := os.Open(filepath.Join(fixtures, name))
@@ -38,7 +49,7 @@ func readFixtureLines(t *testing.T, name string) []map[string]any {
 			continue
 		}
 		var obj map[string]any
-		if err := json.Unmarshal([]byte(line), &obj); err != nil {
+		if err := json.Unmarshal([]byte(localizeFixture(line)), &obj); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		objs = append(objs, obj)
@@ -286,7 +297,9 @@ func TestAntigravityCommandAndEditTurn(t *testing.T) {
 	// Streamed in 13 pieces; reassembled text equals the final response exactly.
 	lines := readFixtureLines(t, "agy_edit.jsonl")
 	last := lines[len(lines)-1]
-	if want := mapOf(last, "result")["response"]; textOf(ev) != want {
+	// The streamed pieces split the recorded C:/project path, so the folder rewrite on
+	// non-Windows systems reaches only the final copy; compare both rewritten.
+	if want := mapOf(last, "result")["response"]; localizeFixture(textOf(ev)) != want {
 		t.Fatalf("text %q want %q", textOf(ev), want)
 	}
 	usage := ofType(ev, Usage)[0].Data

@@ -188,6 +188,12 @@ npm test                 # unit tests
 npx playwright test      # browser test against the Go fixture server (internal/app/uifixture)
 ```
 
+**CI** (`.github/workflows/ci.yml`) runs all of this on every pull request and on `main`:
+
+- `go vet` and `go test` on Windows, Linux and macOS, with the Go version from `go.mod`
+- the UI unit tests and build on Linux, and a check that the committed `internal/webui/dist` matches the source (rebuild and commit it when the UI changes)
+- the browser tests on Windows with Microsoft Edge; failure screenshots are uploaded as an artifact
+
 Tests use throwaway repositories, recorded real CLI output and fake agents; they never use real API credentials or credits.
 
 ---

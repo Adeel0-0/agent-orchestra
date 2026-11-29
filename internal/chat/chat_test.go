@@ -41,8 +41,14 @@ func replayCodex(t *testing.T, name string) []players.Event {
 		if strings.TrimSpace(sc.Text()) == "" {
 			continue
 		}
+		line := sc.Text()
+		if runtime.GOOS != "windows" {
+			// The recordings were made in C:\project on Windows (see players' localizeFixture).
+			line = strings.NewReplacer(`C:\\project\\`, "/project/", `C:/project/`, "/project/",
+				`C:\\project`, "/project", `C:/project`, "/project").Replace(line)
+		}
 		var obj map[string]any
-		if err := json.Unmarshal(sc.Bytes(), &obj); err != nil {
+		if err := json.Unmarshal([]byte(line), &obj); err != nil {
 			t.Fatal(err)
 		}
 		events = append(events, m.Feed(obj)...)
