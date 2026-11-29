@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"os"
@@ -46,6 +47,13 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	case "sleep":
 		time.Sleep(10 * time.Second)
+		os.Exit(0)
+	case "echo-lines":
+		// Answer every stdin line until stdin closes: a two-way conversation.
+		sc := bufio.NewScanner(os.Stdin)
+		for sc.Scan() {
+			fmt.Println("got:" + sc.Text())
+		}
 		os.Exit(0)
 	case "json":
 		fmt.Println("noise line")

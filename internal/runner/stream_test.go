@@ -96,3 +96,34 @@ func TestKillAfterNormalExitEndsLeftoverProcesses(t *testing.T) {
 		t.Fatal("a process the command left running survived the end of the turn")
 	}
 }
+
+func TestStreamInteractiveStdinCarriesAConversation(t *testing.T) {
+	p, err := StartStream([]string{os.Args[0], "-test.run=NONE"}, StreamOptions{
+		Env: map[string]string{helperEnv: "echo-lines"}, Interactive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := make(chan string, 4)
+	go p.Lines(func(l string) bool { lines <- l; return true })
+	for _, word := range []string{"first", `second & | "q"`} {
+		if err := p.WriteLine([]byte(word)); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-lines:
+			if got != "got:"+word {
+				t.Fatalf("got %q", got)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("no answer")
+		}
+	}
+	p.CloseStdin()
+	if code := p.Wait(); code != 0 {
+		t.Fatalf("exit %d: %s", code, p.Stderr())
+	}
+	if err := p.WriteLine([]byte("late")); err == nil {
+		t.Fatal("write after close succeeded")
+	}
+}

@@ -65,12 +65,14 @@ What `edit` means for each agent, checked against the real CLIs on 2026-11-21:
 
 | Agent | `edit` uses | Edits files | Runs commands |
 |---|---|---|---|
-| Codex | `-s workspace-write` | yes | yes, in Codex's sandbox |
+| Codex | `codex app-server`, sandbox `workspace-write`, approvals `untrusted` | yes, asks first | asks first, then runs in Codex's sandbox |
 | Antigravity | `--sandbox` | yes | yes, in Antigravity's sandbox |
 | Claude Code | `--permission-mode auto` | yes | yes, **not sandboxed**; Claude Code's own safety checker blocks risky actions (its sandbox is not available on Windows) |
 | OpenRouter | Orchestra's own policy | yes | asks first |
 
 `read-only` maps to each CLI's plan or read-only mode; `full` turns off every check. OpenRouter details: [docs/OPENROUTER.md](docs/OPENROUTER.md).
+
+Codex runs through its app server (`codex app-server`, checked with codex-cli 0.166.0 on 2026-11-29), so in `edit` it asks before each command or file change it does not consider safe, and you approve or deny it in the terminal or the browser workspace. `read-only` never asks (anything outside the read-only sandbox is refused), as before. Orchestra checks that Codex really applied the requested sandbox and approval policy and refuses to start the turn if it did not (for example if `~/.codex/config.toml` overrides them). In a terminal without a keyboard attached (scripts, pipes) every request is denied. Codex on Windows often writes files with a PowerShell command, so file edits usually appear as command approvals. The app server is experimental in Codex; if an update breaks it, set `ORCHESTRA_CODEX_TRANSPORT=exec` to go back to `codex exec`, which never asks.
 
 ---
 
