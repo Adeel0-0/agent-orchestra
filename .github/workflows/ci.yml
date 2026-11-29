@@ -27,7 +27,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod # keeps the `go 1.22` promise honest
+          # Linux and Windows keep the `go 1.22` promise of go.mod honest. Current macOS
+          # refuses Go 1.22 binaries (dyld: "missing LC_UUID load command"), so macOS
+          # uses the current stable Go.
+          go-version-file: ${{ matrix.os != 'macos-latest' && 'go.mod' || '' }}
+          go-version: ${{ matrix.os == 'macos-latest' && 'stable' || '' }}
       - name: Git identity for tests that create commits
         run: |
           git config --global user.name "Orchestra CI"
@@ -80,6 +84,12 @@ jobs:
       - name: Install UI dependencies
         working-directory: web
         run: npm ci
+      - name: Download Go modules and build the fixture first
+        # The browser tests treat anything the fixture prints on stderr as an error,
+        # including `go run`'s "go: downloading ..." lines on a fresh machine.
+        run: |
+          go mod download
+          go build -o NUL ./internal/app/uifixture
       - name: Playwright (uses the installed Microsoft Edge and the Go fixture server)
         working-directory: web
         run: npx playwright test

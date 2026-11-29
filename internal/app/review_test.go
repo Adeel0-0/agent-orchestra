@@ -43,6 +43,9 @@ func writeFile(t *testing.T, path, text string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// Git for Windows marks a worktree's .git file hidden; Windows refuses to
+	// overwrite a hidden file in place, but deleting it first works.
+	os.Remove(path)
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}

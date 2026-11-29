@@ -202,13 +202,25 @@ func openSessionRepo(project, worktree string) (*sessionRepo, error) {
 	if info, err := os.Lstat(link); err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
 		return nil, errForgedLink
 	}
-	if gitdirOf(link) != normcase(r.admin) || gitdirOf(filepath.Join(r.admin, "gitdir")) != normcase(link) {
+	if !samePath(gitdirOf(link), r.admin) || !samePath(gitdirOf(filepath.Join(r.admin, "gitdir")), link) {
 		return nil, errForgedLink
 	}
 	return r, nil
 }
 
-// gitdirOf reads a "gitdir: <path>" file (or a bare path) as a cleaned, case-folded path.
+// samePath reports whether two paths name the same existing file or folder. It
+// compares the files themselves, not the spelling, so Windows short (8.3) and long
+// names, letter case and separators do not matter.
+func samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(ia, ib)
+}
+
+// gitdirOf reads a "gitdir: <path>" file (or a bare path) as a cleaned absolute path.
 func gitdirOf(file string) string {
 	b, err := os.ReadFile(file)
 	if err != nil || len(b) > 4096 {
@@ -221,7 +233,7 @@ func gitdirOf(file string) string {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(filepath.Dir(file), p)
 	}
-	return normcase(filepath.Clean(p))
+	return filepath.Clean(p)
 }
 
 // args are the global options that pin git to this worktree's repository.
