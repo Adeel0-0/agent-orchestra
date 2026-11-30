@@ -1,0 +1,102 @@
+name: CI
+
+# Runs the checks from .claude/rules/agent-orchestra.md on every pull request and on
+# main: Go on Windows, Linux and macOS; the UI unit tests and build; the browser tests.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          # Linux and Windows keep the `go 1.22` promise of go.mod honest. Current macOS
+          # refuses Go 1.22 binaries (dyld: "missing LC_UUID load command"), so macOS
+          # uses the current stable Go.
+          go-version-file: ${{ matrix.os != 'macos-latest' && 'go.mod' || '' }}
+          go-version: ${{ matrix.os == 'macos-latest' && 'stable' || '' }}
+      - name: Git identity for tests that create commits
+        run: |
+          git config --global user.name "Orchestra CI"
+          git config --global user.email "ci@example.invalid"
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test -count=1 -timeout 20m ./...
+
+  ui:
+    name: UI unit tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: The committed UI build matches the source
+        working-directory: .
+        run: |
+          if [ -n "$(git status --porcelain -- internal/webui/dist)" ]; then
+            git status --short -- internal/webui/dist
+            echo "internal/webui/dist is out of date: run 'cd web; npm run build' and commit the result."
+            exit 1
+          fi
+
+  browser:
+    name: Browser tests (Windows, Edge)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install UI dependencies
+        working-directory: web
+        run: npm ci
+      - name: Download Go modules and build the fixture first
+        # The browser tests treat anything the fixture prints on stderr as an error,
+        # including `go run`'s "go: downloading ..." lines on a fresh machine.
+        run: |
+          go mod download
+          go build -o NUL ./internal/app/uifixture
+      - name: Playwright (uses the installed Microsoft Edge and the Go fixture server)
+        working-directory: web
+        run: npx playwright test
+      - name: Keep screenshots and failure details
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: web/test-results
+          retention-days: 7
