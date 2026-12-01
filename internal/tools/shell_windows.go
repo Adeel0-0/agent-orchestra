@@ -3,14 +3,18 @@
 package tools
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/Adeel0-0/agent-orchestra/internal/proctree"
 )
 
 // psUTF8 makes PowerShell write UTF-8 (orchestra/tools/_shell_worker.py).
@@ -63,9 +67,10 @@ func startTree(cmd *exec.Cmd) (*procTree, error) {
 	}
 	fail := func(err error) (*procTree, error) {
 		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		stopErr := proctree.KillJob(job, proctree.Timeout) // it may have run before the error
+		reapErr := proctree.Reap(cmd.Wait, proctree.Timeout)
 		windows.CloseHandle(job)
-		return nil, err
+		return nil, errors.Join(err, stopErr, reapErr)
 	}
 	pid := uint32(cmd.Process.Pid)
 	process, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, pid)
@@ -113,11 +118,8 @@ func resumeProcess(pid uint32) error {
 	return nil
 }
 
-func (t *procTree) kill() {
-	if t.job != 0 {
-		_ = windows.TerminateJobObject(t.job, 1)
-	}
-}
+// stop ends everything in the job and confirms that it is empty.
+func (t *procTree) stop(timeout time.Duration) error { return proctree.KillJob(t.job, timeout) }
 
 func (t *procTree) close() {
 	if t.job != 0 {

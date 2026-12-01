@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/Adeel0-0/agent-orchestra/internal/players"
 	"github.com/Adeel0-0/agent-orchestra/internal/registry"
@@ -43,6 +45,8 @@ type Options struct {
 	Interactive *bool
 	// Interrupts delivers Ctrl+C; nil installs a handler for os.Interrupt.
 	Interrupts <-chan os.Signal
+	// StopTimeout is how long a stopped turn may take to end; 0 means players.SendStopTimeout.
+	StopTimeout time.Duration
 }
 
 // Exit codes, as in Python.
@@ -106,7 +110,10 @@ func Run(opts Options, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitNotReady
 	}
 
-	s := &session{player: player, asJSON: opts.JSON, out: stdout, lines: newLineReader(stdin)}
+	s := &session{player: player, asJSON: opts.JSON, out: stdout, errOut: stderr, lines: newLineReader(stdin), stopTimeout: opts.StopTimeout}
+	if s.stopTimeout <= 0 {
+		s.stopTimeout = players.SendStopTimeout
+	}
 	defer s.lines.close()
 	if !opts.JSON {
 		s.renderer = NewRenderer(stdout, opts.Color, spec.LoginHint, cwd)
@@ -127,10 +134,13 @@ func Run(opts Options, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	if prompt != nil {
 		ok, stopped := s.turn(*prompt)
-		if id := player.SessionID(); id != "" && !opts.JSON {
+		// After a failed cleanup, a stuck turn may still be changing the player.
+		if id := s.sessionID(); id != "" && !opts.JSON {
 			fmt.Fprintf(stderr, "session: %s  (continue with --resume %s)\n", id, id)
 		}
 		switch {
+		case s.unsafe:
+			return exitTurnFailed
 		case stopped:
 			return exitInterrupted
 		case ok:
@@ -146,9 +156,12 @@ type session struct {
 	renderer    *Renderer // nil in JSON mode
 	asJSON      bool
 	out         io.Writer
+	errOut      io.Writer
 	lines       *lineReader
 	interactive bool
 	interrupts  <-chan os.Signal
+	stopTimeout time.Duration
+	unsafe      bool // something the agent started may still be running
 }
 
 // loop is the interactive conversation.
@@ -182,25 +195,52 @@ func (s *session) loop(name, cwd, permission string) int {
 			continue
 		}
 		s.turn(line)
+		if s.unsafe {
+			return exitTurnFailed // another turn could clash with what is still running
+		}
 	}
 }
 
+// sessionID is the session to resume, or "" if resuming is not safe.
+func (s *session) sessionID() string {
+	if s.unsafe {
+		return ""
+	}
+	return s.player.SessionID()
+}
+
 // turn runs one turn. ok is false when an error event was seen; stopped is true when the
-// user pressed Ctrl+C, which cancels the turn and kills the backend.
+// user pressed Ctrl+C, which cancels the turn and kills the backend. If it cannot be
+// confirmed that everything stopped, ok is false and s.unsafe is set.
 func (s *session) turn(prompt string) (ok, stopped bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ok = true
-	emit := func(evt players.Event) {
+	var mu sync.Mutex     // one event at a time
+	var ended atomic.Bool // a stuck turn must not write to the terminal later
+	show := func(evt players.Event) bool {
+		if ended.Load() {
+			return false
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if ended.Load() {
+			return false
+		}
 		if evt.Type == players.Error {
 			ok = false
 		}
 		s.display(evt)
+		return true
+	}
+	emit := func(evt players.Event) {
+		if !show(evt) {
+			return
+		}
 		if evt.Type == players.PermissionRequested {
 			allow := !s.asJSON && s.askPermission(ctx)
 			if err := s.player.AnswerPermission(evt.Str("request_id"), allow); err != nil {
-				ok = false
-				s.display(players.ErrorEvent(err.Error()))
+				show(players.ErrorEvent(err.Error()))
 			}
 		}
 	}
@@ -212,14 +252,50 @@ func (s *session) turn(prompt string) (ok, stopped bool) {
 			ok = false
 			s.display(players.ErrorEvent(err.Error()))
 		}
-		return ok, false
+		return s.checkCleanup(s.player.Cleanup()) && ok, false
 	case <-s.interrupts:
 		cancel()
-		<-done // Send has killed the backend's process tree
-		if s.renderer != nil {
+		err := players.AwaitSend(ctx, done, s.stopTimeout)
+		ended.Store(true)
+		if errors.Is(err, players.ErrSendStuck) {
+			// It may be stuck writing to stdout, so do not wait for mu or write there.
+			s.unsafe = true
+			s.warnStuck(err)
+			return false, true
+		}
+		if s.checkCleanup(s.player.Cleanup()) && s.renderer != nil {
 			s.renderer.stopped()
 		}
 		return false, true
+	}
+}
+
+// checkCleanup reports whether the turn's processes stopped, and warns if that could
+// not be confirmed.
+func (s *session) checkCleanup(err error) bool {
+	if err == nil {
+		return true
+	}
+	s.unsafe = true
+	s.display(players.ErrorEvent(cleanupWarning(err)))
+	return false
+}
+
+func cleanupWarning(err error) string {
+	return "Agent cleanup failed (" + err.Error() +
+		"). Stop any leftover processes before you work in this folder again."
+}
+
+// warnStuck warns on stderr, without waiting long in case that is blocked too.
+func (s *session) warnStuck(err error) {
+	written := make(chan struct{})
+	go func() {
+		fmt.Fprintln(s.errOut, "[FAILED] "+cleanupWarning(err))
+		close(written)
+	}()
+	select {
+	case <-written:
+	case <-time.After(time.Second):
 	}
 }
 
@@ -234,7 +310,7 @@ func (s *session) display(evt players.Event) {
 // askPermission asks on the terminal. Non-interactive input always denies; only an
 // explicit yes grants an action. A cancelled turn denies.
 func (s *session) askPermission(ctx context.Context) bool {
-	if !s.interactive {
+	if !s.interactive || ctx.Err() != nil {
 		return false
 	}
 	fmt.Fprint(s.out, "Allow this action? [y/N] ")
@@ -244,7 +320,8 @@ func (s *session) askPermission(ctx context.Context) bool {
 			return false
 		}
 		answer := strings.ToLower(strings.TrimSpace(line))
-		return answer == "y" || answer == "yes"
+		// If the answer and a cancellation came together, the cancellation wins.
+		return ctx.Err() == nil && (answer == "y" || answer == "yes")
 	case <-ctx.Done():
 		return false
 	}

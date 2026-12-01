@@ -33,6 +33,7 @@ type socketPlayer struct {
 func (p *socketPlayer) ID() string                          { return "codex" }
 func (p *socketPlayer) SessionID() string                   { return p.sessionID }
 func (p *socketPlayer) AnswerPermission(string, bool) error { return errors.New("unsupported") }
+func (p *socketPlayer) Cleanup() error                      { return nil }
 
 func (p *socketPlayer) Send(ctx context.Context, prompt string, emit func(players.Event)) error {
 	p.record(prompt, p.sessionID)

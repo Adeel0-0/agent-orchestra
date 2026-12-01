@@ -2,12 +2,17 @@ package tools
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Adeel0-0/agent-orchestra/internal/proctree"
 )
 
 const (
@@ -30,6 +35,12 @@ type Shell struct {
 	Root        string
 	Timeout     any // default deadline in seconds (a number); nil means 30
 	OutputLimit int // retained bytes; 0 means DefaultOutputLimit
+
+	// stopTree replaces procTree.stop in tests of failed cleanup; nil otherwise.
+	stopTree func(*procTree, time.Duration) error
+
+	mu         sync.Mutex
+	cleanupErr error
 }
 
 // NewShell returns a shell tool rooted at root.
@@ -40,11 +51,33 @@ func NewShell(root string) *Shell {
 	return &Shell{Root: root}
 }
 
+// Cleanup reports whether every command that Run started is confirmed stopped. The
+// first failure is kept.
+func (s *Shell) Cleanup() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cleanupErr
+}
+
+// recordCleanup keeps err for Cleanup.
+func (s *Shell) recordCleanup(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cleanupErr == nil {
+		s.cleanupErr = err
+	}
+}
+
 // Run executes command, calling onOutput (on the caller's goroutine) with live
 // UTF-8 text as it arrives, and returns the bounded output for model history.
 // timeout overrides the default deadline: a number of seconds in (0, 600].
-// Cancelling ctx kills the command tree and returns ctx.Err().
-func (s *Shell) Run(ctx context.Context, command string, timeout any, onOutput func(string)) (Result, error) {
+// Cancelling ctx kills the command tree and returns ctx.Err(). If the command's
+// processes cannot be confirmed stopped, the error wraps proctree.ErrUnconfirmed, and
+// later commands are refused.
+func (s *Shell) Run(ctx context.Context, command string, timeout any, onOutput func(string)) (result Result, err error) {
+	if err := s.Cleanup(); err != nil {
+		return Result{}, err
+	}
 	if strings.TrimSpace(command) == "" {
 		return Result{}, toolErr("command must be a non-empty string")
 	}
@@ -74,9 +107,23 @@ func (s *Shell) Run(ctx context.Context, command string, timeout any, onOutput f
 
 	proc, err := s.start(command)
 	if err != nil {
+		if errors.Is(err, proctree.ErrUnconfirmed) { // otherwise nothing is running
+			s.recordCleanup(err)
+		}
 		return Result{}, err
 	}
-	defer proc.stop()
+	defer func() {
+		stopErr := proctree.ErrUnconfirmed // stays if stop panics
+		defer func() {
+			if stopErr != nil {
+				s.recordCleanup(stopErr)
+				result, err = Result{}, errors.Join(err, stopErr)
+			}
+		}()
+		if stopErr = proc.stop(); stopErr != nil && !errors.Is(stopErr, proctree.ErrUnconfirmed) {
+			stopErr = fmt.Errorf("%w: %w", proctree.ErrUnconfirmed, stopErr)
+		}
+	}()
 
 	timer := time.NewTimer(time.Duration(seconds * float64(time.Second)))
 	defer timer.Stop()
@@ -134,6 +181,9 @@ type running struct {
 	chunks chan []byte
 	exited chan struct{}
 	done   chan struct{}
+
+	stopTree    func(*procTree, time.Duration) error
+	stopTimeout time.Duration
 }
 
 func (s *Shell) start(command string) (*running, error) {
@@ -151,8 +201,13 @@ func (s *Shell) start(command string) (*running, error) {
 		pr.Close()
 		return nil, err
 	}
+	stopTree := s.stopTree
+	if stopTree == nil {
+		stopTree = (*procTree).stop
+	}
 	r := &running{cmd: cmd, tree: tree, chunks: make(chan []byte, 16),
-		exited: make(chan struct{}), done: make(chan struct{})}
+		exited: make(chan struct{}), done: make(chan struct{}),
+		stopTree: stopTree, stopTimeout: proctree.Timeout}
 	go func() {
 		_ = cmd.Wait()
 		close(r.exited)
@@ -187,12 +242,14 @@ func (r *running) exitCode() int {
 }
 
 // stop kills everything the command started (even after a normal exit, as
-// Python does) and reaps it. The pipe reader ends once the writers are gone.
-func (r *running) stop() {
+// Python does) and reaps it, within a time limit. It returns nil only when that is
+// confirmed. The pipe reader ends once the writers are gone.
+func (r *running) stop() error {
 	close(r.done)
-	r.tree.kill()
-	<-r.exited
+	err := r.stopTree(r.tree, r.stopTimeout)
+	exitErr := proctree.WaitExit(r.exited, r.stopTimeout)
 	r.tree.close()
+	return errors.Join(err, exitErr)
 }
 
 // commandEnv is the parent environment without secret-suffix variables.

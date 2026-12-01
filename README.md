@@ -69,7 +69,7 @@ orchestra chat -r <session-id> "and now add tests"   # continue a previous sessi
 orchestra chat -a openrouter -m <model-id>           # Orchestra's own agent loop on an OpenRouter model
 ```
 
-`-p` sets what the agent may do: `read-only`, `edit` (default) or `full` (no limits). `--json` prints the event stream instead of formatted text. Ctrl+C stops the current turn and every process the agent started.
+`-p` sets what the agent may do: `read-only`, `edit` (default) or `full` (no limits). `--json` prints the event stream instead of formatted text. Ctrl+C stops the current turn and the processes the agent started. If Orchestra can't confirm that they stopped, it shows a warning and exits with code 1. Stop any leftover processes before you use that folder again. (On Linux and macOS, it can't see a process that deliberately detached itself.)
 
 What `edit` means for each agent, checked against the real CLIs on 2026-11-21:
 

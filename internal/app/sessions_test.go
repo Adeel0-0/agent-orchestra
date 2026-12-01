@@ -234,7 +234,7 @@ func TestSessionUnchangedHistoryDoesNotSnapshotEachTextDelta(t *testing.T) {
 
 func TestSessionCleanupFailureBlocksProjectUntilExplicitConfirmation(t *testing.T) {
 	f := newSessionFixture(t)
-	f.player.cancelErr = errors.New("cleanup failed")
+	f.player.cleanupErr = errors.New("cleanup failed")
 	f.player.proceed.Set()
 	f.start("run")
 	f.manager.Wait(f.sid)
@@ -261,7 +261,7 @@ func TestSessionCleanupFailureBlocksProjectUntilExplicitConfirmation(t *testing.
 
 func TestSessionImmediateCancelCleanupFailureIsDurableAndBlocked(t *testing.T) {
 	f := newSessionFixture(t)
-	f.player.cancelErr = errors.New("cleanup failed")
+	f.player.cleanupErr = errors.New("cleanup failed")
 	f.start("cancel before start")
 	if err := f.manager.Cancel(f.sid, false); err != nil {
 		t.Fatal(err)

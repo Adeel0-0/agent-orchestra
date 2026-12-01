@@ -20,6 +20,8 @@ type fakeAppServer struct {
 	once   sync.Once
 	killed bool
 	stderr string
+
+	killErr error // what Kill reports
 }
 
 func newFakeAppServer(t *testing.T) *fakeAppServer {
@@ -53,8 +55,9 @@ func (f *fakeAppServer) Lines(fn func(string) bool) error {
 
 func (f *fakeAppServer) CloseStdin()    {}
 func (f *fakeAppServer) Stderr() string { return f.stderr }
-func (f *fakeAppServer) Kill() {
+func (f *fakeAppServer) Kill() error {
 	f.once.Do(func() { f.killed = true; close(f.done) })
+	return f.killErr
 }
 
 func (f *fakeAppServer) send(msg map[string]any) {

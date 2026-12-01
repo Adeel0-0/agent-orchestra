@@ -108,7 +108,7 @@ Standalone chat conversations/cost totals live in memory, and its OpenRouter
 `--resume` remains explicitly rejected. The Phase 3 [local server](LOCAL-API.md)
 persists history/usage in private session storage and resumes through session IDs.
 No transcript or key is written to the project repository.
-Ctrl+C stops a turn. Cancelled tool groups receive cancelled results in local
+Ctrl+C stops a turn. If a command's processes can't be confirmed stopped, the turn ends with an error and no more commands run. Cancelled tool groups receive cancelled results in local
 history so a following turn stays valid. Network closure is requested immediately;
 a blocked urllib daemon worker can remain until its 30-second idle socket timeout.
 No more tools run after cancellation.

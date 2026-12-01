@@ -198,7 +198,28 @@ conversation. The confirmation does not itself stop an orphaned process.
 
 Failed cleanup similarly records `cleanup_failed` and blocks overlapping project
 turns. Its writer lease is retained and extended where possible until recovery is
-confirmed. Lease-renewal failures stop the turn even if writing the diagnostic also
+confirmed. This applies to every agent. After each turn, Orchestra confirms that the
+agent's Job Object (Windows) or process group (Linux and macOS) has no running
+processes left. Any other result counts as failed cleanup, including a timeout or, on
+Windows, an agent process that could not be put in its Job Object. A cancelled turn
+also fails cleanup if the agent does not return within 45 seconds. On Linux and macOS,
+Orchestra cannot see a process that deliberately moved itself to another process group
+or session. On Windows, it cannot see a process that a system service started outside
+the Job Object.
+
+Each turn is saved as "cleanup pending" when it starts. That is removed only when
+Orchestra saves that cleanup was confirmed, or when the user confirms it. If Orchestra
+crashes first, or cannot save the result, the project stays blocked after a restart.
+Confirming is refused (409) while a new turn is running in that session, or while an
+agent that ignored cancellation is still running inside Orchestra. If that agent never
+stops, restart Orchestra, then confirm. A relay fails if a turn's cleanup is not
+confirmed, and a race does not count that entrant as finished.
+
+Older versions of Orchestra ignore this cleanup record. After going back to one, a
+session that was still waiting for cleanup may not be blocked.
+
+These checks cover agent turns, including commands run by the OpenRouter agent. Verify
+commands do not confirm their cleanup yet. Lease-renewal failures stop the turn even if writing the diagnostic also
 fails. Native writer locks are cooperative; unrelated processes are not sandboxed.
 
 The manager allows one turn per session and prevents concurrent turns in the same

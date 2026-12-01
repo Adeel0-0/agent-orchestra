@@ -104,6 +104,14 @@ type Player interface {
 	Send(ctx context.Context, prompt string, emit func(Event)) error
 	// AnswerPermission resolves a pending PermissionRequested. CLI players return an error.
 	AnswerPermission(requestID string, allow bool) error
+	// Cleanup reports, after Send has returned, whether everything the player started
+	// is confirmed stopped. An error means something may still be running and changing
+	// files, so nothing else may work in that folder until the user confirms it is
+	// safe. The first failure is kept: do not use the player again. This method is
+	// required on purpose, because an optional one is easy to forget. A player that
+	// starts no processes returns nil. It cannot see a process that left the group it
+	// was started in (see package proctree).
+	Cleanup() error
 }
 
 // Image is a picture attached to a prompt: a file Orchestra stored outside the
@@ -274,11 +282,24 @@ var safeSessionID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
 // ValidSessionID reports whether id may be passed to a CLI to resume a session.
 func ValidSessionID(id string) bool { return safeSessionID.MatchString(id) }
 
+// CLIProcess is the part of a streaming process that a CLI player uses.
+type CLIProcess interface {
+	Lines(fn func(line string) bool) error
+	Wait() int
+	Kill() error
+	Stderr() string
+}
+
 // CLIPlayer runs a CLIBackend as a streaming process.
 type CLIPlayer struct {
 	PlayerID string
 	Backend  CLIBackend
 	Opts     Options
+	// Start starts the CLI. Tests replace it to make a real process's cleanup fail;
+	// nil means runner.StartStream.
+	Start func(argv []string, opts runner.StreamOptions) (CLIProcess, error)
+
+	cleanup cleanupState
 }
 
 // NewCLIPlayer validates options and resolves the folder.
@@ -311,6 +332,16 @@ func (p *CLIPlayer) AnswerPermission(string, bool) error {
 	return errors.New("this CLI backend does not support live permission requests")
 }
 
+// Cleanup reports whether every process this player started is confirmed stopped.
+func (p *CLIPlayer) Cleanup() error { return p.cleanup.get() }
+
+func (p *CLIPlayer) start(argv []string, opts runner.StreamOptions) (CLIProcess, error) {
+	if p.Start != nil {
+		return p.Start(argv, opts)
+	}
+	return runner.StartStream(argv, opts)
+}
+
 // Send runs one turn. Cancelling ctx kills the CLI and everything it started.
 func (p *CLIPlayer) Send(ctx context.Context, prompt string, emit func(Event)) error {
 	argv, stdin := p.Backend.BuildCommand(prompt, p.Opts)
@@ -340,8 +371,9 @@ func (p *CLIPlayer) SendWithImages(ctx context.Context, prompt string, images []
 
 func (p *CLIPlayer) sendCommand(ctx context.Context, argv []string, stdin *string, emit func(Event)) error {
 	mapper := p.Backend.NewMapper(p.Opts.Cwd)
-	proc, err := runner.StartStream(argv, runner.StreamOptions{Cwd: p.Opts.Cwd, Stdin: stdin})
+	proc, err := p.start(argv, runner.StreamOptions{Cwd: p.Opts.Cwd, Stdin: stdin})
 	if err != nil {
+		p.cleanup.recordStart(err)
 		events := mapper.Finish(-1, err.Error())
 		for _, e := range events {
 			emit(e)
@@ -350,18 +382,21 @@ func (p *CLIPlayer) sendCommand(ctx context.Context, argv []string, stdin *strin
 	}
 
 	stop := make(chan struct{})
-	killed := make(chan struct{})
 	go func() {
 		select {
 		case <-ctx.Done():
-			proc.Kill()
-			close(killed)
+			_ = proc.Kill() // the deferred Kill returns and records the same result
 		case <-stop:
 		}
 	}()
-	defer close(stop)
+	// Deferred so the CLI and anything it left running are stopped on every way out,
+	// including a panic in emit.
+	defer func() {
+		close(stop)
+		p.cleanup.recordStop(proc.Kill())
+	}()
 
-	_ = proc.Lines(func(line string) bool {
+	readErr := proc.Lines(func(line string) bool {
 		if ctx.Err() != nil {
 			return false
 		}
@@ -380,13 +415,19 @@ func (p *CLIPlayer) sendCommand(ctx context.Context, argv []string, stdin *strin
 		return true
 	})
 	if ctx.Err() != nil {
-		<-killed
 		return ctx.Err()
 	}
-	code := proc.Wait()
-	for _, e := range mapper.Finish(code, proc.Stderr()) {
+	if readErr != nil {
+		// Reading stopped early (for example, a line was too long). Nothing empties the
+		// CLI's output now, so it could block forever instead of exiting.
+		_ = proc.Kill()
+	}
+	code, detail := proc.Wait(), proc.Stderr()
+	if readErr != nil { // some output is lost, so even exit code 0 is not a success
+		code, detail = -1, "Could not read all of the agent's output: "+readErr.Error()
+	}
+	for _, e := range mapper.Finish(code, detail) {
 		emit(e)
 	}
-	proc.Kill() // reap anything the CLI left in its group
 	return nil
 }

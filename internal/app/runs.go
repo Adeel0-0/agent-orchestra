@@ -350,6 +350,9 @@ func (m *Manager) runTurn(ctx context.Context, sid, prompt string, deny bool) (t
 	if err := m.Start(sid, prompt); err != nil {
 		return res, fmt.Errorf("could not start the next turn in session %s (was it used or closed by hand?): %w", sid, err)
 	}
+	m.mu.Lock()
+	t := m.turns[sid]
+	m.mu.Unlock()
 	stopTurn := func() {
 		m.Cancel(sid, false)
 		m.Wait(sid)
@@ -397,8 +400,11 @@ func (m *Manager) runTurn(ctx context.Context, sid, prompt string, deny bool) (t
 			}
 		case players.TurnCompleted:
 			res.stop, _ = f["stop_reason"].(string)
-			m.Wait(sid) // the turn releases its folder after its terminal event
+			<-t.done // the turn releases its folder after its terminal event
 			res.text = cutTail(text.String(), reviewTextBytes)
+			if t.cleanupErr != nil { // a good last event is not enough: cleanup comes after it
+				return res, fmt.Errorf("session %s could not confirm its cleanup; stop any leftover processes, then confirm it in that session", sid)
+			}
 			return res, nil
 		}
 	}
