@@ -1,0 +1,82 @@
+# Go/Rust comparison suite
+
+This suite runs two finished Orchestra programs and checks that they behave the same.
+It tests them from the outside, so the scenarios don't need to change for Rust. The
+**reference** is Go. The **candidate** will be Rust.
+
+The approach comes from Anthropic's public posts on
+[moving its Messages API to Rust](https://www.anthropic.com/research/migrating-api-to-rust)
+and on [large code migrations](https://claude.com/resources/articles/ai-code-migration).
+In the first one, the new version passed about 98% of its tests while only about a
+quarter of real inputs matched. **Passing copied unit tests doesn't prove that two
+programs match.**
+
+## Run it
+
+With no settings, it builds this Go code and compares it with itself:
+
+```powershell
+go test -count=1 ./tests/parity
+```
+
+To compare two programs, use **full paths**:
+
+```powershell
+$env:PARITY_REFERENCE = "D:\builds\orchestra-go.exe"
+$env:PARITY_CANDIDATE = "D:\builds\orchestra-rs.exe"
+go test -count=1 ./tests/parity
+Remove-Item Env:PARITY_REFERENCE, Env:PARITY_CANDIDATE
+```
+
+Reports group differences by a short **fingerprint**: the part that differs, where the
+first difference is, and the change in length. Differences in one group probably have
+the same cause. Reports leave out the text. To include it, set `PARITY_SHOW_TEXT=1`,
+which is safe here because every scenario uses made-up data.
+
+## What it checks
+
+- **Each scenario:** exit codes, output and every file, except inside `.git`. It checks
+  after every command, not just at the end.
+- **Both programs in one folder:** they take turns, and each one gets to go first.
+- **Competing programs:** only one can get the writer lock, events written at the same
+  time aren't lost, and both programs wait for the OS-level lock.
+- **The suite itself:** it must catch every deliberately broken Go build in
+  `judge_test.go`.
+
+## Rules
+
+1. **Don't guess.** If you're not sure what Go does, add a scenario and find out.
+2. **Copy what Go does, including its quirks.** If it's a bug, fix it in Go separately.
+3. **There's no list of allowed differences.** The owner must approve any exception.
+   Some Go error messages may need one, such as those from its JSON parser.
+4. **Only hide values that must change, and check them first.** See `normalize.go`.
+   Never hide something just to make a test pass.
+5. **Never weaken or remove a scenario to make the candidate pass.**
+6. **When you find a new kind of mistake, add a broken build for it.** If the suite
+   misses it, add a scenario that catches it.
+7. **Review the code too.** Matching results don't prove that it's good code. It could
+   be copying the expected answers.
+
+## Safety
+
+The suite uses only temporary folders, with a separate home folder and no personal Git
+settings. It runs only `init`, `status`, `claim`, `release` and `emit`, and refuses
+everything else. **Don't add a command that can reach the real keyring, agents, app
+data or a Git remote** until it has its own isolated setup.
+
+## Not covered yet
+
+| Area | Needed before |
+|---|---|
+| `listen`, `run`, and `start` with its handoff pipeline (using a local bare remote) | Rust Phase 2 is finished |
+| Stopping processes, including failed cleanup | Rust PR 1B is finished |
+| App data lock and SQLite, including `cleanup_pending` | Rust PR 1A (lock) and 1C (SQLite) |
+| Saved keys, using a test-only service name | Rust PR 1D is finished |
+| Agents and chat, using recorded output | Rust Phase 3 is finished |
+| Tools and OpenRouter, using a local fake server | Rust Phase 4 is finished |
+| HTTP, WebSocket and the browser tests | Rust Phase 5 is finished |
+| Crashes while a file or the database is being saved | Each phase that saves data |
+| Other command-line details, such as `--help` for the whole program | Rust Phase 2 is finished |
+
+A pass only means that the programs matched **in these scenarios**. Before the switch,
+they must also be compared on copies of real data, followed by the two-week trial.
