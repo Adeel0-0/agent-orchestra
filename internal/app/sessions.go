@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -27,14 +28,6 @@ const (
 // imports the player registry; the caller supplies this.
 type Factory func(session Session, cwd string) (players.Player, error)
 
-// Canceller is an optional player hook called after every turn ends, like Python's
-// player.cancel(). An error means the backend's processes may still be running: the
-// session becomes cleanup_failed and its project stays blocked until the user
-// confirms the processes are stopped.
-type Canceller interface {
-	Cancel() error
-}
-
 // leaseLock is the part of bus.LockManager the manager renews and releases.
 type leaseLock interface {
 	Heartbeat(agentID string, extendSeconds int) (bool, error)
@@ -48,19 +41,24 @@ type lease struct {
 }
 
 type turn struct {
-	cancel context.CancelFunc
-	done   chan struct{}
+	cancel   context.CancelFunc
+	done     chan struct{}
+	returned chan struct{} // closed when Send returned, which a stuck one does after done
+
+	cleanupErr error // why cleanup was not confirmed and saved; read it only after done
 
 	mu    sync.Mutex // orders status writes from Cancel/Answer before the turn's final status
 	ended bool
 }
 
-func (t *turn) running() bool {
+func (t *turn) running() bool { return !isClosed(t.done) }
+
+func isClosed(ch <-chan struct{}) bool {
 	select {
-	case <-t.done:
-		return false
-	default:
+	case <-ch:
 		return true
+	default:
+		return false
 	}
 }
 
@@ -72,6 +70,7 @@ type Manager struct {
 	factory        Factory
 	launch         string
 	heartbeatEvery time.Duration
+	sendStopLimit  time.Duration // how long a cancelled Send may take to return
 
 	startMu sync.Mutex // serializes Start and recovery so the overlap check is atomic
 	pubMu   sync.Mutex // one publish at a time: journal order == delivery order
@@ -99,7 +98,8 @@ type Manager struct {
 func NewManager(store *Store, factory Factory) *Manager {
 	return &Manager{
 		store: store, factory: factory, launch: model.RandomHex(16), heartbeatEvery: defaultHeartbeat,
-		players: map[string]players.Player{}, turns: map[string]*turn{},
+		sendStopLimit: players.SendStopTimeout,
+		players:       map[string]players.Player{}, turns: map[string]*turn{},
 		subs: map[string]map[*Subscription]struct{}{}, paths: map[string]string{},
 		permissions: map[string]map[string]bool{}, leases: map[string]lease{}, snapRev: map[string]int64{},
 		holds: map[string][]string{}, runs: map[string]context.CancelFunc{}, runIdle: defaultRunIdle, verifyTimeout: defaultVerifyTime, prCommand: runGH,
@@ -269,7 +269,7 @@ func (m *Manager) StartWithImages(sid string, prompt any, images []Attachment) e
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t = &turn{cancel: cancel, done: make(chan struct{})}
+	t = &turn{cancel: cancel, done: make(chan struct{}), returned: make(chan struct{})}
 	ls := lease{lock: lock, owner: owner}
 	m.mu.Lock()
 	m.paths[sid] = cwd
@@ -287,6 +287,9 @@ func (m *Manager) checkOverlap(cwd string) error {
 		return err
 	}
 	for _, b := range blocked {
+		if m.Busy(b.ID) {
+			continue // a running turn, whose folder is in m.paths below
+		}
 		folder := b.Path
 		if b.Worktree != nil && *b.Worktree != "" {
 			folder = *b.Worktree
@@ -396,7 +399,18 @@ func (m *Manager) run(ctx context.Context, sid, prompt string, images []players.
 	runCtx, stopRun := context.WithCancel(ctx)
 	out := &turnOutcome{status: "idle"}
 	emit := func(e players.Event) { m.handleEvent(runCtx, stopRun, sid, e, out) }
-	sendErr := safeSend(runCtx, player, prompt, images, emit)
+	sent := make(chan error, 1)
+	go func() {
+		defer close(t.returned)
+		sent <- safeSend(runCtx, player, prompt, images, emit)
+	}()
+	sendErr := players.AwaitSend(runCtx, sent, m.sendStopLimit)
+	if errors.Is(sendErr, players.ErrSendStuck) {
+		go func() {
+			<-t.returned
+			log.Printf("orchestra app: the stuck agent of session %s has returned; its cleanup result: %v", sid, safeCleanup(player))
+		}()
+	}
 
 	out.mu.Lock()
 	out.finished = true
@@ -419,7 +433,12 @@ func (m *Manager) run(ctx context.Context, sid, prompt string, images []players.
 		m.publishQuiet(sid, players.ErrorEvent("Turn failed: "+sendErr.Error()).ToMap())
 	}
 
-	cleanupErr := safeCleanup(player)
+	// An error means the agent's processes may still be running: the session becomes
+	// cleanup_failed and its project stays blocked until the user confirms they stopped.
+	cleanupErr := sendErr
+	if !errors.Is(sendErr, players.ErrSendStuck) { // a stuck Send has no cleanup result yet
+		cleanupErr = safeCleanup(player)
+	}
 	hbStop()
 	<-hbDone
 	if cleanupErr != nil {
@@ -435,16 +454,27 @@ func (m *Manager) run(ctx context.Context, sid, prompt string, images []players.
 		}
 		m.publishQuiet(sid, map[string]any{"type": players.TurnCompleted, "stop_reason": reason})
 	}
-	if err := m.store.UpdateSession(sid, map[string]any{"status": status}); err != nil {
-		log.Printf("orchestra app: status update failed for session %s: %v", sid, err)
+	if cleanupErr == nil {
+		// If this cannot be saved, the project is still recorded as not cleaned up, so
+		// it must stay blocked here too.
+		if err := m.store.EndTurn(sid, status, true); err != nil {
+			cleanupErr = fmt.Errorf("saving the end of the turn: %w", err)
+		}
 	}
-	if status == "cleanup_failed" {
+	if cleanupErr != nil {
+		t.cleanupErr = cleanupErr
+		log.Printf("orchestra app: cleanup failed for session %s: %v", sid, cleanupErr)
+		if err := m.store.EndTurn(sid, "cleanup_failed", false); err != nil {
+			log.Printf("orchestra app: status update failed for session %s: %v", sid, err)
+		}
 		m.publishQuiet(sid, players.ErrorEvent("Player cleanup failed; project is blocked until leftover processes are stopped and confirmed.").ToMap())
 		m.mu.Lock()
 		delete(m.permissions, sid)
 		m.mu.Unlock()
 		// Keep (and extend) the writer lease so no other agent writes over the leftovers.
-		renewLease(ls, blockedLeaseSecond)
+		if !renewLease(ls, blockedLeaseSecond) {
+			log.Printf("orchestra app: could not extend the writer lease of blocked session %s; only Orchestra itself still blocks its folder", sid)
+		}
 		return
 	}
 	m.release(sid)
@@ -509,17 +539,15 @@ func safeSend(ctx context.Context, player players.Player, prompt string, images 
 	return player.Send(ctx, prompt, emit)
 }
 
+// safeCleanup asks the player whether everything it started stopped. A panic counts
+// as a failure.
 func safeCleanup(player players.Player) (err error) {
-	c, ok := player.(Canceller)
-	if !ok {
-		return nil
-	}
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panic: %v", r)
 		}
 	}()
-	return c.Cancel()
+	return player.Cleanup()
 }
 
 func (m *Manager) release(sid string) {
@@ -548,27 +576,27 @@ func (m *Manager) Wait(sid string) {
 	}
 }
 
-// Cancel stops the running turn and waits for it. With no running turn and a session
-// left interrupted or cleanup_failed, confirmStopped=true records the user's
-// confirmation that leftover processes are stopped and releases only this session's
-// stale app writer lease.
+// Cancel stops the running turn and waits for it. With no running turn and a blocked
+// session (interrupted, or its cleanup is not confirmed), confirmStopped=true records
+// the user's confirmation that leftover processes are stopped and releases only this
+// session's stale app writer lease.
 func (m *Manager) Cancel(sid string, confirmStopped bool) error {
-	session, err := m.store.Session(sid)
-	if err != nil {
+	if _, err := m.store.Session(sid); err != nil {
 		return err
 	}
 	m.mu.Lock()
 	t := m.turns[sid]
 	m.mu.Unlock()
 	running := t != nil && t.running()
-	if !running && (session.Status == "cleanup_failed" || session.Status == "interrupted") {
-		if !confirmStopped {
+	if !running {
+		blocked, err := m.store.Blocked(sid)
+		switch {
+		case err != nil || !blocked:
+			return err
+		case !confirmStopped:
 			return conflictErr("Stop leftover processes, then repeat cancel with confirm_stopped=true")
 		}
-		return m.confirmStopped(sid, session)
-	}
-	if !running {
-		return nil
+		return m.confirmStopped(sid)
 	}
 	t.mu.Lock()
 	if !t.ended {
@@ -584,9 +612,27 @@ func (m *Manager) Cancel(sid string, confirmStopped bool) error {
 	return nil
 }
 
-func (m *Manager) confirmStopped(sid string, session Session) error {
+// confirmStopped unblocks the session. It checks everything again under startMu:
+// another confirmation, and even a new turn, may have come first.
+func (m *Manager) confirmStopped(sid string) error {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
+	m.mu.Lock()
+	t := m.turns[sid]
+	m.mu.Unlock()
+	if t != nil && t.running() {
+		return conflictErr("A new turn is already running in this session")
+	}
+	if t != nil && !isClosed(t.returned) {
+		return conflictErr("The agent is still stopping. Wait and try again. If it never stops, restart Orchestra, then confirm.")
+	}
+	if blocked, err := m.store.Blocked(sid); err != nil || !blocked {
+		return err // not blocked: another confirmation came first
+	}
+	session, err := m.store.Session(sid)
+	if err != nil {
+		return err
+	}
 	folder, err := m.folderOf(session)
 	if err != nil {
 		return err
@@ -604,10 +650,14 @@ func (m *Manager) confirmStopped(sid string, session Session) error {
 			}
 		}
 	}
-	m.release(sid)
-	if err := m.store.UpdateSession(sid, map[string]any{"status": "cancelled"}); err != nil {
-		return err
+	status := "cancelled"
+	if closedStatus(session.Status) {
+		status = session.Status
 	}
+	if err := m.store.EndTurn(sid, status, true); err != nil {
+		return err // still blocked, so the user can confirm again
+	}
+	m.release(sid)
 	_, err = m.Publish(sid, map[string]any{"type": players.Notice, "message": "User confirmed leftover processes are stopped."})
 	return err
 }

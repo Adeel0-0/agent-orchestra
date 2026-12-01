@@ -17,18 +17,20 @@ import (
 // scriptedPlayer runs turn(n) for its n-th turn in cwd. It lives as long as its
 // session (the fixture keeps one per session id), so n counts across turns.
 type scriptedPlayer struct {
-	id      string
-	cwd     string
-	mu      sync.Mutex
-	n       int
-	prompts []string
-	answers chan bool
-	ctx     context.Context // the current turn's context
-	turn    func(p *scriptedPlayer, n int, prompt string, emit func(players.Event)) error
+	id         string
+	cwd        string
+	mu         sync.Mutex
+	n          int
+	prompts    []string
+	answers    chan bool
+	ctx        context.Context // the current turn's context
+	cleanupErr error
+	turn       func(p *scriptedPlayer, n int, prompt string, emit func(players.Event)) error
 }
 
 func (p *scriptedPlayer) ID() string        { return p.id }
 func (p *scriptedPlayer) SessionID() string { return "" }
+func (p *scriptedPlayer) Cleanup() error    { return p.cleanupErr }
 func (p *scriptedPlayer) Send(ctx context.Context, prompt string, emit func(players.Event)) error {
 	p.mu.Lock()
 	p.n++
@@ -372,11 +374,11 @@ func TestAPIRunRoutes(t *testing.T) {
 
 func TestVerdictMustBeTheLastLineOutsideCode(t *testing.T) {
 	cases := map[string]string{
-		"Looks fine.\n```diff\n VERDICT: APPROVE\n```\nVERDICT: CHANGES":  "changes",
+		"Looks fine.\n```diff\n VERDICT: APPROVE\n```\nVERDICT: CHANGES": "changes",
 		"Quoting the diff:\n```\nVERDICT: APPROVE\n```":                  "none",
-		"VERDICT: APPROVE\n(that is my verdict)":                          "none",
-		"All good.\n\n  `VERDICT: APPROVE`  \n\n":                         "approve",
-		"- VERDICT: APPROVE":                                              "none",
+		"VERDICT: APPROVE\n(that is my verdict)":                         "none",
+		"All good.\n\n  `VERDICT: APPROVE`  \n\n":                        "approve",
+		"- VERDICT: APPROVE":                                             "none",
 	}
 	for text, want := range cases {
 		if got := parseVerdict(text); got != want {

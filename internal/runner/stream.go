@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
+	"time"
+
+	"github.com/Adeel0-0/agent-orchestra/internal/proctree"
 )
 
 // cmdUnsafe are characters cmd.exe treats as syntax. npm installs CLIs as .cmd
@@ -37,6 +39,10 @@ type StreamOptions struct {
 
 // Process is a running command whose stdout is read line by line as it is printed.
 // It runs in its own process group (a Job Object on Windows), so Kill ends the tree.
+//
+// Always finish with Wait or Kill. If Kill cannot confirm that the tree stopped, the
+// process is abandoned: Lines, Wait, WriteLine and CloseStdin return instead of
+// waiting for a process that may never end.
 type Process struct {
 	cmd    *exec.Cmd
 	group  *processGroup
@@ -46,12 +52,15 @@ type Process struct {
 	stdinMu sync.Mutex     // one writer at a time, so lines never interleave
 	stdin   io.WriteCloser // nil unless Interactive or after CloseStdin
 
-	waitOnce sync.Once
-	exitCode int
-	waitErr  error
-	exited   atomic.Bool // set once Wait has reaped the process (no race on ProcessState)
-	groupMu  sync.Mutex  // orders group.kill against group.close
-	killOnce sync.Once
+	reapOnce  sync.Once
+	reaped    chan struct{} // closed once the main process was reaped; exitCode is then set
+	exitCode  int
+	killOnce  sync.Once
+	killErr   error
+	abandoned chan struct{} // closed when Kill could not confirm that the tree stopped
+
+	stopTimeout time.Duration // limit for confirming that the tree stopped
+	reapTimeout time.Duration // limit for then reaping the main process and its pipes
 }
 
 // Resolve returns the full path of an executable on PATH, or "" if not found.
@@ -118,11 +127,14 @@ func StartStream(argv []string, opts StreamOptions) (*Process, error) {
 		return nil, err
 	}
 	if err := group.started(cmd.Process.Pid); err != nil {
-		cmd.Wait()
+		reapErr := proctree.Reap(cmd.Wait, pipeGrace+proctree.Timeout)
+		stopErr := group.confirmStopped(proctree.Timeout) // it may have run before the error
 		group.close()
-		return nil, err
+		return nil, errors.Join(err, reapErr, stopErr)
 	}
-	return &Process{cmd: cmd, group: group, stdout: stdout, stderr: stderr, stdin: stdin, exitCode: -1}, nil
+	return &Process{cmd: cmd, group: group, stdout: stdout, stderr: stderr, stdin: stdin,
+		reaped: make(chan struct{}), exitCode: -1, abandoned: make(chan struct{}),
+		stopTimeout: proctree.Timeout, reapTimeout: pipeGrace + proctree.Timeout}, nil
 }
 
 // ErrStdinClosed is returned by WriteLine when stdin is not open for writing.
@@ -130,28 +142,70 @@ var ErrStdinClosed = errors.New("process stdin is closed")
 
 // WriteLine writes data and a newline to an Interactive process's stdin.
 func (p *Process) WriteLine(data []byte) error {
-	p.stdinMu.Lock()
-	defer p.stdinMu.Unlock()
-	if p.stdin == nil {
-		return ErrStdinClosed
-	}
-	_, err := p.stdin.Write(append(append([]byte(nil), data...), '\n'))
-	return err
+	line := append(append([]byte(nil), data...), '\n')
+	return p.unlessAbandoned(func() error {
+		p.stdinMu.Lock()
+		defer p.stdinMu.Unlock()
+		if p.stdin == nil {
+			return ErrStdinClosed
+		}
+		_, err := p.stdin.Write(line)
+		return err
+	})
 }
 
 // CloseStdin closes an Interactive process's stdin; later WriteLine calls fail.
 func (p *Process) CloseStdin() {
-	p.stdinMu.Lock()
-	defer p.stdinMu.Unlock()
-	if p.stdin != nil {
-		p.stdin.Close()
-		p.stdin = nil
+	_ = p.unlessAbandoned(func() error {
+		p.stdinMu.Lock()
+		defer p.stdinMu.Unlock()
+		if p.stdin != nil {
+			p.stdin.Close()
+			p.stdin = nil
+		}
+		return nil
+	})
+}
+
+// unlessAbandoned runs a stdin operation, which can block while the process does not
+// read, and stops waiting for it if the process is abandoned.
+func (p *Process) unlessAbandoned(op func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- op() }()
+	select {
+	case err := <-done:
+		return err
+	case <-p.abandoned:
+		return proctree.ErrUnconfirmed
 	}
 }
 
-// Lines calls fn for every non-empty stdout line (without its line ending) until
-// stdout closes or fn returns false.
+// Lines calls fn (on the caller's goroutine) for every non-empty stdout line, without
+// its line ending, until stdout closes, fn returns false or the process is abandoned.
+// Call it once: it may read past the last line it delivers.
 func (p *Process) Lines(fn func(line string) bool) error {
+	lines := make(chan string)
+	finished := make(chan error, 1)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() { finished <- p.scan(lines, stop) }()
+	for {
+		select {
+		case line := <-lines:
+			if !fn(line) {
+				return nil
+			}
+		case err := <-finished:
+			return err
+		case <-p.abandoned:
+			return proctree.ErrUnconfirmed
+		}
+	}
+}
+
+// scan sends stdout's non-empty lines until it ends or stop is closed. lines has no
+// buffer, so every line has been received by the time scan returns.
+func (p *Process) scan(lines chan<- string, stop <-chan struct{}) error {
 	sc := bufio.NewScanner(p.stdout)
 	sc.Buffer(make([]byte, 64*1024), maxLine)
 	for sc.Scan() {
@@ -159,7 +213,9 @@ func (p *Process) Lines(fn func(line string) bool) error {
 		if line == "" {
 			continue
 		}
-		if !fn(line) {
+		select {
+		case lines <- line:
+		case <-stop:
 			return nil
 		}
 	}
@@ -169,18 +225,41 @@ func (p *Process) Lines(fn func(line string) bool) error {
 	return nil
 }
 
-// Wait waits for exit and returns the exit code (-1 if it never ran normally).
-func (p *Process) Wait() int {
-	p.waitOnce.Do(func() {
-		p.waitErr = p.cmd.Wait()
-		p.groupMu.Lock()
-		if p.cmd.ProcessState != nil {
-			p.exitCode = p.cmd.ProcessState.ExitCode()
-		}
-		p.exited.Store(true)
-		p.group.close() // Windows: KILL_ON_JOB_CLOSE ends anything left in the job
-		p.groupMu.Unlock()
+// reap starts collecting the main process's exit status in the background, once.
+func (p *Process) reap() {
+	p.reapOnce.Do(func() {
+		go func() {
+			_ = p.cmd.Wait()
+			if p.cmd.ProcessState != nil {
+				p.exitCode = p.cmd.ProcessState.ExitCode()
+			}
+			close(p.reaped)
+		}()
 	})
+}
+
+func (p *Process) exited() bool {
+	select {
+	case <-p.reaped:
+		return true
+	default:
+		return false
+	}
+}
+
+// Wait waits for exit, ends anything the command left running and returns the exit
+// code (-1 if it never ran normally or was abandoned). Kill then reports whether
+// everything stopped.
+func (p *Process) Wait() int {
+	p.reap()
+	select {
+	case <-p.reaped:
+		_ = p.Kill() // the result is kept for the caller's own Kill
+	case <-p.abandoned:
+	}
+	if !p.exited() {
+		return -1
+	}
 	return p.exitCode
 }
 
@@ -191,16 +270,30 @@ func (p *Process) Stderr() string { return p.stderr.String() }
 func (p *Process) Pid() int { return p.cmd.Process.Pid }
 
 // Kill ends the process and everything it started (including processes it left
-// running after exiting, such as `npm run dev &`), then reaps it. Safe to call more
-// than once, concurrently with Wait, and after the process has exited.
-func (p *Process) Kill() {
+// running after exiting, such as `npm run dev &`), then reaps it. It returns nil only
+// when all of that is confirmed, and otherwise an error wrapping
+// proctree.ErrUnconfirmed, within a time limit. Safe to call more than once (the first
+// result is kept), concurrently with Wait, and after the process has exited.
+func (p *Process) Kill() error {
 	p.killOnce.Do(func() {
-		p.groupMu.Lock()
-		if !p.exited.Load() {
-			p.group.kill()
-		}
-		p.groupMu.Unlock()
+		p.killErr = proctree.ErrUnconfirmed // stays if stop panics
+		defer func() {
+			if p.killErr != nil {
+				close(p.abandoned)
+			}
+		}()
+		p.killErr = p.stop()
 	})
-	p.Wait()
-	p.group.killLeftovers()
+	return p.killErr
+}
+
+func (p *Process) stop() error {
+	if !p.exited() {
+		_ = p.group.kill() // confirmStopped decides whether this worked
+	}
+	p.reap() // an unreaped main process would keep its group alive
+	err := p.group.confirmStopped(p.stopTimeout)
+	reapErr := proctree.WaitExit(p.reaped, p.reapTimeout)
+	p.group.close() // Windows: KILL_ON_JOB_CLOSE is one more attempt if that failed
+	return errors.Join(err, reapErr)
 }

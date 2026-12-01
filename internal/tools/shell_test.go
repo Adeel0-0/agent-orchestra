@@ -31,6 +31,8 @@ func runHelper(mode string, rest []string) int {
 		fmt.Print(strings.Repeat("x", 10000) + "\n")
 	case "sleep":
 		time.Sleep(30 * time.Second)
+	case "sleep-long":
+		time.Sleep(120 * time.Second)
 	case "chatty":
 		for i := 0; i < 1000; i++ {
 			fmt.Println("line")

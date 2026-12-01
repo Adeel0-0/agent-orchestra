@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"os/exec"
 	"syscall"
+	"time"
+
+	"github.com/Adeel0-0/agent-orchestra/internal/proctree"
 )
 
 func buildCommand(ctx context.Context, c Command) (*exec.Cmd, error) {
@@ -44,9 +47,11 @@ func (g *processGroup) kill() error {
 	return err
 }
 
-// killLeftovers ends processes the command left in its group after it exited (for
-// example `npm run dev &`). The kernel does not reuse a pid while it is still the id
-// of a live process group, so this cannot hit an unrelated process.
-func (g *processGroup) killLeftovers() { _ = g.kill() }
+// confirmStopped ends everything in the group, including what the command left running
+// after it exited (for example `npm run dev &`), and waits until the group is gone. The
+// kernel does not reuse a pid while it is still the id of a live process group.
+func (g *processGroup) confirmStopped(timeout time.Duration) error {
+	return proctree.KillGroup(g.pid, timeout)
+}
 
 func (g *processGroup) close() {}

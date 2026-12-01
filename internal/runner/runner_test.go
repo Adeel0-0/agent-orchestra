@@ -48,6 +48,9 @@ func TestMain(m *testing.M) {
 	case "sleep":
 		time.Sleep(10 * time.Second)
 		os.Exit(0)
+	case "sleep-long":
+		time.Sleep(120 * time.Second)
+		os.Exit(0)
 	case "echo-lines":
 		// Answer every stdin line until stdin closes: a two-way conversation.
 		sc := bufio.NewScanner(os.Stdin)

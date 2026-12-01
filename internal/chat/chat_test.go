@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -168,11 +170,13 @@ type fakePlayer struct {
 	session string
 	turns   []string
 	answers []bool
+	cleanup error
 	script  func(ctx context.Context, p *fakePlayer, emit func(players.Event)) error
 }
 
 func (p *fakePlayer) ID() string        { return "fake" }
 func (p *fakePlayer) SessionID() string { return p.session }
+func (p *fakePlayer) Cleanup() error    { return p.cleanup }
 func (p *fakePlayer) AnswerPermission(_ string, allow bool) error {
 	p.answers = append(p.answers, allow)
 	return nil
@@ -454,5 +458,123 @@ func TestRealRegistryRejectsBadPermission(t *testing.T) {
 		strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
 	if code != 2 {
 		t.Fatalf("exit %d", code)
+	}
+}
+
+func TestFailedCleanupEndsTheConversation(t *testing.T) {
+	player := &fakePlayer{script: replyScript("hi"), cleanup: errors.New("still running")}
+	h := newHarness(t, player, nil)
+	var out bytes.Buffer
+	code := Run(h.opts, strings.NewReader("first\nsecond\n"), &out, io.Discard)
+	if code != exitTurnFailed || len(player.turns) != 1 {
+		t.Fatalf("exit %d after turns %q", code, player.turns)
+	}
+	if !strings.Contains(out.String(), "Agent cleanup failed") {
+		t.Fatalf("no warning: %q", out.String())
+	}
+}
+
+func TestFailedCleanupFailsAOneShotTurn(t *testing.T) {
+	prompt := "go"
+	player := &fakePlayer{script: replyScript("hi"), cleanup: errors.New("still running")}
+	h := newHarness(t, player, &prompt)
+	var out bytes.Buffer
+	if code := Run(h.opts, strings.NewReader(""), &out, io.Discard); code != exitTurnFailed {
+		t.Fatalf("exit %d", code)
+	}
+}
+
+func TestCtrlCReturnsWhenTheAgentNeverStops(t *testing.T) {
+	prompt := "go"
+	started, release, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	player := &fakePlayer{script: func(_ context.Context, p *fakePlayer, emit func(players.Event)) error {
+		defer close(returned)
+		close(started)
+		<-release
+		p.session = "late"
+		emit(players.NewEvent(players.TextDelta, map[string]any{"text": "too late"}))
+		return nil
+	}}
+	h := newHarness(t, player, &prompt)
+	interrupts := make(chan os.Signal, 1)
+	h.opts.Interrupts = interrupts
+	h.opts.StopTimeout = 50 * time.Millisecond
+	var out, errOut bytes.Buffer
+	code := make(chan int, 1)
+	go func() { code <- Run(h.opts, strings.NewReader(""), &out, &errOut) }()
+	<-started
+	interrupts <- os.Interrupt
+	select {
+	case c := <-code:
+		if c != exitTurnFailed || !strings.Contains(errOut.String(), "Agent cleanup failed") {
+			t.Errorf("exit %d, stderr %q", c, errOut.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("Ctrl+C hung")
+	}
+	close(release)
+	<-returned
+	if strings.Contains(out.String(), "too late") {
+		t.Errorf("the stuck turn still wrote to the terminal: %q", out.String())
+	}
+}
+
+// blockedWriter blocks its first write of text containing "BLOCK" until release.
+type blockedWriter struct {
+	entered, release chan struct{}
+	once             sync.Once
+}
+
+func (w *blockedWriter) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("BLOCK")) {
+		w.once.Do(func() { close(w.entered) })
+		<-w.release
+	}
+	return len(p), nil
+}
+
+func TestCtrlCReturnsWhenTheTerminalIsBlocked(t *testing.T) {
+	prompt := "go"
+	returned := make(chan struct{})
+	player := &fakePlayer{script: func(_ context.Context, _ *fakePlayer, emit func(players.Event)) error {
+		defer close(returned)
+		emit(players.NewEvent(players.TextDelta, map[string]any{"text": "BLOCK"}))
+		return nil
+	}}
+	h := newHarness(t, player, &prompt)
+	interrupts := make(chan os.Signal, 1)
+	h.opts.Interrupts = interrupts
+	h.opts.StopTimeout = 50 * time.Millisecond
+	out := &blockedWriter{entered: make(chan struct{}), release: make(chan struct{})}
+	var errOut bytes.Buffer
+	code := make(chan int, 1)
+	go func() { code <- Run(h.opts, strings.NewReader(""), out, &errOut) }()
+	<-out.entered
+	interrupts <- os.Interrupt
+	select {
+	case c := <-code:
+		if c != exitTurnFailed || !strings.Contains(errOut.String(), "Agent cleanup failed") {
+			t.Errorf("exit %d, stderr %q", c, errOut.String())
+		}
+		close(out.release)
+	case <-time.After(5 * time.Second):
+		t.Error("Ctrl+C hung on blocked output")
+		close(out.release)
+		<-code
+	}
+	<-returned
+}
+
+func TestACancelledTurnNeverAcceptsAPermission(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 50; i++ { // with both ready, select picks one at random
+		s := &session{interactive: true, out: io.Discard, lines: newLineReader(strings.NewReader("y\n"))}
+		s.lines.next() // start reading, so the answer is ready too
+		time.Sleep(5 * time.Millisecond)
+		if s.askPermission(ctx) {
+			t.Fatal("a cancelled turn accepted a permission")
+		}
+		s.lines.close()
 	}
 }

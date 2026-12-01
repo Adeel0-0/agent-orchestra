@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS player_states (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id), payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS cleanup_pending (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id));
 `
 
 // Project is one row of the projects table. JSON keys follow the column order.
@@ -208,17 +210,21 @@ func (s *Store) recover() error {
 	if err := s.interruptRuns(); err != nil {
 		return err
 	}
-	type row struct{ id, status string }
+	type row struct {
+		id, status     string
+		cleanupPending bool
+	}
 	var rows []row
 	err := s.query(func(c *sql.Conn) error {
-		r, err := c.QueryContext(context.Background(), "SELECT id,status FROM sessions")
+		r, err := c.QueryContext(context.Background(), `SELECT id,status,
+			EXISTS(SELECT 1 FROM cleanup_pending WHERE session_id=sessions.id) FROM sessions`)
 		if err != nil {
 			return err
 		}
 		defer r.Close()
 		for r.Next() {
 			var x row
-			if err := r.Scan(&x.id, &x.status); err != nil {
+			if err := r.Scan(&x.id, &x.status, &x.cleanupPending); err != nil {
 				return err
 			}
 			rows = append(rows, x)
@@ -234,6 +240,15 @@ func (s *Store) recover() error {
 			ev := map[string]any{"type": players.TurnCompleted, "stop_reason": "interrupted"}
 			if _, err := s.Append(x.id, ev, nil); err != nil {
 				return err
+			}
+		case "interrupted", "cleanup_failed": // already shown as needing confirmation
+		default:
+			// The turn's last event was saved, but not that its cleanup was confirmed. A
+			// merged or discarded session stays closed; its record still blocks the folder.
+			if x.cleanupPending && !closedStatus(x.status) {
+				if err := s.UpdateSession(x.id, map[string]any{"status": "cleanup_failed"}); err != nil {
+					return err
+				}
 			}
 		}
 		if err := s.repair(x.id); err != nil {
@@ -519,13 +534,46 @@ func (s *Store) UpdateSession(sid string, values map[string]any) error {
 	})
 }
 
+// EndTurn saves a turn's final status. clean means that everything the turn started is
+// confirmed stopped (or the user confirmed it). Only then, in the same transaction, is
+// the cleanup_pending record from the turn's start removed, so a crash or a failed
+// write before that leaves the project blocked.
+func (s *Store) EndTurn(sid, status string, clean bool) error {
+	return s.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec("UPDATE sessions SET status=?,updated=? WHERE id=?", status, model.Now(), sid); err != nil {
+			return err
+		}
+		if !clean {
+			return nil
+		}
+		_, err := tx.Exec("DELETE FROM cleanup_pending WHERE session_id=?", sid)
+		return err
+	})
+}
+
+// blockedSQL selects sessions whose processes may still be running. That includes a
+// session with a running turn, whose cleanup is still to come.
+const blockedSQL = `(sessions.status IN ('cleanup_failed','interrupted')
+	OR EXISTS(SELECT 1 FROM cleanup_pending WHERE session_id=sessions.id))`
+
+// Blocked reports whether the session is one of BlockedSessions.
+func (s *Store) Blocked(sid string) (bool, error) {
+	var blocked bool
+	err := s.query(func(c *sql.Conn) error {
+		return c.QueryRowContext(context.Background(),
+			"SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND "+blockedSQL+")", sid).Scan(&blocked)
+	})
+	return blocked, err
+}
+
 var terminalStatus = map[string]string{"end_turn": "idle", "cancelled": "cancelled", "interrupted": "interrupted"}
 
 // Append journals one event with the next seq, optionally with the player's state
 // snapshot, in one transaction. A session.started event records the backend session
 // id, and message.user / turn.completed set the session status atomically with the
-// event. The JSONL mirror is written afterwards; a failed mirror write is repaired on
-// the next startup.
+// event. message.user also records that the turn's cleanup is pending (see EndTurn).
+// The JSONL mirror is written afterwards; a failed mirror write is repaired on the
+// next startup.
 func (s *Store) Append(sid string, event map[string]any, state map[string]any) (Record, error) {
 	if _, err := s.Session(sid); err != nil {
 		return Record{}, err
@@ -572,6 +620,11 @@ func (s *Store) Append(sid string, event map[string]any, state map[string]any) (
 				if _, err := tx.Exec("UPDATE sessions SET backend_session_id=? WHERE id=?", id, sid); err != nil {
 					return err
 				}
+			}
+		}
+		if typ == "message.user" {
+			if _, err := tx.Exec("INSERT OR IGNORE INTO cleanup_pending VALUES (?)", sid); err != nil {
+				return err
 			}
 		}
 		if typ == players.TurnCompleted || typ == "message.user" {
@@ -659,13 +712,15 @@ func (s *Store) LastSeq(sid string) (int64, error) {
 	return seq, err
 }
 
-// BlockedSessions are sessions in cleanup_failed or interrupted state, with project paths.
+// BlockedSessions are sessions whose processes may still be running, with project
+// paths: status cleanup_failed or interrupted, or cleanup not confirmed yet (which
+// includes running turns).
 func (s *Store) BlockedSessions() ([]BlockedSession, error) {
 	var out []BlockedSession
 	err := s.query(func(c *sql.Conn) error {
 		cols := strings.ReplaceAll("sessions."+sessionColumns, ",", ",sessions.")
 		r, err := c.QueryContext(context.Background(), "SELECT "+cols+`, projects.path FROM sessions
-			JOIN projects ON projects.id=sessions.project_id WHERE status IN ('cleanup_failed','interrupted')`)
+			JOIN projects ON projects.id=sessions.project_id WHERE `+blockedSQL)
 		if err != nil {
 			return err
 		}

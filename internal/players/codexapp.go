@@ -35,6 +35,8 @@ type CodexAppPlayer struct {
 	mu      sync.Mutex
 	conn    rpcConn
 	pending map[string]pendingApproval // by Orchestra request id
+
+	cleanup cleanupState
 }
 
 type pendingApproval struct {
@@ -47,7 +49,7 @@ type rpcConn interface {
 	WriteLine(data []byte) error
 	Lines(fn func(line string) bool) error
 	CloseStdin()
-	Kill()
+	Kill() error
 	Stderr() string
 }
 
@@ -86,6 +88,9 @@ func dialCodexApp(cwd string) (rpcConn, error) {
 
 // ID is "codex": this is a different transport for the same agent.
 func (p *CodexAppPlayer) ID() string { return CodexID }
+
+// Cleanup reports whether every app server this player started is confirmed stopped.
+func (p *CodexAppPlayer) Cleanup() error { return p.cleanup.get() }
 
 // SessionID is the Codex thread to resume next turn.
 func (p *CodexAppPlayer) SessionID() string { return p.Opts.SessionID }
@@ -153,6 +158,7 @@ func (p *CodexAppPlayer) AcceptsImages() bool { return true }
 func (p *CodexAppPlayer) SendWithImages(ctx context.Context, prompt string, images []Image, emit func(Event)) error {
 	conn, err := p.dial(p.Opts.Cwd)
 	if err != nil {
+		p.cleanup.recordStart(err)
 		emit(ErrorEvent("Could not start `codex app-server`: " + err.Error()))
 		emit(NewEvent(TurnCompleted, map[string]any{"stop_reason": "error"}))
 		return nil
@@ -167,7 +173,7 @@ func (p *CodexAppPlayer) SendWithImages(ctx context.Context, prompt string, imag
 		p.mu.Unlock()
 		// Kill first: it breaks the pipe, which unblocks any write stuck on a server
 		// that stopped reading stdin (CloseStdin would wait for that write's lock).
-		conn.Kill()
+		p.cleanup.recordStop(conn.Kill())
 		conn.CloseStdin()
 	}()
 
@@ -180,7 +186,7 @@ func (p *CodexAppPlayer) SendWithImages(ctx context.Context, prompt string, imag
 		case <-ctx.Done():
 			// The kill is scheduled before anything else, so a blocked write can never
 			// keep the process alive; the interrupt is only a courtesy to stop cleanly.
-			timer := time.AfterFunc(2*time.Second, conn.Kill)
+			timer := time.AfterFunc(2*time.Second, func() { _ = conn.Kill() }) // recorded by the deferred Kill
 			defer timer.Stop()
 			t.idsMu.Lock()
 			thread, turn := t.threadID, t.turnID

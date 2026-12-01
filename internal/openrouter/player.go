@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/Adeel0-0/agent-orchestra/internal/players"
+	"github.com/Adeel0-0/agent-orchestra/internal/proctree"
 	"github.com/Adeel0-0/agent-orchestra/internal/tools"
 )
 
@@ -68,6 +69,12 @@ func tokenValue(f float64) any {
 	return f
 }
 
+// commandShell runs approved commands (tools.Shell).
+type commandShell interface {
+	Run(ctx context.Context, command string, timeout any, onOutput func(string)) (tools.Result, error)
+	Cleanup() error
+}
+
 // Player is the OpenRouter agent loop. The conversation and usage live in this
 // instance; the server saves them through players.Snapshotter.
 type Player struct {
@@ -76,7 +83,7 @@ type Player struct {
 	permission string
 	backend    Backend
 	files      *tools.FileTools
-	shell      *tools.Shell
+	shell      commandShell
 	maxSteps   int
 	system     string
 
@@ -389,6 +396,9 @@ func (p *Player) messages() []map[string]any {
 	return append(out, p.history...)
 }
 
+// Cleanup reports whether every command this player ran is confirmed stopped.
+func (p *Player) Cleanup() error { return p.shell.Cleanup() }
+
 // Send runs one turn. See players.Player. On cancellation no TurnCompleted is
 // emitted and ctx.Err() is returned; interrupted tool calls get "cancelled"
 // results so the next turn's history stays valid.
@@ -544,8 +554,9 @@ func (p *Player) runTurn(ctx context.Context, prompt string, images []players.Im
 	return newError("Agent reached the %d-step limit.", p.maxSteps)
 }
 
-// runTool executes one complete tool call and appends its result. It returns
-// only ctx errors; tool failures are results for the model.
+// runTool executes one complete tool call and appends its result. Tool failures are
+// results for the model. It returns only ctx errors and failed command cleanup, which
+// ends the turn: the model must not keep working next to a command that may still run.
 func (p *Player) runTool(ctx context.Context, call map[string]any, emit func(players.Event)) error {
 	id, _ := call["id"].(string)
 	fn, _ := call["function"].(map[string]any)
@@ -601,6 +612,10 @@ func (p *Player) runTool(ctx context.Context, call map[string]any, emit func(pla
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if errors.Is(err, proctree.ErrUnconfirmed) {
+			emit(players.NewEvent(players.ToolFinished, map[string]any{"id": id, "ok": false, "summary": "Could not stop the command."}))
+			return err
 		}
 		if err != nil {
 			outcome = tools.Result{Output: err.Error()}

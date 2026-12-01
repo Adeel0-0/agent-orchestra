@@ -5,6 +5,9 @@ package tools
 import (
 	"os/exec"
 	"syscall"
+	"time"
+
+	"github.com/Adeel0-0/agent-orchestra/internal/proctree"
 )
 
 func shellCommand(command string) *exec.Cmd {
@@ -22,10 +25,7 @@ func startTree(cmd *exec.Cmd) (*procTree, error) {
 	return &procTree{pid: cmd.Process.Pid}, nil
 }
 
-func (t *procTree) kill() {
-	if t.pid > 0 {
-		_ = syscall.Kill(-t.pid, syscall.SIGKILL)
-	}
-}
+// stop ends everything in the process group and confirms that it is gone.
+func (t *procTree) stop(timeout time.Duration) error { return proctree.KillGroup(t.pid, timeout) }
 
 func (t *procTree) close() {}

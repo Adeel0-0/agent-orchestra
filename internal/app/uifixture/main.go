@@ -131,6 +131,7 @@ type fakePlayer struct {
 
 func (p *fakePlayer) ID() string        { return "codex" }
 func (p *fakePlayer) SessionID() string { return p.sessionID }
+func (p *fakePlayer) Cleanup() error    { return nil }
 
 func (p *fakePlayer) AnswerPermission(requestID string, allow bool) error {
 	p.mu.Lock()
@@ -189,9 +190,10 @@ type autoPlayer struct {
 	cwd string
 }
 
-func (p *autoPlayer) ID() string                         { return p.id }
-func (p *autoPlayer) SessionID() string                  { return "" }
+func (p *autoPlayer) ID() string                          { return p.id }
+func (p *autoPlayer) SessionID() string                   { return "" }
 func (p *autoPlayer) AnswerPermission(string, bool) error { return nil }
+func (p *autoPlayer) Cleanup() error                      { return nil }
 
 func (p *autoPlayer) Send(ctx context.Context, _ string, emit func(players.Event)) error {
 	if p.id == "claude" {

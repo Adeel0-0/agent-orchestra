@@ -10,9 +10,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/Adeel0-0/agent-orchestra/internal/proctree"
 )
 
 // buildCommand runs shell strings exactly as Python's subprocess(shell=True)
@@ -129,12 +132,28 @@ func (g *processGroup) kill() error {
 	if dir, err := windows.GetSystemDirectory(); err == nil {
 		taskkill = filepath.Join(dir, "taskkill.exe") // never a taskkill.exe found on PATH
 	}
-	return exec.Command(taskkill, "/T", "/F", "/PID", strconv.Itoa(g.pid)).Run()
+	ctx, cancel := context.WithTimeout(context.Background(), proctree.Timeout)
+	defer cancel()
+	// The context kills a slow taskkill; the second limit is for one that cannot be killed.
+	done := make(chan error, 1)
+	go func() { done <- exec.CommandContext(ctx, taskkill, "/T", "/F", "/PID", strconv.Itoa(g.pid)).Run() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(proctree.Timeout + time.Second):
+		return fmt.Errorf("%w: taskkill did not finish", proctree.ErrUnconfirmed)
+	}
 }
 
-// killLeftovers ends processes the command left behind after it exited. On Windows
-// closing the job (KILL_ON_JOB_CLOSE) already does that.
-func (g *processGroup) killLeftovers() {}
+// confirmStopped ends everything left in the job and waits until it is empty. Without
+// the job there is no reliable list of descendants (taskkill misses one whose parent
+// has already exited), so that can never be confirmed.
+func (g *processGroup) confirmStopped(timeout time.Duration) error {
+	if !g.assigned {
+		return fmt.Errorf("%w: the command is not in a Job Object", proctree.ErrUnconfirmed)
+	}
+	return proctree.KillJob(g.job, timeout)
+}
 
 // close releases the job handle; KILL_ON_JOB_CLOSE ends anything still in it.
 func (g *processGroup) close() {

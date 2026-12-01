@@ -65,7 +65,8 @@ type controlledPlayer struct {
 	mu            sync.Mutex
 	cancelled     bool
 	history       []string
-	cancelErr     error
+	cleanupErr    error
+	onCleanup     func() error // replaces cleanupErr
 	snapshotCalls int
 	send          func(ctx context.Context, prompt string, emit func(players.Event)) error
 }
@@ -117,11 +118,14 @@ func (p *controlledPlayer) AnswerPermission(rid string, allow bool) error {
 	return nil
 }
 
-// Cancel is the optional Canceller cleanup hook.
-func (p *controlledPlayer) Cancel() error {
+func (p *controlledPlayer) Cleanup() error {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.cancelErr
+	custom, err := p.onCleanup, p.cleanupErr
+	p.mu.Unlock()
+	if custom != nil {
+		return custom()
+	}
+	return err
 }
 
 func (p *controlledPlayer) SnapshotState() map[string]any {

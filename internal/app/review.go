@@ -79,6 +79,16 @@ func (m *Manager) hold(sid string, leaseSeconds int, folders ...string) (func(),
 	if busy {
 		return nil, conflictErr("Another review action is already running in this session")
 	}
+	// Turns and blocked sessions are compared by resolved path, so holds must be too:
+	// a data folder reached through a link would otherwise never match.
+	resolved := make([]string, len(folders))
+	for i, folder := range folders {
+		path, err := resolveStrict(folder)
+		if err != nil {
+			return nil, requestErr("The session or project folder is missing or inaccessible")
+		}
+		resolved[i] = path
+	}
 	owner := "review-" + sid + "-" + m.launch
 	var leases []lease
 	releaseAll := func() {
@@ -91,7 +101,7 @@ func (m *Manager) hold(sid string, leaseSeconds int, folders ...string) (func(),
 			}
 		}
 	}
-	for _, folder := range folders {
+	for _, folder := range resolved {
 		if err := m.checkOverlap(folder); err != nil {
 			releaseAll()
 			return nil, err
@@ -112,7 +122,7 @@ func (m *Manager) hold(sid string, leaseSeconds int, folders ...string) (func(),
 		leases = append(leases, lease{lock: lock, owner: owner, dir: filepath.Join(folder, ".orchestra")})
 	}
 	m.mu.Lock()
-	m.holds[sid] = folders
+	m.holds[sid] = resolved
 	m.mu.Unlock()
 	return func() {
 		m.mu.Lock()
