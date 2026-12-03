@@ -37,10 +37,9 @@ original escapes into plain characters, so reading escapes wasn't being tested.
 The Rust workspace is at the repository root: `Cargo.toml`, `Cargo.lock`,
 `rust-toolchain.toml` (Rust 1.100.1), `crates/orchestra` and `crates/orchestra-platform`.
 The two OS locks are in `crates/orchestra-platform/src/lock.rs`. They use the standard
-library with no new crates and no `unsafe` code. [PORTING.md](PORTING.md) lists the one
-approved differences. CI runs the
-Rust checks on Windows, Linux and macOS, compares the Go and Rust lock holders on each
-system, and fails if any of the 4 lock tests didn't run.
+library with no new crates and no `unsafe` code. [PORTING.md](PORTING.md) lists the
+approved differences. CI runs the Rust checks on Windows, Linux and macOS, compares the Go
+and Rust lock holders on each system, and fails if any of the 4 lock tests didn't run.
 
 ## Quick measurements
 
