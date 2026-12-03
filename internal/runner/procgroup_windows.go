@@ -150,7 +150,7 @@ func (g *processGroup) kill() error {
 // has already exited), so that can never be confirmed.
 func (g *processGroup) confirmStopped(timeout time.Duration) error {
 	if !g.assigned {
-		return fmt.Errorf("%w: the command is not in a Job Object", proctree.ErrUnconfirmed)
+		return fmt.Errorf("%w: Windows did not let Orchestra put the command in a Job Object (another job on this computer may prevent it), so the processes it started cannot be checked", proctree.ErrUnconfirmed)
 	}
 	return proctree.KillJob(g.job, timeout)
 }

@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -125,5 +126,20 @@ func TestCheckWithFakeCLI(t *testing.T) {
 	h = Check(spec)
 	if h.LoggedIn != nil || !h.Ready() {
 		t.Fatalf("no login check: %+v", h)
+	}
+}
+
+// The runner adds a cleanup note to stderr; it must never be shown as a version.
+func TestVersionLineIgnoresTheCleanupNote(t *testing.T) {
+	res := runner.Result{ExitCode: 0, Stderr: "[cleanup] could not confirm", Cleanup: errors.New("x")}
+	if got := versionLine(res); got != "" {
+		t.Fatalf("version = %q", got)
+	}
+	res = runner.Result{ExitCode: 0, Stdout: "codex-cli 1.2.3\n", Stderr: "[cleanup] x", Cleanup: errors.New("x")}
+	if got := versionLine(res); got != "codex-cli 1.2.3" {
+		t.Fatalf("version = %q", got)
+	}
+	if got := versionLine(runner.Result{ExitCode: 0, Stderr: "tool 2.0\n"}); got != "tool 2.0" {
+		t.Fatalf("version from stderr = %q", got)
 	}
 }

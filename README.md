@@ -161,7 +161,7 @@ The pipeline runs shell commands you configure; the example scripts in `scripts/
 }
 ```
 
-`orchestra run scripts/example_verifier.py` runs a script through the same runner (`.py` files use `python`, `python3` or `py -3` from `PATH`). Commands time out after 300 seconds; a timeout kills the command and everything it started. JSON printed by the command is captured in the `VERIFICATION_RESULT` event.
+`orchestra run scripts/example_verifier.py` runs a script through the same runner (`.py` files use `python`, `python3` or `py -3` from `PATH`). Commands time out after 300 seconds; a timeout kills the command and everything it started. When a command ends, anything it left running in the background is also stopped. If Orchestra can't confirm that everything stopped, the command counts as failed: the pipeline doesn't commit or push, and `orchestra run` exits with code 1 instead of 0. JSON printed by the command is captured in the `VERIFICATION_RESULT` event.
 
 ---
 

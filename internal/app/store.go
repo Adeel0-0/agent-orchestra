@@ -551,6 +551,24 @@ func (s *Store) EndTurn(sid, status string, clean bool) error {
 	})
 }
 
+// BeginCleanup records, before something starts processes in a session's folder
+// outside a turn (Verify), that their cleanup is pending. EndTurn removes it.
+func (s *Store) BeginCleanup(sid string) error {
+	return s.tx(func(tx *sql.Tx) error {
+		_, err := tx.Exec("INSERT OR IGNORE INTO cleanup_pending VALUES (?)", sid)
+		return err
+	})
+}
+
+// EndCleanup removes the record from BeginCleanup once the cleanup was confirmed,
+// without changing the session's status.
+func (s *Store) EndCleanup(sid string) error {
+	return s.tx(func(tx *sql.Tx) error {
+		_, err := tx.Exec("DELETE FROM cleanup_pending WHERE session_id=?", sid)
+		return err
+	})
+}
+
 // blockedSQL selects sessions whose processes may still be running. That includes a
 // session with a running turn, whose cleanup is still to come.
 const blockedSQL = `(sessions.status IN ('cleanup_failed','interrupted')

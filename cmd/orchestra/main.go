@@ -353,6 +353,9 @@ func cmdRun(p parsed, out, errOut io.Writer) int {
 	if s := strings.TrimSpace(res.Stderr); s != "" {
 		fmt.Fprintln(errOut, s)
 	}
+	if res.Cleanup != nil && res.ExitCode == 0 {
+		return 1 // something the script started may still be running
+	}
 	return res.ExitCode
 }
 

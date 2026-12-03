@@ -14,6 +14,7 @@ import (
 	"github.com/Adeel0-0/agent-orchestra/internal/bus"
 	"github.com/Adeel0-0/agent-orchestra/internal/model"
 	"github.com/Adeel0-0/agent-orchestra/internal/players"
+	"github.com/Adeel0-0/agent-orchestra/internal/runner"
 )
 
 const (
@@ -90,7 +91,8 @@ type Manager struct {
 	jobs          sync.WaitGroup // background review jobs (Verify)
 	verifyTimeout time.Duration
 	runIdle       time.Duration // a run stops a member turn that shows no events this long
-	runStartMu    sync.Mutex    // makes the one-active-run-per-project check atomic
+	runVerify     func(folder, command string, opts runner.Options) runner.Result
+	runStartMu    sync.Mutex // makes the one-active-run-per-project check atomic
 	prCommand     func(cwd string, args ...string) (string, error)
 }
 
@@ -103,6 +105,9 @@ func NewManager(store *Store, factory Factory) *Manager {
 		subs: map[string]map[*Subscription]struct{}{}, paths: map[string]string{},
 		permissions: map[string]map[string]bool{}, leases: map[string]lease{}, snapRev: map[string]int64{},
 		holds: map[string][]string{}, runs: map[string]context.CancelFunc{}, runIdle: defaultRunIdle, verifyTimeout: defaultVerifyTime, prCommand: runGH,
+		runVerify: func(folder, command string, opts runner.Options) runner.Result {
+			return runner.New(folder).Run(runner.ShellCommand(command), opts)
+		},
 	}
 }
 
@@ -593,6 +598,8 @@ func (m *Manager) Cancel(sid string, confirmStopped bool) error {
 		switch {
 		case err != nil || !blocked:
 			return err
+		case m.holding(sid):
+			return errReviewActionRunning
 		case !confirmStopped:
 			return conflictErr("Stop leftover processes, then repeat cancel with confirm_stopped=true")
 		}
@@ -612,6 +619,15 @@ func (m *Manager) Cancel(sid string, confirmStopped bool) error {
 	return nil
 }
 
+var errReviewActionRunning = conflictErr("Verify or another review action is still running in this session. Wait for it to finish.")
+
+// holding reports whether a review action (such as Verify) of sid is running.
+func (m *Manager) holding(sid string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.holds[sid] != nil
+}
+
 // confirmStopped unblocks the session. It checks everything again under startMu:
 // another confirmation, and even a new turn, may have come first.
 func (m *Manager) confirmStopped(sid string) error {
@@ -625,6 +641,9 @@ func (m *Manager) confirmStopped(sid string) error {
 	}
 	if t != nil && !isClosed(t.returned) {
 		return conflictErr("The agent is still stopping. Wait and try again. If it never stops, restart Orchestra, then confirm.")
+	}
+	if m.holding(sid) {
+		return errReviewActionRunning // its cleanup is still to come
 	}
 	if blocked, err := m.store.Blocked(sid); err != nil || !blocked {
 		return err // not blocked: another confirmation came first
@@ -644,7 +663,9 @@ func (m *Manager) confirmStopped(sid string) error {
 		}
 		current := lock.CurrentLock()
 		agent, _ := current["agent_id"].(string)
-		if current != nil && current["task_id"] == any(sid) && strings.HasPrefix(agent, "session-") {
+		// A failed turn keeps a session- lease and a failed Verify a review- lease.
+		if current != nil && current["task_id"] == any(sid) &&
+			(strings.HasPrefix(agent, "session-") || strings.HasPrefix(agent, "review-")) {
 			if _, err := lock.Release(agent, false); err != nil {
 				return err
 			}

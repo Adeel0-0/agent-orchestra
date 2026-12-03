@@ -209,7 +209,7 @@ func versionLine(res runner.Result) string {
 		return ""
 	}
 	text := res.Stdout
-	if text == "" {
+	if text == "" && res.Cleanup == nil { // stderr then ends with the runner's cleanup note
 		text = res.Stderr
 	}
 	text = strings.TrimSpace(text)

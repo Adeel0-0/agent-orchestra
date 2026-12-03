@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Adeel0-0/agent-orchestra/internal/proctree"
 )
 
 const (
@@ -63,6 +65,9 @@ type Result struct {
 	DurationSeconds float64
 	Success         bool
 	ParsedJSON      map[string]any
+	// Cleanup is set when it could not be confirmed that the command and everything it
+	// started have stopped. Success is then false whatever the exit code.
+	Cleanup error
 }
 
 // Payload is the event form of the result (to_dict), with stdout and stderr cut
@@ -98,6 +103,9 @@ func tail(s string, max int) string {
 // Runner runs commands in DefaultCwd unless Options.Cwd says otherwise.
 type Runner struct {
 	DefaultCwd string
+
+	// confirm replaces processGroup.confirmStopped in tests; nil otherwise.
+	confirm func(*processGroup, time.Duration) error
 }
 
 // New returns a runner rooted at cwd (the current directory if empty).
@@ -132,7 +140,9 @@ func (b *lockedBuffer) String() string {
 }
 
 // Run executes cmd and never returns an error: failures are in the Result,
-// as in Python (exit_code -1 and the reason in stderr).
+// as in Python (exit_code -1 and the reason in stderr). Afterwards it ends anything the
+// command left running and confirms that the whole tree stopped; if that cannot be
+// confirmed, Result.Cleanup is set and Success is false.
 func (r *Runner) Run(c Command, opts Options) (res Result) {
 	timeout := opts.Timeout
 	if timeout <= 0 {
@@ -175,13 +185,31 @@ func (r *Runner) Run(c Command, opts Options) (res Result) {
 		res.Stderr = err.Error()
 		return res
 	}
+	// Whatever happens below, the command's tree must be confirmed stopped. This runs
+	// before group.close, which needs the job to still be open.
+	defer func() {
+		if cleanupErr := r.confirmStopped(group); cleanupErr != nil {
+			res.Cleanup = errors.Join(res.Cleanup, cleanupErr)
+		}
+		if res.Cleanup != nil {
+			res.Success = false
+			res.Stderr = strings.TrimSpace(res.Stderr + "\n[cleanup] " + res.Cleanup.Error())
+		}
+	}()
 	if err := group.started(cmd.Process.Pid); err != nil {
-		cmd.Wait()
+		res.Cleanup = proctree.Reap(cmd.Wait, pipeGrace+proctree.Timeout)
 		res.Stderr = err.Error()
 		return res
 	}
 
-	waitErr := cmd.Wait()
+	waitErr, waited := waitBounded(ctx, cmd.Wait, pipeGrace+proctree.Timeout)
+	if !waited {
+		// The command outlived its kill: its exit status (and its output, which it may
+		// still be writing) cannot be trusted.
+		res.Cleanup = waitErr
+		res.Stderr = "Command did not exit after it was stopped."
+		return res
+	}
 	res.Stdout = stdout.String()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		res.Stderr = fmt.Sprintf("Command timed out after %s seconds.", formatSeconds(timeout))
@@ -195,6 +223,34 @@ func (r *Runner) Run(c Command, opts Options) (res Result) {
 	}
 	res.Success = res.ExitCode == 0
 	return res
+}
+
+func (r *Runner) confirmStopped(g *processGroup) error {
+	if r.confirm != nil {
+		return r.confirm(g, proctree.Timeout)
+	}
+	return g.confirmStopped(proctree.Timeout)
+}
+
+// waitBounded runs wait until it returns. Once ctx is done (the command timed out and
+// was killed), it waits at most limit more; ok is false if wait never returned, and
+// err then wraps proctree.ErrUnconfirmed.
+func waitBounded(ctx context.Context, wait func() error, limit time.Duration) (err error, ok bool) {
+	done := make(chan error, 1)
+	go func() { done <- wait() }()
+	select {
+	case err := <-done:
+		return err, true
+	case <-ctx.Done():
+	}
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err, true
+	case <-timer.C:
+		return fmt.Errorf("%w: the command did not exit within %s of being stopped", proctree.ErrUnconfirmed, limit), false
+	}
 }
 
 func formatSeconds(d time.Duration) string {
