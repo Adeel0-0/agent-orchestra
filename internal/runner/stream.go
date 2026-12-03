@@ -126,7 +126,18 @@ func StartStream(argv []string, opts StreamOptions) (*Process, error) {
 		group.close()
 		return nil, err
 	}
-	if err := group.started(cmd.Process.Pid); err != nil {
+	if err := group.started(cmd.Process.Pid, true); err != nil {
+		if errors.Is(err, ErrNoJobObject) {
+			// Still suspended: it has run nothing and started nothing, so ending it
+			// and collecting its exit is enough.
+			killErr := cmd.Process.Kill()
+			reapErr := proctree.Reap(cmd.Wait, pipeGrace+proctree.Timeout)
+			group.close()
+			if reapErr != nil {
+				return nil, errors.Join(err, killErr, reapErr)
+			}
+			return nil, err
+		}
 		reapErr := proctree.Reap(cmd.Wait, pipeGrace+proctree.Timeout)
 		stopErr := group.confirmStopped(proctree.Timeout) // it may have run before the error
 		group.close()
@@ -136,6 +147,14 @@ func StartStream(argv []string, opts StreamOptions) (*Process, error) {
 		reaped: make(chan struct{}), exitCode: -1, abandoned: make(chan struct{}),
 		stopTimeout: proctree.Timeout, reapTimeout: pipeGrace + proctree.Timeout}, nil
 }
+
+// ErrNoJobObject is returned by StartStream on Windows when Windows would not put the
+// agent in a Job Object, for example because another job on the computer forbids it.
+// The agent is stopped before it runs: without the job, what it started could not be
+// stopped or checked later.
+var ErrNoJobObject = errors.New("Windows did not let Orchestra put the agent in a Job Object " +
+	"(another job on this computer may prevent it), so the agent was not started: " +
+	"the processes it starts could not be stopped or checked")
 
 // ErrStdinClosed is returned by WriteLine when stdin is not open for writing.
 var ErrStdinClosed = errors.New("process stdin is closed")

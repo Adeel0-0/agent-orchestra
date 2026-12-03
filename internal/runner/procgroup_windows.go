@@ -68,14 +68,28 @@ func newProcessGroup(*exec.Cmd) (*processGroup, error) {
 	return &processGroup{job: job}, nil
 }
 
+// assignToJob is windows.AssignProcessToJobObject. Tests replace it to act like a
+// computer where another job forbids assignment. Tests that replace it must not call
+// t.Parallel.
+var assignToJob = windows.AssignProcessToJobObject
+
 // started puts the suspended process in the job, then resumes it. If assignment
-// fails (for example a parent job forbids it), the process still runs and kill
-// falls back to taskkill /T. If it cannot be resumed it is terminated.
-func (g *processGroup) started(pid int) error {
+// fails (for example a parent job forbids it) and needJob is set, it returns
+// ErrNoJobObject and leaves the process suspended, so it has run nothing: the caller
+// must end it. Without needJob the process still runs and kill falls back to
+// taskkill /T. If it cannot be resumed it is terminated.
+func (g *processGroup) started(pid int, needJob bool) error {
 	g.pid = pid
+	var cause error
 	if h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(pid)); err == nil {
-		g.assigned = windows.AssignProcessToJobObject(g.job, h) == nil
+		cause = assignToJob(g.job, h)
+		g.assigned = cause == nil
 		windows.CloseHandle(h)
+	} else {
+		cause = fmt.Errorf("OpenProcess: %w", err)
+	}
+	if needJob && !g.assigned {
+		return fmt.Errorf("%w (%v)", ErrNoJobObject, cause)
 	}
 	if err := resumeProcess(uint32(pid)); err != nil {
 		g.kill()

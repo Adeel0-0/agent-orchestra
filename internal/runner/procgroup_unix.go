@@ -31,7 +31,9 @@ type processGroup struct{ pid int }
 
 func newProcessGroup(*exec.Cmd) (*processGroup, error) { return &processGroup{}, nil }
 
-func (g *processGroup) started(pid int) error {
+// started records the process. A new process group never fails to form here (Setpgid
+// is part of starting the process), so needJob changes nothing.
+func (g *processGroup) started(pid int, _ bool) error {
 	g.pid = pid
 	return nil
 }

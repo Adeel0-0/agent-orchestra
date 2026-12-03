@@ -45,6 +45,10 @@ func TestMain(m *testing.M) {
 		time.Sleep(3 * time.Second)
 		os.WriteFile(os.Getenv("MARKER"), []byte("alive"), 0o644)
 		os.Exit(0)
+	case "mark-now":
+		// Leave a marker at once, to show the process ran at all.
+		os.WriteFile(os.Getenv("MARKER"), []byte("ran"), 0o644)
+		os.Exit(0)
 	case "sleep":
 		time.Sleep(10 * time.Second)
 		os.Exit(0)
