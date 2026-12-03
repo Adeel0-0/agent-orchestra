@@ -196,7 +196,7 @@ func (r *Runner) Run(c Command, opts Options) (res Result) {
 			res.Stderr = strings.TrimSpace(res.Stderr + "\n[cleanup] " + res.Cleanup.Error())
 		}
 	}()
-	if err := group.started(cmd.Process.Pid); err != nil {
+	if err := group.started(cmd.Process.Pid, false); err != nil {
 		res.Cleanup = proctree.Reap(cmd.Wait, pipeGrace+proctree.Timeout)
 		res.Stderr = err.Error()
 		return res

@@ -200,8 +200,10 @@ Failed cleanup similarly records `cleanup_failed` and blocks overlapping project
 turns. Its writer lease is retained and extended where possible until recovery is
 confirmed. This applies to every agent. After each turn, Orchestra confirms that the
 agent's Job Object (Windows) or process group (Linux and macOS) has no running
-processes left. Any other result counts as failed cleanup, including a timeout or, on
-Windows, an agent process that could not be put in its Job Object. A cancelled turn
+processes left. Any other result counts as failed cleanup, including a timeout. On
+Windows, an agent that Windows won't put in a Job Object (for example because another
+job on the computer forbids it) is stopped before it runs: the turn ends with an error
+that says so, and nothing is blocked. A cancelled turn
 also fails cleanup if the agent does not return within 45 seconds. On Linux and macOS,
 Orchestra cannot see a process that deliberately moved itself to another process group
 or session. On Windows, it cannot see a process that a system service started outside

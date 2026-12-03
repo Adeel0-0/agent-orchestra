@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -196,5 +197,22 @@ func TestCLIIsStoppedWhenItsOutputCannotBeRead(t *testing.T) {
 	}
 	if p.Cleanup() == nil {
 		t.Fatal("a stop error that does not wrap ErrUnconfirmed was ignored")
+	}
+}
+
+// An agent that Windows refused to put in a Job Object never ran, so the turn shows
+// why, and cleanup is not reported as failed (the project is not blocked).
+func TestCLIPlayerShowsAJobObjectRefusalWithoutFailingCleanup(t *testing.T) {
+	p := newCleanupPlayer(t)
+	p.Start = func([]string, runner.StreamOptions) (CLIProcess, error) { return nil, runner.ErrNoJobObject }
+	var shown []string
+	if err := p.Send(context.Background(), "hi", func(e Event) { shown = append(shown, fmt.Sprintf("%+v", e)) }); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(shown, "\n"), "Job Object") {
+		t.Fatalf("the turn did not say why the agent was not started: %q", shown)
+	}
+	if err := p.Cleanup(); err != nil {
+		t.Fatalf("Cleanup = %v", err)
 	}
 }
