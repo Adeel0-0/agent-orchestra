@@ -9,10 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Adeel0-0/agent-orchestra/internal/bus"
 	"github.com/Adeel0-0/agent-orchestra/internal/config"
+	"github.com/Adeel0-0/agent-orchestra/internal/players"
 	"github.com/Adeel0-0/agent-orchestra/internal/runner"
 )
 
@@ -65,6 +67,22 @@ func (m *Manager) CreateIsolatedSession(pid string, player, mdl, permission, tit
 // them. It fails while a turn or another action of the session runs, or while
 // anything else holds one of the folders.
 func (m *Manager) hold(sid string, leaseSeconds int, folders ...string) (func(), error) {
+	h, err := m.holdFolders(sid, leaseSeconds, folders...)
+	if err != nil {
+		return nil, err
+	}
+	return h.release, nil
+}
+
+// folderHold is a review action's reservation of its folders.
+type folderHold struct {
+	release func() // ends the action and releases the writer locks
+	// keepLocked ends the action but keeps, and extends, the writer locks, as after a
+	// failed turn: something the action started may still be running.
+	keepLocked func()
+}
+
+func (m *Manager) holdFolders(sid string, leaseSeconds int, folders ...string) (*folderHold, error) {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
 	m.mu.Lock()
@@ -124,12 +142,24 @@ func (m *Manager) hold(sid string, leaseSeconds int, folders ...string) (func(),
 	m.mu.Lock()
 	m.holds[sid] = resolved
 	m.mu.Unlock()
-	return func() {
-		m.mu.Lock()
-		delete(m.holds, sid)
-		m.mu.Unlock()
-		releaseAll()
-	}, nil
+	var once sync.Once
+	end := func(keep bool) {
+		once.Do(func() {
+			m.mu.Lock()
+			delete(m.holds, sid)
+			m.mu.Unlock()
+			if !keep {
+				releaseAll()
+				return
+			}
+			for _, ls := range leases {
+				if !renewLease(ls, blockedLeaseSecond) {
+					log.Printf("orchestra app: could not extend the writer lease of blocked session %s; only Orchestra itself still blocks its folder", sid)
+				}
+			}
+		})
+	}
+	return &folderHold{release: func() { end(false) }, keepLocked: func() { end(true) }}, nil
 }
 
 // openRuntimeLock opens folder's engine writer lock and makes sure the .orchestra
@@ -536,30 +566,61 @@ func (m *Manager) startVerify(sid string) (func() VerifyOutcome, error) {
 		return nil, err
 	}
 	timeout := m.verifyTimeout
-	release, err := m.hold(sid, int(timeout/time.Second)+60, folder)
+	h, err := m.holdFolders(sid, int(timeout/time.Second)+60, folder)
 	if err != nil {
+		return nil, err
+	}
+	// Saved before anything starts, so a crash during Verify leaves the folder blocked.
+	if err := m.store.BeginCleanup(sid); err != nil {
+		h.release()
 		return nil, err
 	}
 	m.publishQuiet(sid, map[string]any{"type": "verify.started", "command": command,
 		"message": "Verifying: " + command})
 	return func() VerifyOutcome {
-		defer release()
 		// cmd.exe would otherwise run a planted npm.cmd or go.bat from the folder
 		// before the real tool on PATH.
 		env := map[string]string{"NoDefaultCurrentDirectoryInExePath": "1"}
-		res := runner.New(folder).Run(runner.ShellCommand(command), runner.Options{Cwd: folder, Timeout: timeout, Env: env})
+		res := m.runVerify(folder, command, runner.Options{Cwd: folder, Timeout: timeout, Env: env})
+		if m.endVerifyCleanup(sid, res.Cleanup) {
+			h.release()
+		} else {
+			h.keepLocked()
+		}
 		output := strings.TrimSpace(res.Stdout + "\n" + res.Stderr)
 		if len(output) > verifyOutputBytes {
 			output = "[earlier output cut]\n" + output[len(output)-verifyOutputBytes:]
 		}
 		msg := fmt.Sprintf("Verification passed in %.1fs", res.DurationSeconds)
-		if !res.Success {
+		switch {
+		case res.Cleanup != nil:
+			msg = fmt.Sprintf("Verification could not confirm that its processes stopped (exit %d) in %.1fs", res.ExitCode, res.DurationSeconds)
+		case !res.Success:
 			msg = fmt.Sprintf("Verification failed (exit %d) in %.1fs", res.ExitCode, res.DurationSeconds)
 		}
 		m.publishQuiet(sid, map[string]any{"type": "verify.result", "ok": res.Success, "exit_code": res.ExitCode,
 			"duration_seconds": res.DurationSeconds, "command": command, "output": output, "message": msg})
 		return VerifyOutcome{OK: res.Success, Message: msg}
 	}, nil
+}
+
+// endVerifyCleanup unblocks the session if Verify's processes are confirmed stopped,
+// and reports whether it did. Otherwise, or if that cannot be saved, the session is
+// cleanup_failed and stays blocked until the user confirms, as after a turn.
+func (m *Manager) endVerifyCleanup(sid string, cleanupErr error) bool {
+	if cleanupErr == nil {
+		if err := m.store.EndCleanup(sid); err == nil {
+			return true
+		} else {
+			cleanupErr = fmt.Errorf("saving the end of Verify: %w", err)
+		}
+	}
+	log.Printf("orchestra app: Verify cleanup failed for session %s: %v", sid, cleanupErr)
+	if err := m.store.EndTurn(sid, "cleanup_failed", false); err != nil {
+		log.Printf("orchestra app: status update failed for session %s: %v", sid, err)
+	}
+	m.publishQuiet(sid, players.ErrorEvent("Verify cleanup failed; the folder is blocked until leftover processes are stopped and confirmed.").ToMap())
+	return false
 }
 
 // SessionDiffResult is a session's changes against its starting commit.

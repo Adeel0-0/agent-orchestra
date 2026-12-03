@@ -218,8 +218,10 @@ confirmed, and a race does not count that entrant as finished.
 Older versions of Orchestra ignore this cleanup record. After going back to one, a
 session that was still waiting for cleanup may not be blocked.
 
-These checks cover agent turns, including commands run by the OpenRouter agent. Verify
-commands do not confirm their cleanup yet. Lease-renewal failures stop the turn even if writing the diagnostic also
+These checks cover agent turns, including commands run by the OpenRouter agent, and
+Verify. Verify saves its own cleanup record before its command starts. If it cannot
+confirm that the command's processes stopped, the session becomes `cleanup_failed`
+and its folder stays blocked in the same way. Lease-renewal failures stop the turn even if writing the diagnostic also
 fails. Native writer locks are cooperative; unrelated processes are not sandboxed.
 
 The manager allows one turn per session and prevents concurrent turns in the same

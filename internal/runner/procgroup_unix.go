@@ -49,7 +49,9 @@ func (g *processGroup) kill() error {
 
 // confirmStopped ends everything in the group, including what the command left running
 // after it exited (for example `npm run dev &`), and waits until the group is gone. The
-// kernel does not reuse a pid while it is still the id of a live process group.
+// kernel does not reuse a pid while it is still the id of a live process group. Once the
+// group is empty, its id could in theory be reused before this runs, but that would need
+// the system's process ids to wrap around in that moment.
 func (g *processGroup) confirmStopped(timeout time.Duration) error {
 	return proctree.KillGroup(g.pid, timeout)
 }
