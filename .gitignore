@@ -47,3 +47,6 @@ web/test-results/
 
 # Release builds (go run ./tools/release)
 dist-release/
+
+# Rust build output
+/target/

@@ -29,6 +29,53 @@ general toolkit; Agent Orchestra has its own design and owner decisions.
   the core engine. Mention a candidate library to the owner instead of adding
   it.
 
+## Rust (migration in progress)
+
+The backend is moving from Go to Rust in small, parity-tested steps. Go stays the
+shipping program until the owner approves the switch. The plan is kept outside the
+repository; `CHECKPOINT.md` records its decisions and the current step.
+
+- **Go reference:** compare Rust with the Go commit named in `CHECKPOINT.md`
+  (`4a3bdd7` as of 2026-12-03). A Go bug or security fix goes into Go first, as its
+  own change, then into Rust, and the reference is updated.
+- **Copy Go's behavior exactly**, including its quirks. Never guess what Go does:
+  test it. Any difference must be listed in `PORTING.md` and approved by the owner.
+- **Crates:** each crate needs the owner's approval before it is added. Approved:
+  `serde` (with `derive`), `serde_json` and `getrandom`. When asking, give the purpose,
+  exact version, features, license, supported Rust version, indirect crates and
+  alternatives. Turn off features that aren't needed. `Cargo.lock` is committed.
+- **Toolchain:** `rust-toolchain.toml` pins the Rust version. Don't change it without
+  the owner's OK.
+- **Layout:** a workspace at the repository root, with `crates/orchestra` (the app)
+  and `crates/orchestra-platform` (operating system calls). Add another crate only
+  when it has a second user or needs a separate build. Don't name source folders
+  `lib/`, `build/` or `dist/`: Git ignores those names here.
+- **Unsafe code:** `crates/orchestra` uses `#![forbid(unsafe_code)]`. Our own `unsafe`
+  code is allowed only in `orchestra-platform`, and every `unsafe` block needs a
+  `// SAFETY:` comment saying why it is sound. Today the workspace forbids it in every
+  crate, so adding any means changing the workspace lint, with the owner's OK.
+- **Errors:** use typed errors. Don't call `unwrap()` or `expect()` on input, files or
+  network data. Don't hold a lock across `.await` unless it is needed and explained.
+- **Secrets:** the same rules as Go. Keys live only in the OS keyring, never in the
+  repository, `.env` files or command arguments, and are never printed or logged. Never
+  log the launch token or put it in a URL. Tests use fake keys and a test-only keyring
+  service name, never the owner's real key.
+- **Security review:** run the `security-reviewer` agent for Rust changes to locks,
+  process groups and cleanup, file and shell tools, keys and credentials, and the local
+  server, the same as for Go. Each Rust PR also gets a Rust review.
+- **Checks for every Rust PR**, in addition to the Go and UI checks below:
+  `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets --locked -- -D warnings`,
+  `cargo test --workspace --locked`, and the comparison suite
+  (`go test -count=1 ./tests/parity`). Set `PARITY_CANDIDATE_LOCKER` to the Rust lock
+  holder for the lock tests, and `PARITY_REFERENCE`/`PARITY_CANDIDATE` once a Rust
+  program exists. Report skipped tests by name. Checking that code
+  compiles for another OS isn't enough: lock, process, key and path tests must run on
+  the real OS (CI covers Windows, Linux and macOS).
+- **Tests:** write each test before its Rust code, linked to the Go test it matches.
+  Never weaken a test or a comparison scenario to make Rust pass. Add a deliberately
+  broken build for each new kind of mistake, and make sure the tests catch it.
+
 ## Tests and verification
 
 - Tests use Go's `testing` package. Use ECC's testing skills for test design ideas

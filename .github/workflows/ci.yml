@@ -1,7 +1,8 @@
 name: CI
 
 # Runs the checks from .claude/rules/agent-orchestra.md on every pull request and on
-# main: Go on Windows, Linux and macOS; the UI unit tests and build; the browser tests.
+# main: Go and Rust on Windows, Linux and macOS; the UI unit tests and build; the
+# browser tests.
 on:
   pull_request:
   push:
@@ -40,6 +41,49 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test -count=1 -timeout 20m ./...
+
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # Go builds the Go lock holder that the Rust one is compared with.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.os != 'macos-latest' && 'go.mod' || '' }}
+          go-version: ${{ matrix.os == 'macos-latest' && 'stable' || '' }}
+      - name: Rust toolchain pinned by rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          cargo --version
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cargo test
+        run: cargo test --workspace --locked
+      - name: Go and Rust exclude each other on both OS locks
+        shell: bash
+        run: |
+          cargo build --locked -p orchestra-platform --example lock_holder
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            holder="$(pwd -W)/target/debug/examples/lock_holder.exe"
+          else
+            holder="$PWD/target/debug/examples/lock_holder"
+          fi
+          tests='^(TestOnlyOneProgramHoldsTheGuardLock|TestOnlyOneProgramHoldsTheServerLock|TestALockIsFreedWhenItsHolderCrashes|TestServerLockFileContents)$'
+          PARITY_CANDIDATE_LOCKER="$holder" go test -count=1 -v -run "$tests" ./tests/parity | tee lock-tests.log
+          # A renamed test would make -run match nothing and still pass: require all four.
+          passed=$(grep -c '^--- PASS: Test' lock-tests.log || true)
+          if [ "$passed" != "4" ]; then
+            echo "expected 4 lock tests to pass, got $passed"
+            exit 1
+          fi
 
   ui:
     name: UI unit tests and build

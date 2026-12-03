@@ -1,0 +1,5 @@
+# Pinned by the owner (2026-12-03). Change it only with the owner's OK.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

@@ -33,6 +33,31 @@ first difference is, and the change in length. Differences in one group probably
 the same cause. Reports leave out the text. To include it, set `PARITY_SHOW_TEXT=1`,
 which is safe here because every scenario uses made-up data.
 
+## Lock tests
+
+`locks_test.go` checks that two programs can't hold the same OS lock at once. It uses
+small test-only **lock holders**, not the full programs:
+
+- **Go:** `lockholder/`, using Go's real `bus` and `app` code.
+- **Rust:** `crates/orchestra-platform/examples/lock_holder.rs`.
+
+Each holder takes the guard lock (`guard <orchestra-folder>`) or the server lock
+(`server <data-folder>`), prints `locked` (or `owned`), and holds it until its stdin
+closes. With no settings, the Go holder is compared with itself. To compare Go with
+Rust, build the Rust holder, then give its **full path**:
+
+```powershell
+cargo build --locked -p orchestra-platform --example lock_holder
+$env:PARITY_CANDIDATE_LOCKER = (Resolve-Path target\debug\examples\lock_holder.exe).Path
+go test -count=1 -run "Lock|Holds" ./tests/parity
+Remove-Item Env:PARITY_CANDIDATE_LOCKER
+```
+
+The tests run in both directions. They check that a second holder waits, or sees the
+server lock as owned, that a lock is free again after its holder crashes, and that both
+leave the same `server.lock` contents. `TestLockTestsCatchBrokenHolders` makes sure they
+catch 3 broken Go holders.
+
 ## What it checks
 
 - **Each scenario:** exit codes, output and every file, except inside `.git`. It checks
@@ -70,7 +95,7 @@ data or a Git remote** until it has its own isolated setup.
 |---|---|
 | `listen`, `run`, and `start` with its handoff pipeline (using a local bare remote) | Rust Phase 2 is finished |
 | Stopping processes, including failed cleanup | Rust PR 1B is finished |
-| App data lock and SQLite, including `cleanup_pending` | Rust PR 1A (lock) and 1C (SQLite) |
+| SQLite, including `cleanup_pending` (the app data lock is covered by the lock tests) | Rust PR 1C |
 | Saved keys, using a test-only service name | Rust PR 1D is finished |
 | Agents and chat, using recorded output | Rust Phase 3 is finished |
 | Tools and OpenRouter, using a local fake server | Rust Phase 4 is finished |
