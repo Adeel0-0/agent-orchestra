@@ -91,7 +91,7 @@ func Scenarios() []Scenario {
 			`{"text": "café é 日本 🎉"}`, `{"html": "<b>&amp;</b> 'q' \"dq\""}`,
 			`{"separators": "a,b:c", "slash": "a/b\\c", "escaped quote": "\\\","}`,
 			`{"control": "\u0000\u0001\b\f\n\r\t\u001f\u007f"}`, `{"lines": "  "}`,
-			`{"lone surrogate": "\ud83c"}`, `{"emoji pair": "🎉"}`, `{"é key": 1, "": 2}`)},
+			`{"lone surrogate": "\ud83c"}`, `{"escaped": "caf\u00e9 \u65e5\u672c"}`, `{"escaped lines": "\u2028\u2029"}`, `{"escaped pair": "\ud83c\udf89"}`, `{"escaped mixed case": "\u00E9\u00e9"}`, `{"\u00e9scaped key": "\u002f\/"}`, `{"emoji pair": "🎉"}`, `{"é key": 1, "": 2}`)},
 		{Name: "numbers in payloads", Steps: emits(
 			`{"n": 1}`, `{"n": 1.0}`, `{"n": -0.0}`, `{"n": 1.50}`, `{"n": 0.1}`, `{"n": 1e3}`,
 			`{"n": 1e20}`, `{"n": 1e21}`, `{"n": 1e-6}`, `{"n": 1e-7}`, `{"n": 9007199254740993}`,

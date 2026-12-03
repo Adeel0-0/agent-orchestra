@@ -1,0 +1,23 @@
+[workspace]
+members = ["crates/orchestra", "crates/orchestra-platform"]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.lints.rust]
+# Our own unsafe code may only go in orchestra-platform, and only when the owner has
+# approved a reason for it. Until then, no crate allows it.
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
+todo = "deny"

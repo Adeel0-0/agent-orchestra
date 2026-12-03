@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -57,6 +58,12 @@ func skipWithoutOwnBuild(t *testing.T) {
 
 // buildBroken builds the reference with one mistake, without changing the checkout.
 func buildBroken(t *testing.T, b broken) string {
+	t.Helper()
+	return buildBrokenWith(t, b, build)
+}
+
+// buildBrokenWith builds one program with the mistake, using build (or buildLocker).
+func buildBrokenWith(t *testing.T, b broken, build func(out string, extra ...string) error) string {
 	t.Helper()
 	dir := t.TempDir()
 	original, err := filepath.Abs(filepath.Join("..", "..", filepath.FromSlash(b.file)))
@@ -301,4 +308,69 @@ func TestScenariosAreMeaningful(t *testing.T) {
 			}
 		})
 	}
+}
+
+// brokenLockers are mistakes a lock holder (and so a Rust port of a lock) could make.
+var brokenLockers = []broken{
+	{"the guard lock is never taken", "internal/bus/lock.go",
+		"unlock, err := lockGuardFile(f)", "unlock, err := func() error { return nil }, error(nil)"},
+	// On Windows, the other holder's lock also stops server.lock from being read, so a
+	// mistake that only ignores a failed lock would look right there. This one leaves
+	// out the lock completely, which every system catches.
+	{"the server lock is never taken", "internal/app/store.go",
+		"if err := lockServerFile(f); err != nil {", "if err := error(nil); err != nil {"},
+	{"server.lock gets the wrong first byte", "internal/app/store.go",
+		`f.WriteAt([]byte("0"), 0)`, `f.WriteAt([]byte("1"), 0)`},
+}
+
+// lockTests are the tests that compare two lock holders.
+const lockTests = "^(TestOnlyOneProgramHoldsTheGuardLock|TestOnlyOneProgramHoldsTheServerLock|TestALockIsFreedWhenItsHolderCrashes|TestServerLockFileContents)$"
+
+// The lock tests must notice a lock holder with each of these mistakes. They run in a
+// separate `go test`, because a test cannot expect another test in its own run to fail.
+func TestLockTestsCatchBrokenHolders(t *testing.T) {
+	skipWithoutOwnBuild(t)
+	if os.Getenv(candidateLockerEnv) != "" || os.Getenv(referenceLockerEnv) != "" {
+		t.Skip("broken lock holders come from this checkout, so they are only compared with its own")
+	}
+	// Control run: with an unbroken holder the same command must pass, so a failure
+	// below comes from the mistake and not from the setup.
+	good := filepath.Join(t.TempDir(), exeName("good"))
+	if err := buildLocker(good); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := lockTestRun(good); err != nil {
+		t.Fatalf("the lock tests fail even with an unbroken holder: %v%s", err, out)
+	}
+	for _, b := range brokenLockers {
+		t.Run(b.name, func(t *testing.T) {
+			bad := buildBrokenWith(t, b, buildLocker)
+			out, err := lockTestRun(bad)
+			if err == nil {
+				t.Fatalf("NOT CAUGHT: the lock tests passed with this mistake\n%s", out)
+			}
+			// Only a failed check in locks_test.go counts, not a failed build or setup.
+			if !strings.Contains(string(out), "--- FAIL: Test") || !strings.Contains(firstFailure(string(out)), "locks_test.go:") {
+				t.Fatalf("the lock tests did not run properly:\n%s", out)
+			}
+			t.Logf("caught: %s", firstFailure(string(out)))
+		})
+	}
+}
+
+// lockTestRun runs the lock tests in a separate `go test`, with candidate as the
+// candidate holder.
+func lockTestRun(candidate string) ([]byte, error) {
+	cmd := exec.Command("go", "test", "-count=1", "-run", lockTests, ".")
+	cmd.Env = append(os.Environ(), candidateLockerEnv+"="+candidate)
+	return cmd.CombinedOutput()
+}
+
+func firstFailure(out string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "_test.go:") {
+			return strings.TrimSpace(line)
+		}
+	}
+	return "(no message)"
 }
