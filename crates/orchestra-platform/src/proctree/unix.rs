@@ -18,7 +18,9 @@ use crate::text::os_message;
 /// [`Unconfirmed`] if the group is still there after `timeout`, or `pgid` is 0, 1 or
 /// negative: signalling those would reach our own group or every process we may signal.
 pub fn kill_group(pgid: i32, timeout: Duration) -> Result<(), Unconfirmed> {
-    let Some(pid) = Pid::from_raw(pgid).filter(|_| pgid > 1) else {
+    // Check before `Pid::from_raw`, which asserts in debug builds that the value is not
+    // negative.
+    let Some(pid) = Some(pgid).filter(|&id| id > 1).and_then(Pid::from_raw) else {
         return Err(Unconfirmed::because(format!(
             "invalid process group {pgid}"
         )));

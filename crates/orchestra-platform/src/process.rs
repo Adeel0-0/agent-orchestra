@@ -249,8 +249,9 @@ mod tests {
         let (mut child, group) = start(&mut shell(&marker, hang));
         thread::sleep(Duration::from_millis(500));
         let _sent = group.kill();
-        group.confirm_stopped(TIMEOUT).unwrap();
+        // Reap first, like Go's `stop`: an unreaped main process keeps its group alive.
         wait_ended(&mut child);
+        group.confirm_stopped(TIMEOUT).unwrap();
         assert_never_written(&marker);
     }
 
