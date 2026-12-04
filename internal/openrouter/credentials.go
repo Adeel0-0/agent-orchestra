@@ -14,6 +14,9 @@ const (
 	KeyringAccount = "openrouter"
 )
 
+// saveKeyFailed is the message for any failure to save the key.
+const saveKeyFailed = "Unable to save the OpenRouter key in the OS keyring."
+
 // CredentialError is a keyring failure. Messages never contain the key.
 type CredentialError struct{ Message string }
 
@@ -54,7 +57,7 @@ func SetKey(value string) error {
 		if errors.As(err, &ce) {
 			return ce
 		}
-		return &CredentialError{Message: "Unable to save the OpenRouter key in the OS keyring."}
+		return &CredentialError{Message: saveKeyFailed}
 	}
 	return nil
 }
