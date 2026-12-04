@@ -1,0 +1,87 @@
+name: Rust builds
+
+# PR 1E: the build probe (bundled SQLite and HTTPS with rustls and the operating
+# system's certificate verifier) must build for all six targets and run on the real
+# hardware. Each target uses a native runner, so nothing is cross-compiled. It is kept
+# apart from ci.yml because it needs the network and runs on runners that ci.yml does
+# not use.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-builds-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+          - { os: macos-15, target: aarch64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install rustup if the runner image has none (Windows on Arm)
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf -o rustup-init.exe https://win.rustup.rs/aarch64
+            ./rustup-init.exe -y --default-toolchain none --profile minimal
+            rm rustup-init.exe
+            echo "$USERPROFILE/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Rust toolchain pinned by rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustup target add "${{ matrix.target }}"
+          cargo --version
+          rustc -vV
+      - name: Build the probe
+        run: cargo build --locked --release --example build_probe --target "${{ matrix.target }}"
+      - name: Run the probe (SQLite, then one HTTPS request)
+        run: |
+          probe="target/${{ matrix.target }}/release/examples/build_probe"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            probe="$probe.exe"
+          fi
+          "$probe" | tee probe-output.txt
+          grep -q '^sqlite ' probe-output.txt
+          grep -q '^tls ok ' probe-output.txt
+      - name: Report the program size
+        if: always()
+        run: |
+          probe="target/${{ matrix.target }}/release/examples/build_probe"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            probe="$probe.exe"
+          fi
+          {
+            echo "### ${{ matrix.target }} on ${{ matrix.os }}"
+            echo
+            if [ -f "$probe" ]; then
+              echo "| Program | Size (bytes) |"
+              echo "|---|---:|"
+              echo "| build_probe | $(wc -c < "$probe" | tr -d ' ') |"
+            else
+              echo "The probe was not built."
+            fi
+            echo
+            if [ -f probe-output.txt ]; then
+              echo '```text'
+              cat probe-output.txt
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

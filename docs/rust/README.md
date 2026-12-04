@@ -59,6 +59,36 @@ left in it, so a stop that is claimed but not checked can't be seen from outside
 That mistake is checked on Linux and macOS, and Windows checks a job that lets processes
 leave it instead.
 
+## PR 1E: builds
+
+`crates/orchestra/examples/build_probe.rs` opens a temporary SQLite database (WAL,
+`foreign_keys`, `busy_timeout`, non-ASCII text) and makes one HTTPS request to
+`https://example.com` with rustls and the operating system's certificate verifier. It
+prints `sqlite <version>` and `tls ok <status>`; `--offline` skips the request. It uses
+the two crates the owner approved on 2026-12-04, `rusqlite` (`bundled`) and `ureq`
+(`rustls`, `platform-verifier`), as **dev-dependencies** of the existing `orchestra`
+crate, so the app library doesn't link them yet and no new crate was needed.
+
+`.github/workflows/rust-builds.yml` builds it with `--locked --release` on a native
+runner for each of the six targets, runs it with network access, and writes the program
+size to the job summary.
+
+| Target | Runner | Run locally | Run in CI |
+|---|---|---|---|
+| `x86_64-pc-windows-msvc` | `windows-latest` | built and run, with network | yes |
+| `aarch64-pc-windows-msvc` | `windows-11-arm` | no | yes |
+| `x86_64-unknown-linux-gnu` | `ubuntu-latest` | no (see below) | yes |
+| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` | no | yes |
+| `x86_64-apple-darwin` | `macos-15-intel` | no | yes |
+| `aarch64-apple-darwin` | `macos-15` | no (see below) | yes |
+
+Locally, `cargo check --example build_probe` for the Linux and macOS targets whose
+standard library is installed stops in the build scripts of `ring` and `libsqlite3-sys`,
+because this PC has no C compiler for those targets. Only the libraries (`cargo check
+--workspace --lib`) were checked for them. Whether the probe builds and runs on the other
+five targets is proved only by the CI jobs, and `windows-11-arm` (which needs a C
+compiler for `ring`) is the likeliest to need a fix.
+
 ## Quick measurements
 
 These numbers are from Windows on the owner's PC, using Go 1.27.2. The program was built

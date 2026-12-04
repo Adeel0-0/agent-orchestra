@@ -52,6 +52,9 @@ repository; `CHECKPOINT.md` records its decisions and the current step.
   crate. A new feature needs approval too. When asking, give the purpose,
   exact version, features, license, supported Rust version, indirect crates and
   alternatives. Turn off features that aren't needed. `Cargo.lock` is committed.
+  Approved on 2026-12-04 (PR 1E), as a dev-dependency of `crates/orchestra` until the
+  app needs it: `ureq = { version = "=3.5.2", default-features = false,
+  features = ["rustls", "platform-verifier"] }`.
 - **Toolchain:** `rust-toolchain.toml` pins the Rust version. Don't change it without
   the owner's OK.
 - **Layout:** a workspace at the repository root, with `crates/orchestra` (the app)
