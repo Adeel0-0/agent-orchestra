@@ -158,6 +158,68 @@ go test -count=1 -run "Key|Fallback" ./tests/parity
 Remove-Item Env:PARITY_KEYS, Env:PARITY_CANDIDATE_KEYS
 ```
 
+## Database tests
+
+`db_test.go` checks that a candidate opens Go's SQLite data folder the way Go does. It
+uses small test-only **database tools**:
+
+- **Go:** `dbtool/`, using Go's real `app` store code (`OpenStore`, `Append`,
+  `BlockedSessions`, `BeginCleanup`, `EndTurn`).
+- **Rust:** `crates/orchestra/examples/db_tool.rs`, using the Rust store
+  (`crates/orchestra/src/store.rs`). Build it with
+  `cargo build --locked -p orchestra --example db_tool`.
+
+The Go tool always makes the sample data (`make`: two projects, sessions in several
+statuses, non-ASCII and escaped JSON payloads, a running turn and race left by a crash,
+and cleanup_pending records) and reads the result (`dump`). The candidate only has to
+implement these commands, with the same output and exit codes. Every `<dir>` is a full
+path; an empty or relative one exits with 2.
+
+| Command | Does | Prints |
+|---|---|---|
+| `add-event <dir> <session-id> <json-object>` | open (lock + recovery), `Append` the event, close | `added <seq>` |
+| `blocked <dir>` | open, list `BlockedSessions` | `blocked <session-id> <status> <project-id>` per line, sorted by session id, or `none` |
+| `begin-cleanup <dir> <session-id>` | open, `BeginCleanup` | `ok` |
+| `end-turn <dir> <session-id> <status> clean\|unclean` | open, `EndTurn` | `ok` |
+| `hold <dir>` | open, wait until stdin closes, close | `locked` |
+
+If another program holds the data folder, each command prints `owned` and exits with 3
+without changing anything. An unknown session exits with 1 (`error: Unknown session` on
+stderr); an event that isn't a JSON object, or wrong arguments, exit with 2. The test
+payloads use only whole numbers, because Go reads JSON numbers as `float64`.
+
+`TestDatabaseParity` runs the same steps twice on two fresh folders, once with the Go
+tool only and once with the candidate for the marked steps, and requires the same step
+outputs (ids replaced by names) and the same Go dump:
+
+- **candidate adds events Go reads:** the first add-event must run recovery before it
+  adds the event (`added 3` to the interrupted turn); then events with non-ASCII text,
+  escapes, JSON inside a string, and the types that change a session's status,
+  backend id or cleanup record. The last one checks that the transcript mirror is written.
+- **candidate sees Go blocks:** including a merged session blocked only by its record.
+- **candidate blocks Go:** records the candidate adds or removes are what Go then sees.
+- **Go holds, candidate refuses** and the reverse: never open in both at once.
+
+The dump leaves out only values that must differ between two folders, each checked
+first: random ids (sessions are named by title, projects by name), saved times (each
+must be plain seconds within a day of now; event times must not go back within a session
+and `updated` must not be before `created`), and folder paths (shown under `<dir>`).
+Lists the app returns in time order are sorted by name, because two saves can share a
+time. The dump also reads the raw `cleanup_pending` table, the schema, and SQLite's
+`integrity_check` and `foreign_key_check`, and compares each transcript, as found before
+opening, with the journal.
+
+```powershell
+$env:PARITY_CANDIDATE_DB = "D:\builds\db_tool.exe"
+go test -count=1 -run "TestDatabaseParity" ./tests/parity
+Remove-Item Env:PARITY_CANDIDATE_DB
+```
+
+`TestDatabaseTestsCatchBrokenTools` makes sure the tests catch 6 broken Go tools: one
+that drops non-ASCII text, one that ignores cleanup_pending, one whose new turn writes
+no record, one that skips recovery, one without the server lock, and one that doesn't
+write the transcript mirror.
+
 ## What it checks
 
 - **Each scenario:** exit codes, output and every file, except inside `.git`. It checks
@@ -195,7 +257,7 @@ data or a Git remote** until it has its own isolated setup.
 |---|---|
 | `listen`, `run`, and `start` with its handoff pipeline (using a local bare remote) | Rust Phase 2 is finished |
 | Stopping processes, including failed cleanup | Rust PR 1B is finished |
-| SQLite, including `cleanup_pending` (the app data lock is covered by the lock tests) | Rust PR 1C |
+| Runs, settings and player states written by the candidate (Go writes them and the dump reads them) | Rust Phase 5 is finished |
 | Saved keys from the full programs (the key tools cover the keyring) | Rust PR 1D is finished |
 | Agents and chat, using recorded output | Rust Phase 3 is finished |
 | Tools and OpenRouter, using a local fake server | Rust Phase 4 is finished |

@@ -1,0 +1,196 @@
+use super::*;
+
+/// Decodes and encodes again, as the Go store does with an event: `None` when Go's
+/// `json.Unmarshal` fails.
+fn round_trip(input: &[u8]) -> Option<String> {
+    let value = decode(input).ok()?;
+    let mut out = String::new();
+    encode(&value, &mut out).ok()?;
+    Some(out)
+}
+
+/// Inputs and what Go 1.27.2 printed for them: `json.Unmarshal` into `any`, then
+/// `pyDumps` (see `internal/app/jsonutil.go`). `None` means Go returned an error.
+const GO_MEASURED: &[(&[u8], Option<&str>)] = &[
+    (b"1", Some("1")),
+    (b"-0", Some("-0")),
+    (b"-0.0", Some("-0")),
+    (b"0.1", Some("0.1")),
+    (b"1e21", Some("1e+21")),
+    (b"1e20", Some("100000000000000000000")),
+    (
+        b"123456789012345678901234567890",
+        Some("1.2345678901234568e+29"),
+    ),
+    (b"1.5e-7", Some("1.5e-7")),
+    (b"0.000001", Some("0.000001")),
+    (b"0.0000001", Some("1e-7")),
+    (b"1e-10", Some("1e-10")),
+    (b"1E+2", Some("100")),
+    (b"1e400", None),
+    (b"-1e400", None),
+    (b"1e-400", Some("0")),
+    (b"9007199254740993", Some("9007199254740992")),
+    (b"1.7976931348623157e308", Some("1.7976931348623157e+308")),
+    (b"5e-324", Some("5e-324")),
+    (b"12345678.9", Some("12345678.9")),
+    (b"100", Some("100")),
+    (b"1e100", Some("1e+100")),
+    (b"-1.25e-7", Some("-1.25e-7")),
+    (b"01", None),
+    (b"1.", None),
+    (b".5", None),
+    (b"+1", None),
+    (b"[1,2,]", None),
+    (b"{\"a\":1,}", None),
+    (
+        b"\"\\u0000\\u0001\\u001f\\u007f\\u0080\\u00ff\"",
+        Some("\"\\u0000\\u0001\\u001f\u{7f}\u{80}\u{ff}\""),
+    ),
+    (
+        b"\"\\b\\f\\n\\r\\t\\/\\\\\\\"\"",
+        Some("\"\\b\\f\\n\\r\\t/\\\\\\\"\""),
+    ),
+    (
+        b"\"\\u2028\\u2029\\u2027\"",
+        Some("\"\\u2028\\u2029\u{2027}\""),
+    ),
+    (b"\"<>&\"", Some("\"<>&\"")),
+    (b"\"\\ud800\"", Some("\"\u{fffd}\"")),
+    (b"\"\\udc00\"", Some("\"\u{fffd}\"")),
+    (b"\"\\ud800\\udc00\"", Some("\"\u{10000}\"")),
+    (b"\"\\ud83d\\ude00\"", Some("\"\u{1f600}\"")),
+    (b"\"\\ud800\\u0041\"", Some("\"\u{fffd}A\"")),
+    (b"\"\\ud800x\"", Some("\"\u{fffd}x\"")),
+    (b"\"\\ud800\\ud800\\udc00\"", Some("\"\u{fffd}\u{10000}\"")),
+    (b"\"\\uDEAD\"", Some("\"\u{fffd}\"")),
+    (b"\"\\uZZZZ\"", None),
+    (b"\"\\x\"", None),
+    (b"\"\xff\"", Some("\"\u{fffd}\"")),
+    (b"\"\xe2\x82\"", Some("\"\u{fffd}\u{fffd}\"")),
+    (b"\"\xe2\x82a\"", Some("\"\u{fffd}\u{fffd}a\"")),
+    (b"\"\xed\xa0\x80\"", Some("\"\u{fffd}\u{fffd}\u{fffd}\"")),
+    (
+        b"\"\xf4\x90\x80\x80\"",
+        Some("\"\u{fffd}\u{fffd}\u{fffd}\u{fffd}\""),
+    ),
+    (b"\"\xc0\xaf\"", Some("\"\u{fffd}\u{fffd}\"")),
+    (b"\"a\tb\"", None),
+    (b"\"\x7f\"", Some("\"\u{7f}\"")),
+    (b"\"\xef\xbb\xbf\"", Some("\"\u{feff}\"")),
+    (b"\xef\xbb\xbf{}", None),
+    (b"{\"b\":1,\"a\":2,\"b\":3}", Some("{\"a\": 2, \"b\": 3}")),
+    (
+        "{\"\":null,\"é\":[],\"Z\":{},\"a\":[{}]}".as_bytes(),
+        Some("{\"\": null, \"Z\": {}, \"a\": [{}], \"é\": []}"),
+    ),
+    (
+        b" \t\r\n{\"a\" : true , \"b\":false}\n ",
+        Some("{\"a\": true, \"b\": false}"),
+    ),
+    (b"{} x", None),
+    (b"{}{}", None),
+    (b"nul", None),
+    (b"[[[[1]]]]", Some("[[[[1]]]]")),
+    (
+        "{\"a\":\"x\u{2028}y\"}".as_bytes(),
+        Some("{\"a\": \"x\\u2028y\"}"),
+    ),
+    (
+        b"{\"a\":1.0,\"b\":1.50,\"c\":-0,\"d\":2e0}",
+        Some("{\"a\": 1, \"b\": 1.5, \"c\": -0, \"d\": 2}"),
+    ),
+    (b"\"\\u00e9\\u00E9\"", Some("\"\u{e9}\u{e9}\"")),
+    ("\"\u{1f389}\"".as_bytes(), Some("\"\u{1f389}\"")),
+    (b"", None),
+    (b" ", None),
+];
+
+#[test]
+fn values_read_and_written_like_go() {
+    for (input, want) in GO_MEASURED {
+        assert_eq!(
+            round_trip(input).as_deref(),
+            *want,
+            "input {:?}",
+            String::from_utf8_lossy(input)
+        );
+    }
+}
+
+/// Go's decoder accepts 10000 nested arrays and refuses 10001 (measured with Go 1.27.2).
+#[test]
+fn nesting_stops_at_go_s_limit() {
+    for (depth, ok) in [(10_000, true), (10_001, false)] {
+        let text = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        assert_eq!(decode(text.as_bytes()).is_ok(), ok, "depth {depth}");
+        if ok {
+            assert!(round_trip(text.as_bytes()) == Some(text), "depth {depth}");
+        }
+        let text = format!("{}1{}", "{\"a\":".repeat(depth), "}".repeat(depth));
+        assert_eq!(decode(text.as_bytes()).is_ok(), ok, "depth {depth} objects");
+    }
+}
+
+#[test]
+fn go_refuses_to_write_nan_and_infinities() {
+    for n in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut out = String::new();
+        assert!(encode(&Value::Number(n), &mut out).is_err());
+    }
+    assert_eq!(
+        UnsupportedNumber(f64::NAN).to_string(),
+        "json: unsupported value: NaN"
+    );
+}
+
+/// Payloads and the `Type` Go 1.27.2 read from them into `struct{ Type string }`, as
+/// `Store.Events` does (errors ignored).
+const GO_TYPE_FIELD: &[(&str, &str)] = &[
+    (r#"{"type":"a"}"#, "a"),
+    (r#"{"Type":"a"}"#, "a"),
+    (r#"{"TYPE":"a"}"#, "a"),
+    (r#"{"tYpE":"a"}"#, "a"),
+    (r#"{"type":"a","type":1}"#, "a"),
+    (r#"{"type":"a","Type":"b"}"#, "b"),
+    (r#"{"type":"a","type":null}"#, "a"),
+    (r#"{"type":1,"type":"b"}"#, "b"),
+    (r#"{"type":"a","type":["x"]}"#, "a"),
+    (r#"{"type":"a","type":{}}"#, "a"),
+    (r#"{"type":"a","x":1e400}"#, "a"),
+    (r#"{"type":1e400}"#, ""),
+    (r#"{"type":"a","x":}"#, ""),
+    (r#"["type"]"#, ""),
+    (r#"{"type":"a"} x"#, ""),
+    (r#"{"type":"a"}"#, "a"),
+    (r#"{"type":"a","nested":{"type":"b"}}"#, "a"),
+    ("{\"typ\u{17f}\":\"a\"}", ""),
+    ("null", ""),
+    ("", ""),
+];
+
+#[test]
+fn the_type_field_is_read_like_go() {
+    for (payload, want) in GO_TYPE_FIELD {
+        assert_eq!(type_field(payload.as_bytes()), *want, "payload {payload}");
+    }
+}
+
+/// Go checks the syntax before it decodes: a number too large for `f64` is valid syntax.
+#[test]
+fn the_syntax_check_accepts_numbers_too_large_for_f64() {
+    assert!(check_syntax(b"[1e400]").is_ok());
+    assert!(decode(b"[1e400]").is_err());
+    assert!(check_syntax(b"[1e400,]").is_err());
+}
+
+#[test]
+fn an_object_is_written_from_its_members() {
+    let members = BTreeMap::from([
+        ("b".to_owned(), Value::Number(1.0)),
+        ("a".to_owned(), Value::Array(vec![Value::Null])),
+    ]);
+    let mut out = String::new();
+    encode_object(&members, &mut out).unwrap();
+    assert_eq!(out, r#"{"a": [null], "b": 1}"#);
+}
