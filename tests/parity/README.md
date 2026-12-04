@@ -95,6 +95,69 @@ On Windows, closing the Job Object stops whatever is left in it, so a stop that 
 claimed looks right from outside. That mistake is used on Linux and macOS, and Windows
 uses a job that lets processes leave it instead.
 
+## Key tests
+
+`keys_test.go` checks that a key saved by one program is read by the other, using the
+**real OS keyring**: the Windows Credential Manager, the macOS login keychain, or the
+Secret Service on Linux. Because they write to the keyring, they only run when
+`PARITY_KEYS=1` is set; an ordinary `go test ./...` skips them. They use only the
+test service name `agent-orchestra-parity-test` and made-up keys
+(`sk-or-v1-FAKE-parity-...`), never the app's own `agent-orchestra` entry, and delete
+their entries when they end, even after a failure. On Linux they are skipped when no
+Secret Service is reachable (for example with no D-Bus session or `gnome-keyring`).
+
+Like the other tests, they use small test-only **key tools**:
+
+- **Go:** `keytool/`, using Go's real `openrouter.GetKeyAt` and `SetKeyAt`. These two
+  exist only in builds with the `paritytest` tag, which the suite passes
+  (`go build -tags paritytest`); the released program can't reach another entry.
+- **Rust:** `crates/orchestra-platform/examples/key_tool.rs`, using
+  `orchestra_platform::keys`. The functions it needs exist only with the crate's
+  `parity-tools` feature (off by default). Build it with
+  `cargo build -p orchestra-platform --features parity-tools --example key_tool`.
+
+Each tool takes `save|read|delete <service> [<account>]`, with `openrouter` as the
+default account. The names are checked against an **allowlist** before any keyring
+call: the service must be exactly `agent-orchestra-parity-test` and the account exactly
+`openrouter` or `parity-other`. Anything else exits with 2, including the app's own
+`agent-orchestra`, case variants (Windows target names ignore case), names with extra
+spaces or dots, other non-ASCII spellings and `openrouter@agent-orchestra`. `save` saves
+stdin exactly as given and prints `ok`. `read` prints `found <bytes> <sha256>` (the
+key's length in UTF-8 bytes and the first 12 hex digits of its SHA-256) or `none`;
+it never prints the key. `delete` removes what `read` could find (on Windows, the
+targets `<service>` and `<account>@<service>`) and prints `ok`, also when there was
+nothing to remove. A refused key or keyring failure prints `error: <message>` and
+exits with 1.
+
+`TestKeyToolsRefuseOtherNames` always runs, without the keyring: both tools must
+refuse a list of such names with exit 2. It only runs `save` with a key the app
+refuses (it has a space), so even a tool without the allowlist stops at the key check
+and never reaches the keyring. `TestNameCheckCatchesBrokenTool` checks that it catches
+a Go tool without the allowlist.
+
+`TestSavedKeysMatch` saves, reads, replaces and deletes a key in both directions.
+`TestBadKeysAreRefused` compares the message for keys with whitespace.
+`TestFallbackTargetMatches` (Windows) reads a key from `openrouter@<service>` when the
+service target belongs to another user name, and checks that saving over it keeps the
+other user's key. `TestKeyTestsCatchBrokenTools` makes sure they catch broken Go tools
+(on Windows: a key read as UTF-8 instead of UTF-16LE, and a fallback target that is
+not read).
+
+The key tests use fixed entry names, so **two key test runs at the same time under one
+login collide** (for example two checkouts, or CI and a local run on one machine). Run
+them one at a time. A run that is killed before its cleanup leaves its test entries
+(`agent-orchestra-parity-test`, and on Windows `openrouter@agent-orchestra-parity-test`
+and `parity-other@agent-orchestra-parity-test`) until the next run deletes them when
+it starts. They hold only made-up keys; `cmdkey /list | findstr parity` shows them on
+Windows.
+
+```powershell
+$env:PARITY_KEYS = "1"
+$env:PARITY_CANDIDATE_KEYS = "D:\builds\key_tool.exe"   # the Rust tool; leave out to compare Go with itself
+go test -count=1 -run "Key|Fallback" ./tests/parity
+Remove-Item Env:PARITY_KEYS, Env:PARITY_CANDIDATE_KEYS
+```
+
 ## Database tests
 
 `db_test.go` checks that a candidate opens Go's SQLite data folder the way Go does. It
@@ -195,7 +258,7 @@ data or a Git remote** until it has its own isolated setup.
 | `listen`, `run`, and `start` with its handoff pipeline (using a local bare remote) | Rust Phase 2 is finished |
 | Stopping processes, including failed cleanup | Rust PR 1B is finished |
 | Runs, settings and player states written by the candidate (Go writes them and the dump reads them) | Rust Phase 5 is finished |
-| Saved keys, using a test-only service name | Rust PR 1D is finished |
+| Saved keys from the full programs (the key tools cover the keyring) | Rust PR 1D is finished |
 | Agents and chat, using recorded output | Rust Phase 3 is finished |
 | Tools and OpenRouter, using a local fake server | Rust Phase 4 is finished |
 | HTTP, WebSocket and the browser tests | Rust Phase 5 is finished |
