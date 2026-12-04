@@ -132,12 +132,13 @@ jobs:
             PARITY_KEYS=1 PARITY_CANDIDATE_KEYS="$tool" go test -count=1 -v -run "$tests" ./tests/parity
           }
           if [ "$RUNNER_OS" = "Linux" ]; then
-            # A private D-Bus session with gnome-keyring, its login keyring unlocked
-            # with an empty password, so the tests run instead of skipping.
+            # A private D-Bus session with gnome-keyring, so the tests run instead of
+            # skipping. An empty password doesn't create the login keyring, and with
+            # no collection every read fails, so use a throwaway test password.
             export -f run_tests
             export tool tests
             dbus-run-session -- bash -c '
-              printf "" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+              printf "parity-test-password" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
               run_tests' | tee key-tests.log
           else
             run_tests | tee key-tests.log
