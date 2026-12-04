@@ -39,6 +39,8 @@ jobs:
           git config --global user.email "ci@example.invalid"
       - name: go vet
         run: go vet ./...
+      - name: go vet with the paritytest tag (the key test tool)
+        run: go vet -tags paritytest ./...
       - name: go test
         run: go test -count=1 -timeout 20m ./...
 
@@ -67,6 +69,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: cargo test
         run: cargo test --workspace --locked
+      - name: cargo clippy and test with the parity-tools feature (the key test tool)
+        run: |
+          cargo clippy --workspace --all-targets --locked --features orchestra-platform/parity-tools -- -D warnings
+          cargo test --workspace --locked --features orchestra-platform/parity-tools
       - name: Go and Rust exclude each other on both OS locks
         shell: bash
         run: |
@@ -104,6 +110,47 @@ jobs:
           passed=$(grep -c '^--- PASS: Test' proc-tests.log || true)
           if [ "$passed" != "$want" ]; then
             echo "expected $want process tests to pass, got $passed"
+            exit 1
+          fi
+
+      - name: Start a Secret Service for the key tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11
+      - name: Go and Rust save and read keys the same way
+        shell: bash
+        run: |
+          cargo build --locked -p orchestra-platform --features parity-tools --example key_tool
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            tool="$(pwd -W)/target/debug/examples/key_tool.exe"
+          else
+            tool="$PWD/target/debug/examples/key_tool"
+          fi
+          tests='^(TestSavedKeysMatch|TestBadKeysAreRefused|TestFallbackTargetMatches|TestKeyToolsRefuseOtherNames)$'
+          run_tests() {
+            PARITY_KEYS=1 PARITY_CANDIDATE_KEYS="$tool" go test -count=1 -v -run "$tests" ./tests/parity
+          }
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # A private D-Bus session with gnome-keyring, its login keyring unlocked
+            # with an empty password, so the tests run instead of skipping.
+            export -f run_tests
+            export tool tests
+            dbus-run-session -- bash -c '
+              printf "" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+              run_tests' | tee key-tests.log
+          else
+            run_tests | tee key-tests.log
+          fi
+          # A skipped or renamed test would still pass: require them all. The fallback
+          # target exists only on Windows.
+          want=3
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            want=4
+          fi
+          passed=$(grep -c '^--- PASS: Test' key-tests.log || true)
+          if [ "$passed" != "$want" ]; then
+            echo "expected $want key tests to pass, got $passed"
             exit 1
           fi
 
