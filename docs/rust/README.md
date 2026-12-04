@@ -105,3 +105,17 @@ check that Rust can open Go's database.
 Measure these on the same PC and data, on each system: startup until the app is ready,
 time to the first event in a fake session, search and replay on a large event log, peak
 memory, and program size. Record the median and p90, the settings and the data used.
+
+## PR 1C: database
+
+`crates/orchestra` now has the store's database part: `store.rs` opens a data folder
+the way Go's `OpenStore` does (server lock, Go's PRAGMAs and schema on one connection,
+recovery of interrupted turns and runs, transcript repair), adds events like `Append`,
+and keeps the `cleanup_pending` records (`BeginCleanup`, `EndTurn`, `BlockedSessions`).
+`gojson.rs` reads and writes event JSON exactly as Go does: numbers as `float64`, keys
+sorted, Go's escapes and Python's spacing. It uses one approved crate, `rusqlite`
+(`=0.43.0`, only `bundled`, so SQLite 3.54.1 is compiled in; Go's driver has 3.49.1).
+
+The comparison suite runs a Go and a Rust **database tool** (`tests/parity/dbtool` and
+the `db_tool` example) on the same folders, and CI requires `TestDatabaseParity` and all
+5 of its parts to pass on each system.
