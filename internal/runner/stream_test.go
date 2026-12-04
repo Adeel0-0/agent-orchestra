@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,6 +71,33 @@ func TestStreamRefusesUnsafeArgumentsToCmdShims(t *testing.T) {
 		t.Fatalf("safe arguments refused: %v", err)
 	}
 	p.Wait()
+}
+
+// Windows drops trailing spaces, dots and "." path segments from a file name, so
+// "tool.cmd " and "tool.cmd\." still run through cmd.exe. The guard must see such a
+// name as a .cmd file too.
+func TestStreamGuardSeesCmdShimsWithTrailingSpacesOrDots(t *testing.T) {
+	if os.PathSeparator != '\\' {
+		t.Skip("cmd.exe shims are Windows-only")
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"tool.cmd", "tool.bat"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("@exit /b 0\r\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := []string{"tool.cmd ", "tool.cmd.", "TOOL.CMD . .", "tool.bat  ",
+		"tool.cmd\\.", "tool.cmd\\.\\.", "tool.cmd/./.", "tool.cmd .\\."}
+	for _, name := range names {
+		// Joined by hand: filepath.Join would clean the name.
+		p, err := StartStream([]string{dir + "\\" + name, "a&b"}, StreamOptions{})
+		if err == nil {
+			p.Wait()
+		}
+		if !errors.Is(err, ErrUnsafeShimArgument) {
+			t.Errorf("%q: unsafe argument not refused: %v", name, err)
+		}
+	}
 }
 
 func TestStreamMissingCommand(t *testing.T) {

@@ -72,6 +72,20 @@ func Resolve(name string) string {
 	return p
 }
 
+// openedName is path as Windows opens it: Windows drops trailing spaces, dots and "."
+// segments, so "tool.cmd ", "tool.cmd." and "tool.cmd/." all run tool.cmd through
+// cmd.exe. Cleaning and trimming repeat until nothing changes, because each can
+// uncover more of the other ("tool.cmd ./.").
+func openedName(path string) string {
+	for {
+		next := strings.TrimRight(filepath.Clean(path), " .")
+		if next == path {
+			return path
+		}
+		path = next
+	}
+}
+
 // StartStream starts argv with stdout piped for line reading and stderr collected.
 func StartStream(argv []string, opts StreamOptions) (*Process, error) {
 	if len(argv) == 0 {
@@ -81,11 +95,12 @@ func StartStream(argv []string, opts StreamOptions) (*Process, error) {
 	if exe == "" {
 		return nil, fmt.Errorf("command not found: %s", argv[0])
 	}
-	if ext := strings.ToLower(filepath.Ext(exe)); ext == ".cmd" || ext == ".bat" {
+	opened := openedName(exe)
+	if ext := strings.ToLower(filepath.Ext(opened)); ext == ".cmd" || ext == ".bat" {
 		for _, arg := range argv[1:] {
 			if strings.ContainsAny(arg, cmdUnsafe) {
 				return nil, fmt.Errorf("refusing to pass %q to %s: %w; send text like this on stdin instead",
-					arg, filepath.Base(exe), ErrUnsafeShimArgument)
+					arg, filepath.Base(opened), ErrUnsafeShimArgument)
 			}
 		}
 	}
