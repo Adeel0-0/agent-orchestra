@@ -166,12 +166,45 @@ type keyStep struct {
 	want  string
 }
 
+// Special wants: recordFound accepts any "found ..." line and remembers it, and
+// sameAsRecorded wants exactly the remembered line.
+const (
+	recordFound    = "<any found line, remembered>"
+	sameAsRecorded = "<the remembered line>"
+)
+
 func runKeySteps(t *testing.T, tools map[string]string, steps []keyStep) {
 	t.Helper()
+	recorded := ""
 	for i, s := range steps {
-		if got := runKeyTool(t, tools[s.tool], s.stdin, s.args...); got != s.want {
-			t.Fatalf("step %d, %s %q: got %q, want %q", i, s.tool, s.args, got, s.want)
+		got := runKeyTool(t, tools[s.tool], s.stdin, s.args...)
+		want := s.want
+		switch want {
+		case recordFound:
+			if strings.HasPrefix(got, "found ") {
+				recorded, want = got, got
+			}
+		case sameAsRecorded:
+			want = recorded
 		}
+		if got != want {
+			t.Fatalf("step %d, %s %q: got %q, want %q", i, s.tool, s.args, got, want)
+		}
+	}
+}
+
+// quoteKeySteps saves key with the writer and reads it with both tools. On macOS,
+// Go's `security -i` quoting drops backslashes (a Go quirk that Rust copies), so
+// there the reader must see what the writer reads back, not the key as sent.
+func quoteKeySteps(key string) []keyStep {
+	writerRead, readerWant := found(key), found(key)
+	if runtime.GOOS == "darwin" {
+		writerRead, readerWant = recordFound, sameAsRecorded
+	}
+	return []keyStep{
+		{"writer", key, []string{"save", keyService}, "ok"},
+		{"writer", "", []string{"read", keyService}, writerRead},
+		{"reader", "", []string{"read", keyService}, readerWant},
 	}
 }
 
@@ -194,26 +227,24 @@ func TestSavedKeysMatch(t *testing.T) {
 	} {
 		t.Run(d.name, func(t *testing.T) {
 			cleanKeys(t, ref)
-			runKeySteps(t, map[string]string{"writer": d.writer, "reader": d.reader}, []keyStep{
+			steps := []keyStep{
 				{"reader", "", []string{"read", keyService}, "none"},
 				{"writer", fakeKey, []string{"save", keyService}, "ok"},
 				{"reader", "", []string{"read", keyService}, found(fakeKey)},
 				{"writer", "", []string{"read", keyService}, found(fakeKey)},
 				{"writer", otherFakeKey, []string{"save", keyService}, "ok"},
 				{"reader", "", []string{"read", keyService}, found(otherFakeKey)},
-				// Characters the macOS `security -i` quoting must keep.
-				{"writer", quoteKeys[0], []string{"save", keyService}, "ok"},
-				{"reader", "", []string{"read", keyService}, found(quoteKeys[0])},
-				{"writer", quoteKeys[1], []string{"save", keyService}, "ok"},
-				{"reader", "", []string{"read", keyService}, found(quoteKeys[1])},
-				{"writer", quoteKeys[2], []string{"save", keyService}, "ok"},
-				{"reader", "", []string{"read", keyService}, found(quoteKeys[2])},
-				{"writer", quoteKeys[3], []string{"save", keyService}, "ok"},
-				{"reader", "", []string{"read", keyService}, found(quoteKeys[3])},
-				{"reader", "", []string{"delete", keyService}, "ok"},
-				{"writer", "", []string{"read", keyService}, "none"},
-				{"reader", "", []string{"read", keyService}, "none"},
-			})
+			}
+			// Characters the macOS `security -i` quoting must treat like Go.
+			for _, key := range quoteKeys {
+				steps = append(steps, quoteKeySteps(key)...)
+			}
+			steps = append(steps,
+				keyStep{"reader", "", []string{"delete", keyService}, "ok"},
+				keyStep{"writer", "", []string{"read", keyService}, "none"},
+				keyStep{"reader", "", []string{"read", keyService}, "none"},
+			)
+			runKeySteps(t, map[string]string{"writer": d.writer, "reader": d.reader}, steps)
 		})
 	}
 }

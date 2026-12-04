@@ -117,7 +117,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11
+          sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11 libsecret-tools
       - name: Go and Rust save and read keys the same way
         shell: bash
         run: |
@@ -133,12 +133,23 @@ jobs:
           }
           if [ "$RUNNER_OS" = "Linux" ]; then
             # A private D-Bus session with gnome-keyring, so the tests run instead of
-            # skipping. An empty password doesn't create the login keyring, and with
-            # no collection every read fails, so use a throwaway test password.
+            # skipping. --unlock creates and unlocks the login keyring with a throwaway
+            # password; --start then registers the Secret Service on the bus. A quick
+            # secret-tool round trip (test names only) shows whether the service works
+            # before the tests run.
             export -f run_tests
             export tool tests
             dbus-run-session -- bash -c '
-              printf "parity-test-password" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+              set -e
+              mkdir -p "$HOME/.local/share/keyrings"
+              eval "$(printf "parity-test-password" | gnome-keyring-daemon --unlock --components=secrets)"
+              eval "$(gnome-keyring-daemon --start --components=secrets)"
+              export GNOME_KEYRING_CONTROL
+              printf "probe" | secret-tool store --label=parity-probe service agent-orchestra-parity-probe username probe
+              test "$(secret-tool lookup service agent-orchestra-parity-probe username probe)" = probe
+              secret-tool clear service agent-orchestra-parity-probe username probe
+              echo "Secret Service is up"
+              set +e
               run_tests' | tee key-tests.log
           else
             run_tests | tee key-tests.log
