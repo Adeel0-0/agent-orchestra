@@ -53,7 +53,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestDelayedConfirmationCannotReleaseANewTurn` |  | pass | |
 | `TestDiscardNeedsConfirmationAndRemovesWorktreeAndBranch` |  | pass | |
 | `TestDiscardStillWorksAfterTheGitLinkWasForged` |  | pass | |
-| `TestEveryTurnEndingStaysBlockedUntilCleanupIsSaved` | 4 | pass | |
+| `TestEveryTurnEndingStaysBlockedUntilCleanupIsSaved` | 4 | pass | `store::tests::every_turn_ending_stays_blocked_until_cleanup_is_saved` (all 4 cases) |
 | `TestFallbackIsRefusedAfterAgentConfigChanges` |  | pass | |
 | `TestForgedGitLinkInWorktreeIsRefused` |  | pass | |
 | `TestGitDiffDrainsLargeOutputAndReportsExplicitCap` |  | pass | |
@@ -75,7 +75,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestOpenPRPushesBranchAndCallsGH` |  | pass | |
 | `TestParseRunRequestValidates` |  | pass | |
 | `TestParseVerdictAndStopRule` |  | pass | |
-| `TestPendingCleanupNeverReopensAClosedSession` | 2 | pass | |
+| `TestPendingCleanupNeverReopensAClosedSession` | 2 | pass | `store::tests::pending_cleanup_never_reopens_a_closed_session` (both cases; store part only, the confirmation through the session manager comes with the manager) |
 | `TestQuotaErrorFallsOverToTheNextAgentInTheSameWorktree` |  | pass | |
 | `TestRaceDoesNotCountAnEntrantWhoseCleanupFailed` |  | pass | |
 | `TestRaceRunsEntrantsInParallelVerifiesAndKeepsOne` |  | pass | |
@@ -112,15 +112,15 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestSessionSlowSubscriberCannotStallTurnAndCanReplay` |  | pass | |
 | `TestSessionSubscribeRejectsOffsetsBeyondJournal` |  | pass | |
 | `TestSessionUnchangedHistoryDoesNotSnapshotEachTextDelta` |  | pass | |
-| `TestStoreEventsStateAndReplayOffsetAreDurable` |  | pass | |
+| `TestStoreEventsStateAndReplayOffsetAreDurable` |  | pass | `store::tests::events_state_and_replay_offset_are_durable` |
 | `TestStoreInvalidPathsIDsAndAgentsAreRejected` |  | pass | |
-| `TestStorePartialTranscriptMirrorIsRepairedFromJournal` |  | pass | |
+| `TestStorePartialTranscriptMirrorIsRepairedFromJournal` |  | pass | `store::tests::partial_transcript_mirror_is_repaired_from_journal` |
 | `TestStoreProjectDedupAndSessionSurviveReopen` |  | pass | |
-| `TestStoreRestartMarksRunningSessionInterruptedOnce` |  | pass | |
-| `TestStoreSecondServerOnSameDataDirIsRefused` |  | pass | |
+| `TestStoreRestartMarksRunningSessionInterruptedOnce` |  | pass | `store::tests::restart_marks_running_session_interrupted_once` |
+| `TestStoreSecondServerOnSameDataDirIsRefused` |  | pass | `store::tests::second_server_on_same_data_dir_is_refused` |
 | `TestStoreSettingsRejectUnknownKeysAndNeverAcceptSecrets` |  | pass | |
-| `TestStoreStartupKeepsCompleteTranscriptFileUntouched` |  | pass | |
-| `TestStoreTerminalEventAndStatusAreAtomicAcrossRestart` |  | pass | |
+| `TestStoreStartupKeepsCompleteTranscriptFileUntouched` |  | pass | `store::tests::startup_keeps_complete_transcript_file_untouched` |
+| `TestStoreTerminalEventAndStatusAreAtomicAcrossRestart` |  | pass | `store::tests::terminal_event_and_status_are_atomic_across_restart` |
 | `TestUIBootstrapNoncesAreBoundedAndOldestIsEvicted` |  | pass | |
 | `TestUIConcurrentNonceExchangeHasExactlyOneWinner` |  | pass | |
 | `TestUIExpiredNonceAndQueryTokenCannotAuthenticate` |  | pass | |

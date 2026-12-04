@@ -8,3 +8,9 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+orchestra-platform = { path = "../orchestra-platform" }
+# Approved by the owner on 2026-12-04 for PR 1C (the database): SQLite built from the
+# bundled C source, with no other features.
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
