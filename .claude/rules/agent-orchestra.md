@@ -43,12 +43,12 @@ repository; `CHECKPOINT.md` records its decisions and the current step.
 - **Crates:** each crate needs the owner's approval before it is added. Approved:
   `serde` (with `derive`), `serde_json` and `getrandom`; for `orchestra-platform`
   only, `windows-sys` (Windows) and `rustix` (Linux and macOS), with the features
-  listed in its `Cargo.toml`. A new feature needs approval too. When asking, give the purpose,
+  listed in its `Cargo.toml`; for `orchestra` only, `rusqlite` `=0.43.0` with default
+  features off and only `bundled` (owner, 2026-12-04, PR 1C). A new feature needs approval too. When asking, give the purpose,
   exact version, features, license, supported Rust version, indirect crates and
   alternatives. Turn off features that aren't needed. `Cargo.lock` is committed.
-  Approved on 2026-12-04 (PR 1E), as dev-dependencies of `crates/orchestra` until the
-  app needs them: `rusqlite = { version = "=0.43.0", default-features = false,
-  features = ["bundled"] }` and `ureq = { version = "=3.5.2", default-features = false,
+  Approved on 2026-12-04 (PR 1E), as a dev-dependency of `crates/orchestra` until the
+  app needs it: `ureq = { version = "=3.5.2", default-features = false,
   features = ["rustls", "platform-verifier"] }`.
 - **Toolchain:** `rust-toolchain.toml` pins the Rust version. Don't change it without
   the owner's OK.

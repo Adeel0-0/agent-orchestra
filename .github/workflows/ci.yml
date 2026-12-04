@@ -106,6 +106,29 @@ jobs:
             echo "expected $want process tests to pass, got $passed"
             exit 1
           fi
+      - name: Go and Rust open the same database folder the same way
+        shell: bash
+        run: |
+          cargo build --locked -p orchestra --example db_tool
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            tool="$(pwd -W)/target/debug/examples/db_tool.exe"
+          else
+            tool="$PWD/target/debug/examples/db_tool"
+          fi
+          # TestDatabaseTestsCatchBrokenTools only compares Go with itself, so it runs in
+          # the Go job; here only the comparison with Rust runs.
+          PARITY_CANDIDATE_DB="$tool" go test -count=1 -v -run '^TestDatabaseParity$' ./tests/parity | tee db-tests.log
+          # A renamed test would make -run match nothing and still pass, and a skipped
+          # one would compare nothing: require the test and all 5 of its parts to pass.
+          if grep -q -- '--- SKIP' db-tests.log; then
+            echo "a database test was skipped"
+            exit 1
+          fi
+          passed=$(grep -c -- '--- PASS: TestDatabaseParity' db-tests.log || true)
+          if [ "$passed" != "6" ]; then
+            echo "expected TestDatabaseParity and its 5 parts to pass, got $passed"
+            exit 1
+          fi
 
   ui:
     name: UI unit tests and build

@@ -9,8 +9,13 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# Approved by the owner on 2026-12-04 for PR 1E (builds). They are dev-dependencies:
-# only the `build_probe` example uses them, so the app library does not link them yet.
-[dev-dependencies]
+[dependencies]
+orchestra-platform = { path = "../orchestra-platform" }
+# Approved by the owner on 2026-12-04 for PR 1C (the database): SQLite built from the
+# bundled C source, with no other features.
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
+
+# Approved by the owner on 2026-12-04 for PR 1E (builds). A dev-dependency: only the
+# `build_probe` example uses it, so the app library does not link it yet.
+[dev-dependencies]
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "platform-verifier"] }
