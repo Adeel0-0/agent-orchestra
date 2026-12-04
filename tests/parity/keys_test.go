@@ -166,26 +166,18 @@ type keyStep struct {
 	want  string
 }
 
-// Special wants: recordFound accepts any "found ..." line and remembers it, and
-// sameAsRecorded wants exactly the remembered line.
-const (
-	recordFound    = "<any found line, remembered>"
-	sameAsRecorded = "<the remembered line>"
-)
-
+// Special wants: "record:<name>" accepts any output and remembers it under name,
+// and "same:<name>" wants exactly the output remembered under name.
 func runKeySteps(t *testing.T, tools map[string]string, steps []keyStep) {
 	t.Helper()
-	recorded := ""
+	recorded := map[string]string{}
 	for i, s := range steps {
 		got := runKeyTool(t, tools[s.tool], s.stdin, s.args...)
 		want := s.want
-		switch want {
-		case recordFound:
-			if strings.HasPrefix(got, "found ") {
-				recorded, want = got, got
-			}
-		case sameAsRecorded:
-			want = recorded
+		if name, ok := strings.CutPrefix(want, "record:"); ok {
+			recorded[name], want = got, got
+		} else if name, ok := strings.CutPrefix(want, "same:"); ok {
+			want = recorded[name]
 		}
 		if got != want {
 			t.Fatalf("step %d, %s %q: got %q, want %q", i, s.tool, s.args, got, want)
@@ -194,17 +186,26 @@ func runKeySteps(t *testing.T, tools map[string]string, steps []keyStep) {
 }
 
 // quoteKeySteps saves key with the writer and reads it with both tools. On macOS,
-// Go's `security -i` quoting drops backslashes (a Go quirk that Rust copies), so
-// there the reader must see what the writer reads back, not the key as sent.
+// Go's `security -i` quoting drops a backslash and can't save a single quote (Go
+// quirks that Rust copies), so there both tools save the key in turn and must give
+// the same save result and read back the same thing, not the key as sent.
 func quoteKeySteps(key string) []keyStep {
-	writerRead, readerWant := found(key), found(key)
-	if runtime.GOOS == "darwin" {
-		writerRead, readerWant = recordFound, sameAsRecorded
+	if runtime.GOOS != "darwin" {
+		return []keyStep{
+			{"writer", key, []string{"save", keyService}, "ok"},
+			{"reader", "", []string{"read", keyService}, found(key)},
+		}
 	}
+	// Each tool starts from no key, so a failed save reads back the same "none".
 	return []keyStep{
-		{"writer", key, []string{"save", keyService}, "ok"},
-		{"writer", "", []string{"read", keyService}, writerRead},
-		{"reader", "", []string{"read", keyService}, readerWant},
+		{"reference", "", []string{"delete", keyService}, "ok"},
+		{"reference", key, []string{"save", keyService}, "record:save"},
+		{"reference", "", []string{"read", keyService}, "record:read"},
+		{"candidate", "", []string{"read", keyService}, "same:read"},
+		{"reference", "", []string{"delete", keyService}, "ok"},
+		{"candidate", key, []string{"save", keyService}, "same:save"},
+		{"candidate", "", []string{"read", keyService}, "same:read"},
+		{"reference", "", []string{"read", keyService}, "same:read"},
 	}
 }
 
@@ -244,7 +245,7 @@ func TestSavedKeysMatch(t *testing.T) {
 				keyStep{"writer", "", []string{"read", keyService}, "none"},
 				keyStep{"reader", "", []string{"read", keyService}, "none"},
 			)
-			runKeySteps(t, map[string]string{"writer": d.writer, "reader": d.reader}, steps)
+			runKeySteps(t, map[string]string{"writer": d.writer, "reader": d.reader, "reference": ref, "candidate": cand}, steps)
 		})
 	}
 }

@@ -149,6 +149,8 @@ jobs:
               test "$(secret-tool lookup service agent-orchestra-parity-probe username probe)" = probe
               secret-tool clear service agent-orchestra-parity-probe username probe
               echo "Secret Service is up"
+              # The Rust store on its own, showing the keyring'"'"'s error if it fails.
+              cargo test --locked -p orchestra-platform --features parity-tools keys::linux -- --ignored --nocapture
               set +e
               run_tests' | tee key-tests.log
           else

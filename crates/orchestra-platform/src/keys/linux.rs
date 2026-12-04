@@ -97,3 +97,54 @@ pub(super) fn delete(service: &str, account: &str) -> Result<(), StoreError> {
         None => Ok(()),
     }
 }
+
+#[cfg(all(test, feature = "parity-tools"))]
+mod tests {
+    use super::{delete, get, set};
+
+    const SERVICE: &str = "agent-orchestra-parity-probe";
+    const ACCOUNT: &str = "probe";
+
+    /// Needs a running Secret Service, so CI runs it with `--ignored` inside its
+    /// D-Bus session. Unlike the key tool, a failure here shows the keyring's own
+    /// error, which the app hides behind Go's generic message. Test names only.
+    #[test]
+    #[ignore = "needs a running Secret Service"]
+    fn the_secret_service_saves_reads_and_deletes_a_test_key() {
+        let check = |step: &str, result: Result<(), String>| {
+            if let Err(err) = result {
+                panic!("{step}: {err}");
+            }
+        };
+        check(
+            "delete before",
+            delete(SERVICE, ACCOUNT).map_err(|e| format!("{e:?}")),
+        );
+        check(
+            "read missing",
+            get(SERVICE, ACCOUNT)
+                .map_err(|e| format!("{e:?}"))
+                .and_then(|got| got.map_or(Ok(()), |_| Err("found a key".to_owned()))),
+        );
+        check(
+            "save",
+            set(SERVICE, ACCOUNT, "fake-probe-value").map_err(|e| format!("{e:?}")),
+        );
+        check(
+            "read saved",
+            get(SERVICE, ACCOUNT)
+                .map_err(|e| format!("{e:?}"))
+                .and_then(|got| {
+                    if got.as_deref() == Some("fake-probe-value") {
+                        Ok(())
+                    } else {
+                        Err(format!("read back {got:?}"))
+                    }
+                }),
+        );
+        check(
+            "delete after",
+            delete(SERVICE, ACCOUNT).map_err(|e| format!("{e:?}")),
+        );
+    }
+}
