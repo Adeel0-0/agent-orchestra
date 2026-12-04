@@ -30,9 +30,11 @@ rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"
 
 # The Secret Service on Linux (PR 1D, owner 2026-12-04): plain session, blocking API.
 # `crypto-rust` is only there because the crate does not compile without a crypto
-# feature; the plain session never uses it (owner, 2026-12-04).
+# feature; the plain session never uses it (owner, 2026-12-04). `rt-default` is zbus's
+# own runtime: without it every connection fails with "Connection support is lacking"
+# (owner, 2026-12-04).
 [target.'cfg(target_os = "linux")'.dependencies]
-secret-service = { version = "=6.0.0", default-features = false, features = ["crypto-rust"] }
+secret-service = { version = "=6.0.0", default-features = false, features = ["crypto-rust", "rt-default"] }
 
 [features]
 # Exposes keys::get_key_at, set_key_at and delete_key_at for the test tool key_tool

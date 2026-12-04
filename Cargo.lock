@@ -765,6 +765,7 @@ dependencies = [
  "futures-core",
  "futures-io",
  "rustix",
+ "socket2",
  "tracing",
  "windows-sys 0.61.2",
 ]
