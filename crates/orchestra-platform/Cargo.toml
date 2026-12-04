@@ -10,12 +10,14 @@ publish.workspace = true
 workspace = true
 
 # Crates approved by the owner on 2026-12-03 for PR 1B (processes); the
-# Win32_Storage_FileSystem and `fs` features on 2026-12-04, for the program finder. Only
-# the features that are used are turned on.
+# Win32_Storage_FileSystem and `fs` features on 2026-12-04, for the program finder; the
+# Win32_Security_Credentials feature and `secret-service` on 2026-12-04, for saved keys
+# (PR 1D). Only the features that are used are turned on.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.101.0", features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
@@ -25,3 +27,22 @@ windows-sys = { version = "=0.101.0", features = [
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "process"] }
+
+# The Secret Service on Linux (PR 1D, owner 2026-12-04): plain session, blocking API.
+# `crypto-rust` is only there because the crate does not compile without a crypto
+# feature; the plain session never uses it (owner, 2026-12-04). `rt-default` is zbus's
+# own runtime: without it every connection fails with "Connection support is lacking"
+# (owner, 2026-12-04).
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service = { version = "=6.0.0", default-features = false, features = ["crypto-rust", "rt-default"] }
+
+[features]
+# Exposes keys::get_key_at, set_key_at and delete_key_at for the test tool key_tool
+# (Go: the `paritytest` build tag). Off by default; it adds no crates.
+parity-tools = []
+
+# The key tool's own tests (its SHA-256) run with `cargo test --features parity-tools`.
+[[example]]
+name = "key_tool"
+test = true
+required-features = ["parity-tools"]

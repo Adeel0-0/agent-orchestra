@@ -32,8 +32,16 @@ type secretStore interface {
 var vault secretStore = nativeStore{}
 
 // GetKey returns the saved key, or "" when none is saved.
-func GetKey() (string, error) {
-	value, found, err := vault.Get(KeyringService, KeyringAccount)
+func GetKey() (string, error) { return getKeyAt(KeyringService, KeyringAccount) }
+
+// SetKey validates and saves the key, replacing any saved one.
+func SetKey(value string) error { return setKeyAt(KeyringService, KeyringAccount, value) }
+
+// getKeyAt is GetKey for a chosen keyring service and account. The app always uses
+// KeyringService and KeyringAccount. Only builds with the paritytest tag export it
+// (credentials_paritytest.go), for the test tool tests/parity/keytool.
+func getKeyAt(service, account string) (string, error) {
+	value, found, err := vault.Get(service, account)
 	if err != nil {
 		var ce *CredentialError
 		if errors.As(err, &ce) {
@@ -47,12 +55,12 @@ func GetKey() (string, error) {
 	return value, nil
 }
 
-// SetKey validates and saves the key, replacing any saved one.
-func SetKey(value string) error {
+// setKeyAt is SetKey for a chosen keyring service and account (see getKeyAt).
+func setKeyAt(service, account, value string) error {
 	if strings.TrimSpace(value) == "" || strings.IndexFunc(value, isPySpace) >= 0 {
 		return &CredentialError{Message: "The API key must be non-empty and contain no whitespace."}
 	}
-	if err := vault.Set(KeyringService, KeyringAccount, value); err != nil {
+	if err := vault.Set(service, account, value); err != nil {
 		var ce *CredentialError
 		if errors.As(err, &ce) {
 			return ce

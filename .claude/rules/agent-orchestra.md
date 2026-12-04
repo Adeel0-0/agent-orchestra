@@ -43,7 +43,13 @@ repository; `CHECKPOINT.md` records its decisions and the current step.
 - **Crates:** each crate needs the owner's approval before it is added. Approved:
   `serde` (with `derive`), `serde_json` and `getrandom`; for `orchestra-platform`
   only, `windows-sys` (Windows) and `rustix` (Linux and macOS), with the features
-  listed in its `Cargo.toml`. A new feature needs approval too. When asking, give the purpose,
+  listed in its `Cargo.toml` (including `Win32_Security_Credentials`, 2026-12-04);
+  `secret-service` `=6.0.0` (Linux only, `default-features = false`, feature
+  `crypto-rust` because the crate needs one to compile, and `rt-default`, zbus's own
+  runtime, without which it can't connect; plain session, blocking API; 2026-12-04);
+  and for `orchestra` only, `rusqlite` `=0.43.0` with default features off and only
+  `bundled` (owner, 2026-12-04, PR 1C). macOS keys use `/usr/bin/security`, not a
+  crate. A new feature needs approval too. When asking, give the purpose,
   exact version, features, license, supported Rust version, indirect crates and
   alternatives. Turn off features that aren't needed. `Cargo.lock` is committed.
 - **Toolchain:** `rust-toolchain.toml` pins the Rust version. Don't change it without
