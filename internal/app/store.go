@@ -285,9 +285,27 @@ func (s *Store) Close() error {
 // Root is the data directory.
 func (s *Store) Root() string { return s.root }
 
-// TranscriptPath is sessions/<sid>.jsonl.
+// TranscriptPath is sessions/<sid>.jsonl. Callers that write it check the id
+// with plainSessionID first.
 func (s *Store) TranscriptPath(sid string) string {
 	return filepath.Join(s.transcripts, sid+".jsonl")
+}
+
+// plainSessionID reports whether sid can name a file in the sessions folder.
+// Saved ids are lowercase hex (Python's uuid4().hex, Go's RandomHex), so any
+// other id came from a damaged or edited database and must not become a path:
+// "..", separators, drive or stream colons and device names are all refused.
+func plainSessionID(sid string) bool {
+	if sid == "" {
+		return false
+	}
+	for i := 0; i < len(sid); i++ {
+		c := sid[i]
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Store) query(fn func(*sql.Conn) error) error {
@@ -666,14 +684,18 @@ func (s *Store) Append(sid string, event map[string]any, state map[string]any) (
 	if err := tx.Commit(); err != nil {
 		return Record{}, err
 	}
-	if err := appendLine(s.TranscriptPath(sid), rec.Payload); err != nil {
+	if !plainSessionID(sid) {
+		log.Printf("orchestra app: transcript mirror skipped for a session id that is not a plain name; durable journal retained")
+	} else if err := appendLine(s.TranscriptPath(sid), rec.Payload); err != nil {
 		log.Printf("orchestra app: transcript mirror write failed; durable journal retained for session %s", sid)
 	}
 	return rec, nil
 }
 
+// appendLine adds one line to a transcript mirror. It never writes through a
+// symlink or other non-regular file planted at path (openAppendNoFollow).
 func appendLine(path, line string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	f, err := openAppendNoFollow(path)
 	if err != nil {
 		return err
 	}
@@ -781,6 +803,11 @@ func (s *Store) PlayerState(sid string) (map[string]any, error) {
 
 // repair rewrites sessions/<sid>.jsonl from the journal when its size disagrees.
 func (s *Store) repair(sid string) error {
+	if !plainSessionID(sid) {
+		// Never a path; the journal stays readable and the app still starts.
+		log.Printf("orchestra app: transcript repair skipped for session id %q, which is not a plain name", sid)
+		return nil
+	}
 	return s.query(func(c *sql.Conn) error {
 		var expected int64
 		if err := c.QueryRowContext(context.Background(),
@@ -788,7 +815,8 @@ func (s *Store) repair(sid string) error {
 			return err
 		}
 		target := s.TranscriptPath(sid)
-		if info, err := os.Stat(target); err == nil && info.Mode().IsRegular() && info.Size() == expected {
+		// Lstat: a symlink is never kept as the mirror, whatever its target's size.
+		if info, err := os.Lstat(target); err == nil && info.Mode().IsRegular() && info.Size() == expected {
 			return nil
 		}
 		r, err := c.QueryContext(context.Background(), "SELECT payload FROM events WHERE session_id=? ORDER BY seq", sid)
@@ -797,7 +825,12 @@ func (s *Store) repair(sid string) error {
 		}
 		defer r.Close()
 		temporary := filepath.Join(s.transcripts, sid+".tmp")
-		out, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+		// Remove whatever is there (a link is removed, not its target), then create
+		// a new file: O_EXCL fails rather than follow a link planted in between.
+		if err := os.Remove(temporary); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		out, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			return err
 		}
