@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -373,4 +374,64 @@ func firstFailure(out string) string {
 		}
 	}
 	return "(no message)"
+}
+
+// procTests are the tests that compare two process tools.
+const procTests = "^(TestProgramSearchMatches|TestShimGuardMatches|TestStoppingEndsTheWholeTree)$"
+
+// brokenProcTools each break one kind of process rule.
+func brokenProcTools() []broken {
+	list := []broken{
+		{"a program in the current folder is accepted", "internal/runner/stream.go",
+			"p, err := exec.LookPath(name)",
+			"p, err := exec.LookPath(name); if errors.Is(err, exec.ErrDot) { err = nil }"},
+		{"percent signs pass to a .cmd file", "internal/runner/stream.go", "<>^%", "<>^"},
+	}
+	if runtime.GOOS == "windows" {
+		// On Windows, closing the job ends what is left in it, so a stop that is only
+		// claimed can't be seen from outside. A job that lets processes leave it can.
+		return append(list, broken{"grandchildren may leave the job", "internal/runner/procgroup_windows.go",
+			"LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE",
+			"LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | windows.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK"})
+	}
+	return append(list, broken{"stopping is confirmed without checking", "internal/proctree/proctree.go",
+		"gone, err := attempt()", "gone, err := true, error(nil)"})
+}
+
+func TestProcTestsCatchBrokenTools(t *testing.T) {
+	skipWithoutOwnBuild(t)
+	if os.Getenv(candidateProcsEnv) != "" || os.Getenv(referenceProcsEnv) != "" {
+		t.Skip("broken process tools come from this checkout, so they are only compared with its own")
+	}
+	// Control run: with an unbroken tool the same command must pass, so a failure
+	// below comes from the mistake and not from the setup.
+	good := filepath.Join(t.TempDir(), exeName("good"))
+	if err := buildProcTool(good); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := procTestRun(good); err != nil {
+		t.Fatalf("the process tests fail even with an unbroken tool: %v%s", err, out)
+	}
+	for _, b := range brokenProcTools() {
+		t.Run(b.name, func(t *testing.T) {
+			bad := buildBrokenWith(t, b, buildProcTool)
+			out, err := procTestRun(bad)
+			if err == nil {
+				t.Fatalf("NOT CAUGHT: the process tests passed with this mistake\n%s", out)
+			}
+			// Only a failed check in procs_test.go counts, not a failed build or setup.
+			if !strings.Contains(string(out), "--- FAIL: Test") || !strings.Contains(firstFailure(string(out)), "procs_test.go:") {
+				t.Fatalf("the process tests did not run properly:\n%s", out)
+			}
+			t.Logf("caught: %s", firstFailure(string(out)))
+		})
+	}
+}
+
+// procTestRun runs the process tests in a separate `go test`, with candidate as the
+// candidate tool.
+func procTestRun(candidate string) ([]byte, error) {
+	cmd := exec.Command("go", "test", "-count=1", "-run", procTests, ".")
+	cmd.Env = append(os.Environ(), candidateProcsEnv+"="+candidate)
+	return cmd.CombinedOutput()
 }

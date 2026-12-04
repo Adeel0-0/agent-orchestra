@@ -36,12 +36,14 @@ shipping program until the owner approves the switch. The plan is kept outside t
 repository; `CHECKPOINT.md` records its decisions and the current step.
 
 - **Go reference:** compare Rust with the Go commit named in `CHECKPOINT.md`
-  (`4a3bdd7` as of 2026-12-03). A Go bug or security fix goes into Go first, as its
+  (`757b78c` as of 2026-12-04). A Go bug or security fix goes into Go first, as its
   own change, then into Rust, and the reference is updated.
 - **Copy Go's behavior exactly**, including its quirks. Never guess what Go does:
   test it. Any difference must be listed in `PORTING.md` and approved by the owner.
 - **Crates:** each crate needs the owner's approval before it is added. Approved:
-  `serde` (with `derive`), `serde_json` and `getrandom`. When asking, give the purpose,
+  `serde` (with `derive`), `serde_json` and `getrandom`; for `orchestra-platform`
+  only, `windows-sys` (Windows) and `rustix` (Linux and macOS), with the features
+  listed in its `Cargo.toml`. A new feature needs approval too. When asking, give the purpose,
   exact version, features, license, supported Rust version, indirect crates and
   alternatives. Turn off features that aren't needed. `Cargo.lock` is committed.
 - **Toolchain:** `rust-toolchain.toml` pins the Rust version. Don't change it without
@@ -52,8 +54,9 @@ repository; `CHECKPOINT.md` records its decisions and the current step.
   `lib/`, `build/` or `dist/`: Git ignores those names here.
 - **Unsafe code:** `crates/orchestra` uses `#![forbid(unsafe_code)]`. Our own `unsafe`
   code is allowed only in `orchestra-platform`, and every `unsafe` block needs a
-  `// SAFETY:` comment saying why it is sound. Today the workspace forbids it in every
-  crate, so adding any means changing the workspace lint, with the owner's OK.
+  `// SAFETY:` comment saying why it is sound (clippy checks this). The workspace
+  denies `unsafe_code`; only the Windows modules of `orchestra-platform` allow it
+  (owner, 2026-12-03). Allowing it anywhere else needs the owner's OK.
 - **Errors:** use typed errors. Don't call `unwrap()` or `expect()` on input, files or
   network data. Don't hold a lock across `.await` unless it is needed and explained.
 - **Secrets:** the same rules as Go. Keys live only in the OS keyring, never in the

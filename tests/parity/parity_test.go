@@ -33,7 +33,7 @@ var buildOnce struct {
 
 func TestMain(m *testing.M) {
 	code := m.Run()
-	for _, dir := range []string{buildOnce.dir, lockerOnce.dir} {
+	for _, dir := range []string{buildOnce.dir, lockerOnce.dir, procToolOnce.dir} {
 		if dir != "" {
 			os.RemoveAll(dir)
 		}
