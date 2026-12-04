@@ -1,7 +1,13 @@
 //! Operating system calls for Agent Orchestra.
 //!
 //! Anything that depends on the operating system lives here, so that the rest of the
-//! port stays portable. It is also the only crate where the owner may approve our own
-//! `unsafe` code; so far nothing here needs it.
+//! port stays portable. It is also the only crate where our own `unsafe` code is allowed
+//! (owner, 2026-12-03), and only in the Windows modules that call the system directly.
+//! Every `unsafe` block there says why it is sound.
 
+pub mod find;
+mod gopath;
 pub mod lock;
+pub mod process;
+pub mod proctree;
+mod text;

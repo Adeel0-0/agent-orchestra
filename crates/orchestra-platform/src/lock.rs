@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::time::{Duration, Instant};
 
+use crate::text::os_message;
+
 /// The guard lock's file in the project's `.orchestra` folder.
 pub const GUARD_FILE: &str = "writer.lock.guard";
 
@@ -299,20 +301,6 @@ impl Error for ServerLockError {
     }
 }
 
-/// The operating system's message without the " (os error N)" that Rust adds and Go
-/// doesn't. On Windows the text then matches Go's; elsewhere Go uses its own wording
-/// (see PORTING.md).
-fn os_message(err: &io::Error) -> String {
-    let text = err.to_string();
-    match err.raw_os_error() {
-        Some(code) => match text.strip_suffix(&format!(" (os error {code})")) {
-            Some(message) => message.to_owned(),
-            None => text,
-        },
-        None => text,
-    }
-}
-
 /// Creates `dir` and its parents. On Linux and macOS a new folder gets `mode`.
 fn create_dir(dir: &Path, mode: u32) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
@@ -439,14 +427,6 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("(os error"), "{text}");
-    }
-
-    #[test]
-    fn os_messages_lose_only_the_error_number() {
-        let err = io::Error::from_raw_os_error(2);
-        let text = os_message(&err);
-        assert!(!text.is_empty() && !text.contains("(os error"), "{text}");
-        assert_eq!(os_message(&io::Error::other("plain")), "plain");
     }
 
     /// Go: `internal/app` `TestStoreSecondServerOnSameDataDirIsRefused`.

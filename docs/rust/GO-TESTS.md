@@ -1,10 +1,12 @@
 # Go tests to match in Rust
 
-Generated from the Go reference (`main` at `4a3bdd7`). Each Go test needs a Rust test
+Generated from `main` at `4a3bdd7`. The 3 Go tests added by the Job Object fix (#23)
+and the 1 added by the `.cmd` guard fix (#24) were added by hand; the Go reference is now
+`757b78c`. Each Go test needs a Rust test
 that checks the same behavior, or a reason, approved by the owner, why it doesn't.
 Write the Rust test before the Rust code, and put its name in the **Rust test** column.
 
-- **Go tests to match:** 378 in 19 packages
+- **Go tests to match:** 382 in 19 packages
 - **Table cases** (subtests run with `t.Run` on Windows): 40. Each one needs a matching Rust case.
 - **Only on Linux or macOS**, so not run when this list was made on Windows: 6
 - **Skipped on Windows:** 3. **Failed:** 0
@@ -311,6 +313,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestBadPermissionRejected` |  | pass | |
 | `TestCLIIsStoppedWhenItsOutputCannotBeRead` |  | pass | |
 | `TestCLIPlayerCleanupSucceedsForRealProcesses` |  | pass | |
+| `TestCLIPlayerShowsAJobObjectRefusalWithoutFailingCleanup` |  | pass | |
 | `TestCLIPlayerReportsFailedCleanupHoweverTheTurnEnds` | 4 | pass | |
 | `TestClaudeAndAntigravityPermissions` |  | pass | |
 | `TestClaudeEditToolReportsChangedFile` |  | pass | |
@@ -360,17 +363,17 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestConfirmGivesUpAndKeepsTheCause` |  | pass | |
-| `TestConfirmRetriesUntilTheTreeIsGone` |  | pass | |
-| `TestKillGroupConfirmsAStoppedGroup` |  | not run (!windows) | |
-| `TestKillGroupNeedsAGoneGroupNotJustASentSignal` |  | not run (!windows) | |
-| `TestKillGroupRefusesUnsafeGroups` |  | not run (!windows) | |
-| `TestKillJobCountsAndStopsALiveProcess` |  | pass (windows only) | |
-| `TestKillJobNeedsAUsableJob` |  | pass (windows only) | |
-| `TestKillJobNeedsAnEmptyJobNotJustASuccessfulKill` |  | pass (windows only) | |
-| `TestOnlyZombiesTellsDeadFromRunning` |  | not run (linux) | |
-| `TestParseStatHandlesOddCommandNames` |  | not run (linux) | |
-| `TestReapIsBoundedAndIgnoresTheExitError` |  | pass | |
+| `TestConfirmGivesUpAndKeepsTheCause` |  | pass | `proctree::confirm_gives_up_and_keeps_the_cause` |
+| `TestConfirmRetriesUntilTheTreeIsGone` |  | pass | `proctree::confirm_retries_until_the_tree_is_gone` |
+| `TestKillGroupConfirmsAStoppedGroup` |  | not run (!windows) | `proctree::unix::kill_group_confirms_a_stopped_group` |
+| `TestKillGroupNeedsAGoneGroupNotJustASentSignal` |  | not run (!windows) | `proctree::unix::kill_group_needs_a_gone_group_not_just_a_sent_signal` |
+| `TestKillGroupRefusesUnsafeGroups` |  | not run (!windows) | `proctree::unix::kill_group_refuses_unsafe_groups` |
+| `TestKillJobCountsAndStopsALiveProcess` |  | pass (windows only) | `proctree::windows::kill_job_counts_and_stops_a_live_process` |
+| `TestKillJobNeedsAUsableJob` |  | pass (windows only) | not needed: a Rust `Job` always owns an open handle (PORTING.md) |
+| `TestKillJobNeedsAnEmptyJobNotJustASuccessfulKill` |  | pass (windows only) | `proctree::windows::kill_job_needs_an_empty_job_not_just_a_successful_kill` |
+| `TestOnlyZombiesTellsDeadFromRunning` |  | not run (linux) | `proctree::linux::only_zombies_tells_dead_from_running` |
+| `TestParseStatHandlesOddCommandNames` |  | not run (linux) | `proctree::linux::parse_stat_handles_odd_command_names` |
+| `TestReapIsBoundedAndIgnoresTheExitError` |  | pass | `proctree::reap_is_bounded_and_ignores_the_exit_error` |
 
 ## `internal/pyjson`
 
@@ -399,7 +402,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
 | `TestArgsCommandExitCodeAndStderr` |  | pass | |
-| `TestKillAfterNormalExitEndsLeftoverProcesses` |  | pass | |
+| `TestKillAfterNormalExitEndsLeftoverProcesses` |  | pass | `process::confirming_after_a_normal_exit_ends_what_was_left_running` (process group part; the rest when the stream is ported) |
 | `TestKillConfirmsANormalStopAndALeftover` |  | pass | |
 | `TestKillReturnsWhenTheProcessCannotBeStopped` |  | pass | |
 | `TestKillThatPanicsIsNeverClean` |  | pass | |
@@ -407,15 +410,18 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestPayloadKeepsTheLast64KB` |  | pass | |
 | `TestRunEndsWhatTheCommandLeftRunning` |  | pass | |
 | `TestRunScriptUsesPythonForPyFiles` |  | pass | |
+| `TestRunWithoutAJobObjectStillRunsButIsNeverClean` |  | pass (windows only) | `process::windows::a_command_without_a_job_runs_but_is_never_confirmed` |
 | `TestShellStringCommand` |  | pass | |
 | `TestShellStringWithSeveralQuotedParts` |  | pass | |
 | `TestStartFailureIsAResultNotAPanic` |  | pass | |
 | `TestStdinIsReleasedWhenTheProcessCannotBeStopped` |  | pass | |
+| `TestStreamGuardSeesCmdShimsWithTrailingSpacesOrDots` |  | pass (windows only) | `find::cmd_files_named_with_trailing_spaces_or_dots_refuse_arguments` |
 | `TestStreamInteractiveStdinCarriesAConversation` |  | pass | |
-| `TestStreamKillEndsTheWholeTree` |  | pass | |
+| `TestStreamKillEndsTheWholeTree` |  | pass | `process::killing_a_group_ends_the_whole_tree` (process group part; the rest when the stream is ported) |
 | `TestStreamMissingCommand` |  | pass | |
 | `TestStreamReadsLinesAndStdin` |  | pass | |
-| `TestStreamRefusesUnsafeArgumentsToCmdShims` |  | pass | |
+| `TestStreamRefusesUnsafeArgumentsToCmdShims` |  | pass | `find::cmd_files_refuse_arguments_cmd_exe_would_read` |
+| `TestStreamRefusesToStartWithoutAJobObject` |  | pass (windows only) | `process::windows::a_command_that_needs_a_job_never_runs_without_one` |
 | `TestTimeoutKillsGrandchildrenOfAShellCommand` |  | pass | |
 | `TestTimeoutResult` |  | pass | |
 | `TestUnconfirmedCleanupIsNeverASuccess` | 4 | pass | |

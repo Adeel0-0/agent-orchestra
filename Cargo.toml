@@ -9,9 +9,10 @@ rust-version = "1.100"
 publish = false
 
 [workspace.lints.rust]
-# Our own unsafe code may only go in orchestra-platform, and only when the owner has
-# approved a reason for it. Until then, no crate allows it.
-unsafe_code = "forbid"
+# Our own unsafe code may only go in orchestra-platform's Windows modules (owner,
+# 2026-12-03): proctree/windows.rs, process/windows.rs and find/windows.rs allow it.
+# Every other crate and module denies it, and crates/orchestra forbids it outright.
+unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 missing_docs = "warn"
 
@@ -21,3 +22,6 @@ unwrap_used = "deny"
 expect_used = "deny"
 dbg_macro = "deny"
 todo = "deny"
+# Every unsafe block says why it is sound, and does one unsafe thing.
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"

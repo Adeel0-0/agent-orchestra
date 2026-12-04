@@ -84,6 +84,28 @@ jobs:
             echo "expected 4 lock tests to pass, got $passed"
             exit 1
           fi
+      - name: Go and Rust find, start and stop processes the same way
+        shell: bash
+        run: |
+          cargo build --locked -p orchestra-platform --example proc_tool
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            tool="$(pwd -W)/target/debug/examples/proc_tool.exe"
+          else
+            tool="$PWD/target/debug/examples/proc_tool"
+          fi
+          tests='^(TestProgramSearchMatches|TestShimGuardMatches|TestStoppingEndsTheWholeTree|TestShimReceivesTheSameArguments|TestNodeBehindAShimGetsTheArgumentsSent)$'
+          PARITY_CANDIDATE_PROCS="$tool" go test -count=1 -v -run "$tests" ./tests/parity | tee proc-tests.log
+          # A renamed test would make -run match nothing and still pass: require them all.
+          # The two .cmd argument tests only run on Windows.
+          want=3
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            want=5
+          fi
+          passed=$(grep -c '^--- PASS: Test' proc-tests.log || true)
+          if [ "$passed" != "$want" ]; then
+            echo "expected $want process tests to pass, got $passed"
+            exit 1
+          fi
 
   ui:
     name: UI unit tests and build

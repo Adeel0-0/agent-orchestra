@@ -7,15 +7,17 @@ approves the switch. The full plan is kept outside the repository, as the owner 
 
 ## Go reference
 
-Rust is compared with **`main` at `4a3bdd7`**. It includes the agent cleanup fix (#19),
-the comparison suite (#20) and the Verify cleanup fix (#21). If a later Go fix changes
-the reference, record it in `CHECKPOINT.md`.
+Rust is compared with **`main` at `757b78c`**. It includes the agent cleanup fix (#19),
+the comparison suite (#20), the Verify cleanup fix (#21), the Job Object fix (#23),
+which refuses to start an agent that Windows won't put in a Job Object, and the `.cmd`
+guard fix (#24), which also checks names that end in spaces, dots or `.` segments. If a later Go
+fix changes the reference, record it in `CHECKPOINT.md`.
 
 ## Test checklist
 
-[GO-TESTS.md](GO-TESTS.md) lists every Go test that Rust must match: **378 tests in 19
+[GO-TESTS.md](GO-TESTS.md) lists every Go test that Rust must match: **382 tests in 19
 packages**. That count has 370 tests from `4a3bdd7`, plus 8 new tests for `model`, which
-had none. It also lists **40 table cases** run with `t.Run`.
+had none, 3 tests from the Job Object fix and 1 from the `.cmd` guard fix. It also lists **40 table cases** run with `t.Run`.
 
 - **Before Rust code:** fill in the **Rust test** column for that code's Go tests.
 - **Platform-specific tests:** 6 only run on Linux or macOS, and CI runs them there. 3
@@ -40,6 +42,22 @@ The two OS locks are in `crates/orchestra-platform/src/lock.rs`. They use the st
 library with no new crates and no `unsafe` code. [PORTING.md](PORTING.md) lists the
 approved differences. CI runs the Rust checks on Windows, Linux and macOS, compares the Go
 and Rust lock holders on each system, and fails if any of the 4 lock tests didn't run.
+
+## PR 1B: processes
+
+`crates/orchestra-platform` now starts a command in its own process group (a Job Object
+on Windows) and stops the whole tree: `proctree.rs` (stop and confirm), `process.rs`
+(start in a group), `find.rs` (Go's program search and the `.cmd` argument guard),
+`gopath.rs` (Go's path rules) and `text.rs` (Go's error text). It uses two approved
+crates, `windows-sys` and `rustix`, and `unsafe` code only in its Windows modules.
+
+The comparison suite runs a Go and a Rust **process tool** (`tests/parity/proctool`
+and the `proc_tool` example) through the same program searches, `.cmd` guard cases and
+process trees, and CI requires all 3 tests to pass on each system. Broken Go builds
+prove that the tests catch mistakes. On Windows, closing the Job Object stops anything
+left in it, so a stop that is claimed but not checked can't be seen from outside there.
+That mistake is checked on Linux and macOS, and Windows checks a job that lets processes
+leave it instead.
 
 ## Quick measurements
 

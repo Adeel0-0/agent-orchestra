@@ -58,6 +58,43 @@ server lock as owned, that a lock is free again after its holder crashes, and th
 leave the same `server.lock` contents. `TestLockTestsCatchBrokenHolders` makes sure they
 catch 3 broken Go holders.
 
+## Process tests
+
+`procs_test.go` checks that two programs find, start and stop programs the same way.
+Like the lock tests, it uses small test-only **process tools**:
+
+- **Go:** `proctool/`, using Go's real `runner` code. It also has the helper modes
+  that make the process tree, so both tools stop the same tree.
+- **Rust:** `crates/orchestra-platform/examples/proc_tool.rs`.
+
+`TestProgramSearchMatches` runs the same program searches with set `PATH` and
+`PATHEXT` values, including the rules against running a program from the current
+folder. `TestShimGuardMatches` compares the guard that refuses `cmd.exe` syntax in
+arguments to `.cmd` and `.bat` files, message included. `TestStoppingEndsTheWholeTree`
+starts a child that starts a grandchild, stops the group while the child runs and after
+it exits, and checks that the grandchild never writes its marker file. A control run
+first shows that the grandchild does write it when nothing stops it.
+
+```powershell
+cargo build --locked -p orchestra-platform --example proc_tool
+$env:PARITY_CANDIDATE_PROCS = (Resolve-Path target/debug/examples/proc_tool.exe).Path
+go test -count=1 -run "TestProgramSearchMatches|TestShimGuardMatches|TestStoppingEndsTheWholeTree" ./tests/parity
+Remove-Item Env:PARITY_CANDIDATE_PROCS
+```
+
+On Windows, `shimargs_test.go` also checks what a `.cmd` file receives.
+`TestShimReceivesTheSameArguments` compares the raw `%*` and `%1`–`%9` in 28 cases.
+Rust's standard library quotes some arguments differently from Go; those cases carry
+the measured Rust value as an approved difference (see `docs/rust/PORTING.md`), so any
+new difference fails. `TestNodeBehindAShimGetsTheArgumentsSent` then checks what
+matters for agent CLIs: Node behind an npm-style shim receives exactly the arguments
+sent, from both programs. It needs Node on PATH.
+
+`TestProcTestsCatchBrokenTools` makes sure they catch 3 broken Go tools on each system.
+On Windows, closing the Job Object stops whatever is left in it, so a stop that is only
+claimed looks right from outside. That mistake is used on Linux and macOS, and Windows
+uses a job that lets processes leave it instead.
+
 ## What it checks
 
 - **Each scenario:** exit codes, output and every file, except inside `.git`. It checks
