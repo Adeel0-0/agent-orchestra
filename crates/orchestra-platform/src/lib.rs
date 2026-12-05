@@ -9,6 +9,9 @@ pub mod find;
 mod gopath;
 pub mod keys;
 pub mod lock;
+pub mod nofollow;
 pub mod process;
 pub mod proctree;
 mod text;
+
+pub use text::go_quote;

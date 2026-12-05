@@ -24,7 +24,7 @@ pub(crate) fn os_message(err: &io::Error) -> String {
 /// space, and the invisible format characters that matter in practice (zero-width
 /// characters, direction marks, the byte order mark and the soft hyphen). Text is UTF-8
 /// here, where Go would escape invalid bytes one by one. PORTING.md lists both limits.
-pub(crate) fn go_quote(s: &str) -> String {
+pub fn go_quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {
