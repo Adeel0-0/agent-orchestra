@@ -197,15 +197,15 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestDefaultsMatchPython` |  | pass | |
-| `TestDotOrchestraConfigIsFoundLast` |  | pass | |
-| `TestMalformedJSONFailsInsteadOfUsingDefaults` |  | pass | |
-| `TestNoConfigFileUsesDefaultsAtRoot` |  | pass | |
-| `TestNonObjectAndWrongTypesFail` |  | pass | |
-| `TestOmittedKeysKeepDefaultsAndUnknownKeysAreIgnored` |  | pass | |
-| `TestSaveWritesPythonStyleJSONThatLoadsBack` |  | pass | |
-| `TestWorkspaceRootIsResolvedAgainstTheSearchedFolder` |  | pass | |
-| `TestYAMLConfigFailsClearly` |  | pass | |
+| `TestDefaultsMatchPython` |  | pass | `core::config::tests::defaults_match_python` |
+| `TestDotOrchestraConfigIsFoundLast` |  | pass | `core::config::tests::dot_orchestra_config_is_found_last` |
+| `TestMalformedJSONFailsInsteadOfUsingDefaults` |  | pass | `core::config::tests::malformed_json_fails_instead_of_using_defaults` |
+| `TestNoConfigFileUsesDefaultsAtRoot` |  | pass | `core::config::tests::no_config_file_uses_defaults_at_root` |
+| `TestNonObjectAndWrongTypesFail` |  | pass | `core::config::tests::non_object_and_wrong_types_fail` |
+| `TestOmittedKeysKeepDefaultsAndUnknownKeysAreIgnored` |  | pass | `core::config::tests::omitted_keys_keep_defaults_and_unknown_keys_are_ignored` |
+| `TestSaveWritesPythonStyleJSONThatLoadsBack` |  | pass | `core::config::tests::save_writes_python_style_json_that_loads_back` |
+| `TestWorkspaceRootIsResolvedAgainstTheSearchedFolder` |  | pass | `core::config::tests::workspace_root_is_resolved_against_the_searched_folder` |
+| `TestYAMLConfigFailsClearly` |  | pass | `core::config::tests::yaml_config_fails_clearly` |
 
 ## `internal/daemon`
 
@@ -389,10 +389,10 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestAstralCharacterBecomesSurrogatePair` |  | pass | |
-| `TestEscapedQuotesInsideStringsAreLeftAlone` |  | pass | |
-| `TestMarshalIndentKeepsColonSpaceAndEscapes` |  | pass | |
-| `TestMarshalMatchesPythonDumps` |  | pass | |
+| `TestAstralCharacterBecomesSurrogatePair` |  | pass | `core::pyjson::tests::astral_character_becomes_surrogate_pair` |
+| `TestEscapedQuotesInsideStringsAreLeftAlone` |  | pass | `core::pyjson::tests::escaped_quotes_inside_strings_are_left_alone` |
+| `TestMarshalIndentKeepsColonSpaceAndEscapes` |  | pass | `core::pyjson::tests::marshal_indent_keeps_colon_space_and_escapes` |
+| `TestMarshalMatchesPythonDumps` |  | pass | `core::pyjson::tests::marshal_matches_python_dumps` |
 
 ## `internal/registry`
 

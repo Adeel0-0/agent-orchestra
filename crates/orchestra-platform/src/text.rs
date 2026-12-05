@@ -6,7 +6,7 @@ use std::time::Duration;
 /// The operating system's message without the " (os error N)" that Rust adds and Go
 /// doesn't. On Windows the text then matches Go's; elsewhere Go uses its own wording
 /// (see PORTING.md).
-pub(crate) fn os_message(err: &io::Error) -> String {
+pub fn os_message(err: &io::Error) -> String {
     let text = err.to_string();
     match err.raw_os_error() {
         Some(code) => match text.strip_suffix(&format!(" (os error {code})")) {

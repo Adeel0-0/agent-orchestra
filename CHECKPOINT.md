@@ -844,3 +844,10 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - `random_hex` uses `getrandom` `=0.4.3` (approved crate, already in Cargo.lock, no features), like Go's `crypto/rand`; panics if the OS can't give random bytes, as Go does.
 - PORTING: event line error text (`invalid JSON at byte N`) approved by the owner 2026-12-05.
 - Owner: "approve the row, open PRs when checks pass". Next: 2B (pyjson + config, other agent), then 2C bus.
+
+## PR 2B: pyjson and config in Rust (2026-12-05)
+
+- Branch `claude/rust-2b-pyjson-config` from `main` `23712df`, written by an agent in worktree `agent-a5b79d168db3710e2`, checked by Claude.
+- `crates/orchestra/src/core/{pyjson,config,config_json}.rs` (+ tests). All 13 Go tests matched, 21 extra table tests from Go 1.27.2 output; 3 deliberate breaks caught. Config ignores unknown keys, as Go does at the reference. `orchestra-platform`: `gopath` public (+ `dir`, `volume_name`), `os_message` exported.
+- 4 PORTING rows approved by the owner 2026-12-05 ("Approve all 4"): Go 1.27.2 is the reference for JSON error texts; rare-character quoting; Save doesn't report a close error; non-UTF-8 folder names on Linux/macOS.
+- Conflicts with PR 2A (#32) only in `core/mod.rs`, `lib.rs` and docs: merge `main` in after #32 lands.
