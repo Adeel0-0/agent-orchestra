@@ -837,6 +837,14 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **PR #30 merged** (owner) at `23712df`. Its macOS run once failed `append_does_not_follow_planted_transcript_symlink`: the reopen right after `close` was refused as owned while the FIFO test was starting `mkfifo`; a rerun passed. Cause not proven (the lock file is close-on-exec).
 - **Fix (owner: "make the test sturdier"):** `store_tests.rs` `open_store` retries only on `Owned`, up to 5 s, for every test reopen. `second_server_on_same_data_dir_is_refused` stays strict (the lock test itself). Branch `claude/rust-store-test-reopen` from `23712df`; PR opened.
 - **Next: Phase 2 (owner: "continue with next phase").** Plan order: `model` + `pyjson` → `policy` + `config` → `bus` → rest of `runner` → `gitsync` → `watcher` → `daemon` → coordination commands (`init`, `status`, `claim`, `release`, `emit`, `listen`, `run`, `start`) in a program named `orchestra-rs`. Needs owner decisions on crates (`notify` for the watcher, a CLI parser or our own) before those PRs.
+## PR 2A: model and policy in Rust (2026-12-05)
+
+- Phase 2 started (owner: "continue with next phase"). Branch `claude/rust-2a-model-policy` from `main` `23712df`, written by an agent in worktree `agent-a6f61998b7557dee0`, reviewed by Claude.
+- `crates/orchestra/src/core/{mod,model,policy}.rs` (+ `model/gofloat.rs`, tests). All 16 Go tests matched, 10 extra tests with values measured from Go 1.27.2; 3 deliberate breaks caught.
+- `random_hex` uses `getrandom` `=0.4.3` (approved crate, already in Cargo.lock, no features), like Go's `crypto/rand`; panics if the OS can't give random bytes, as Go does.
+- PORTING: event line error text (`invalid JSON at byte N`) approved by the owner 2026-12-05.
+- Owner: "approve the row, open PRs when checks pass". Next: 2B (pyjson + config, other agent), then 2C bus.
+
 ## PR 2B: pyjson and config in Rust (2026-12-05)
 
 - Branch `claude/rust-2b-pyjson-config` from `main` `23712df`, written by an agent in worktree `agent-a5b79d168db3710e2`, checked by Claude.
