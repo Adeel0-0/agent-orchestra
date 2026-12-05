@@ -832,6 +832,11 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Status / writer:** DONE locally, uncommitted. Writer RELEASED. Waiting for the owner: approve the pending PORTING row; OK to commit + open the PR.
 - **Publishing (2026-12-05):** owner: "Approve and open PR". PORTING row approved. Committed on `claude/rust-port-go-hardening` (base `main` `5cb18d6`), pushed, PR opened. Only the owner merges unless told otherwise. Writer: released after publishing.
 
+## Store test reopen fix, then Phase 2 (2026-12-05)
+
+- **PR #30 merged** (owner) at `23712df`. Its macOS run once failed `append_does_not_follow_planted_transcript_symlink`: the reopen right after `close` was refused as owned while the FIFO test was starting `mkfifo`; a rerun passed. Cause not proven (the lock file is close-on-exec).
+- **Fix (owner: "make the test sturdier"):** `store_tests.rs` `open_store` retries only on `Owned`, up to 5 s, for every test reopen. `second_server_on_same_data_dir_is_refused` stays strict (the lock test itself). Branch `claude/rust-store-test-reopen` from `23712df`; PR opened.
+- **Next: Phase 2 (owner: "continue with next phase").** Plan order: `model` + `pyjson` → `policy` + `config` → `bus` → rest of `runner` → `gitsync` → `watcher` → `daemon` → coordination commands (`init`, `status`, `claim`, `release`, `emit`, `listen`, `run`, `start`) in a program named `orchestra-rs`. Needs owner decisions on crates (`notify` for the watcher, a CLI parser or our own) before those PRs.
 ## PR 2A: model and policy in Rust (2026-12-05)
 
 - Phase 2 started (owner: "continue with next phase"). Branch `claude/rust-2a-model-policy` from `main` `23712df`, written by an agent in worktree `agent-a6f61998b7557dee0`, reviewed by Claude.

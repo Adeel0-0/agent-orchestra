@@ -5,6 +5,29 @@
 use super::*;
 use std::time::Duration;
 
+/// How long a test waits for a just-closed store's lock to be free again.
+const REOPEN_WAIT: Duration = Duration::from_secs(5);
+
+/// Opens the store at `data`, trying again while the folder still reads as owned.
+///
+/// Tests run in parallel, and some start child processes (`mkfifo`). Once on macOS
+/// CI, a store closed by one test was refused when it reopened right away while
+/// another test was starting a child; the reopen alone failed. A lock the store
+/// really keeps would still fail here after [`REOPEN_WAIT`]. The test of the lock
+/// itself (`second_server_on_same_data_dir_is_refused`) never retries.
+fn open_store(data: &Path) -> Store {
+    let deadline = std::time::Instant::now() + REOPEN_WAIT;
+    loop {
+        match Store::open(data) {
+            Ok(store) => return store,
+            Err(StoreError::Owned) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(err) => panic!("opening the store failed: {err:?}"),
+        }
+    }
+}
+
 /// A temporary data folder that is removed when the test ends.
 struct Fixture {
     root: PathBuf,
@@ -19,7 +42,7 @@ impl Fixture {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let data = root.join("data");
-        let store = Some(Store::open(&data).unwrap());
+        let store = Some(open_store(&data));
         Self { root, data, store }
     }
 
@@ -30,7 +53,7 @@ impl Fixture {
     /// Closes the store and opens the folder again, as a restarted server would.
     fn reopen(&mut self) {
         self.store.take().unwrap().close().unwrap();
-        self.store = Some(Store::open(&self.data).unwrap());
+        self.store = Some(open_store(&self.data));
     }
 
     /// An idle "codex" session in a new project, with the columns `CreateSession` sets.
@@ -159,7 +182,7 @@ fn partial_transcript_mirror_is_repaired_from_journal() {
         .unwrap();
     f.store.take().unwrap().close().unwrap();
     fs::write(&path, "{partial").unwrap();
-    f.store = Some(Store::open(&f.data).unwrap());
+    f.store = Some(open_store(&f.data));
     let data = fs::read_to_string(&path).unwrap();
     assert_eq!(field(data.trim_end(), "text").as_deref(), Some("durable"));
     assert!(!path.with_extension("tmp").exists());
@@ -721,7 +744,7 @@ fn repair_does_not_follow_planted_temp_symlink() {
     }
     let path = sessions.join(format!("{sid}.jsonl"));
     fs::write(&path, "{partial").unwrap();
-    f.store = Some(Store::open(&f.data).unwrap());
+    f.store = Some(open_store(&f.data));
     assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
     assert!(fs::read_to_string(&path).unwrap().contains("\"durable\""));
 }
@@ -761,7 +784,7 @@ fn repair_replaces_symlink_even_when_target_size_matches() {
     if !symlink_or_skip(&victim, &path) {
         return;
     }
-    f.store = Some(Store::open(&f.data).unwrap());
+    f.store = Some(open_store(&f.data));
     assert!(fs::symlink_metadata(&path).unwrap().is_file());
 }
 
@@ -809,7 +832,7 @@ fn repair_removes_a_folder_planted_at_the_temp_name() {
     fs::create_dir(sessions.join(format!("{sid}.tmp"))).unwrap();
     let path = sessions.join(format!("{sid}.jsonl"));
     fs::write(&path, "{partial").unwrap();
-    f.store = Some(Store::open(&f.data).unwrap());
+    f.store = Some(open_store(&f.data));
     assert!(fs::read_to_string(&path).unwrap().contains("\"durable\""));
 }
 
@@ -836,7 +859,7 @@ fn repair_removes_a_junction_planted_at_the_temp_name() {
     assert!(made, "mklink /J failed");
     let path = sessions.join(format!("{sid}.jsonl"));
     fs::write(&path, "{partial").unwrap();
-    f.store = Some(Store::open(&f.data).unwrap());
+    f.store = Some(open_store(&f.data));
     assert!(fs::read_to_string(&path).unwrap().contains("\"durable\""));
     assert_eq!(fs::read_to_string(victim.join("keep.txt")).unwrap(), "keep");
 }
