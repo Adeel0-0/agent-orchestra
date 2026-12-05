@@ -230,7 +230,7 @@ pub struct PathError {
 }
 
 impl PathError {
-    fn new(op: &'static str, path: &str, source: io::Error) -> Self {
+    pub(crate) fn new(op: &'static str, path: &str, source: io::Error) -> Self {
         Self {
             op,
             path: path.to_owned(),
@@ -388,7 +388,7 @@ pub fn load(root_dir: &str) -> Result<Config, LoadError> {
 }
 
 /// Go's `errors.Is(err, fs.ErrNotExist)`.
-fn is_not_exist(err: &io::Error) -> bool {
+pub(crate) fn is_not_exist(err: &io::Error) -> bool {
     if cfg!(windows) {
         // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND and ERROR_BAD_NETPATH.
         matches!(err.raw_os_error(), Some(2 | 3 | 53))
@@ -422,7 +422,7 @@ fn go_getwd() -> Result<String, PathError> {
 /// Go's `filepath.Abs`: Windows asks the system (`GetFullPathNameW`, as Rust's
 /// `std::path::absolute` does); elsewhere the path is joined to the current folder.
 /// Either way the result is cleaned.
-fn go_abs(path: &str) -> Result<String, PathError> {
+pub(crate) fn go_abs(path: &str) -> Result<String, PathError> {
     if cfg!(windows) {
         let path = if path.is_empty() { "." } else { path };
         let full = std::path::absolute(path).map_err(|err| PathError::new("", "", err))?;
@@ -456,7 +456,7 @@ fn load_file(path: &str) -> Result<Config, FileProblem> {
 }
 
 /// Go's `os.ReadFile`.
-fn read_file(path: &str) -> Result<Vec<u8>, PathError> {
+pub(crate) fn read_file(path: &str) -> Result<Vec<u8>, PathError> {
     let mut file = fs::File::open(path).map_err(|err| PathError::new("open", path, err))?;
     let mut data = Vec::new();
     file.read_to_end(&mut data)
@@ -485,7 +485,7 @@ fn not_a_directory() -> io::Error {
 }
 
 /// Go's `os.MkdirAll(path, 0o755)`, step for step, so its errors name the same folder.
-fn mkdir_all(path: &str) -> Result<(), PathError> {
+pub(crate) fn mkdir_all(path: &str) -> Result<(), PathError> {
     if let Ok(info) = fs::metadata(path) {
         if info.is_dir() {
             return Ok(());
@@ -526,7 +526,7 @@ fn mkdir_all(path: &str) -> Result<(), PathError> {
 
 /// Go's `os.WriteFile(path, data, 0o644)`: create or truncate, then write. Rust's `File`
 /// can't report an error from closing it, which Go would return (see PORTING.md).
-fn write_file(path: &str, data: &[u8]) -> Result<(), PathError> {
+pub(crate) fn write_file(path: &str, data: &[u8]) -> Result<(), PathError> {
     if cfg!(windows) && path.is_empty() {
         // Go's `syscall.Open` refuses an empty name with ERROR_FILE_NOT_FOUND.
         return Err(PathError::new(
