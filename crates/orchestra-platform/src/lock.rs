@@ -56,13 +56,29 @@ impl GuardLock {
     /// be created or opened, [`GuardLockError::Lock`] if locking fails, and, on Windows
     /// only, [`GuardLockError::TimedOut`] after 10 seconds of waiting.
     pub fn acquire(orchestra_dir: &Path) -> Result<Self, GuardLockError> {
+        Self::wait_for(open_guard(orchestra_dir, true)?)
+    }
+
+    /// [`GuardLock::acquire`] without creating the folder, as Go's `withGuard` opens the
+    /// guard file of a `LockManager` whose folder `NewLockManager` already made. If the
+    /// folder is gone, opening the file fails.
+    ///
+    /// # Errors
+    ///
+    /// As for [`GuardLock::acquire`], except that the folder is never created, so a
+    /// missing folder is [`GuardLockError::Open`].
+    pub fn acquire_existing(orchestra_dir: &Path) -> Result<Self, GuardLockError> {
+        Self::wait_for(open_guard(orchestra_dir, false)?)
+    }
+
+    /// Waits for the lock on an open guard file.
+    fn wait_for((file, path): (File, PathBuf)) -> Result<Self, GuardLockError> {
         #[cfg(windows)]
         {
-            Self::acquire_within(orchestra_dir, GUARD_TIMEOUT)
+            Self::wait_within(file, path, GUARD_TIMEOUT)
         }
         #[cfg(not(windows))]
         {
-            let (file, path) = open_guard(orchestra_dir)?;
             match lock_blocking(&file) {
                 Ok(()) => Ok(Self { file, path }),
                 Err(source) => Err(GuardLockError::Lock { path, source }),
@@ -71,9 +87,15 @@ impl GuardLock {
     }
 
     /// [`GuardLock::acquire`] with a time limit, which tests can make short.
-    #[cfg(windows)]
+    #[cfg(all(windows, test))]
     fn acquire_within(orchestra_dir: &Path, timeout: Duration) -> Result<Self, GuardLockError> {
-        let (file, path) = open_guard(orchestra_dir)?;
+        let (file, path) = open_guard(orchestra_dir, true)?;
+        Self::wait_within(file, path, timeout)
+    }
+
+    /// Waits for the lock on an open guard file for at most `timeout`.
+    #[cfg(windows)]
+    fn wait_within(file: File, path: PathBuf, timeout: Duration) -> Result<Self, GuardLockError> {
         let deadline = Instant::now() + timeout;
         loop {
             match file.try_lock() {
@@ -107,16 +129,18 @@ impl GuardLock {
 }
 
 /// Opens `writer.lock.guard`: Go's `filepath.Abs`, `MkdirAll(dir, 0o755)` and
-/// `OpenFile(O_RDWR|O_CREATE, 0o644)`.
-fn open_guard(orchestra_dir: &Path) -> Result<(File, PathBuf), GuardLockError> {
+/// `OpenFile(O_RDWR|O_CREATE, 0o644)`. `MkdirAll` is skipped unless `make_dir`.
+fn open_guard(orchestra_dir: &Path, make_dir: bool) -> Result<(File, PathBuf), GuardLockError> {
     let dir = std::path::absolute(orchestra_dir).map_err(|source| GuardLockError::Mkdir {
         path: orchestra_dir.to_path_buf(),
         source,
     })?;
-    create_dir(&dir, 0o755).map_err(|source| GuardLockError::Mkdir {
-        path: dir.clone(),
-        source,
-    })?;
+    if make_dir {
+        create_dir(&dir, 0o755).map_err(|source| GuardLockError::Mkdir {
+            path: dir.clone(),
+            source,
+        })?;
+    }
     let path = dir.join(GUARD_FILE);
     match open_read_write(&path, 0o644) {
         Ok(file) => Ok((file, path)),
@@ -372,6 +396,27 @@ mod tests {
             .expect("the second holder never got the lock");
         second.join().unwrap().unwrap().release().unwrap();
         assert!(dir.join(GUARD_FILE).is_file());
+    }
+
+    /// Go's `withGuard` opens the guard file without creating its folder.
+    #[test]
+    fn acquire_existing_never_creates_the_folder() {
+        let temp = TempDir::new("guard-existing");
+        let dir = temp.0.join(".orchestra");
+        let err = GuardLock::acquire_existing(&dir).unwrap_err();
+        assert!(matches!(err, GuardLockError::Open { .. }), "{err:?}");
+        let file = std::path::absolute(dir.join(GUARD_FILE)).unwrap();
+        assert!(
+            err.to_string()
+                .starts_with(&format!("open {}: ", file.display())),
+            "{err}"
+        );
+        assert!(!dir.exists());
+        fs::create_dir(&dir).unwrap();
+        GuardLock::acquire_existing(&dir)
+            .unwrap()
+            .release()
+            .unwrap();
     }
 
     #[test]

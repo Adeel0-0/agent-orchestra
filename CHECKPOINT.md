@@ -851,3 +851,13 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - `crates/orchestra/src/core/{pyjson,config,config_json}.rs` (+ tests). All 13 Go tests matched, 21 extra table tests from Go 1.27.2 output; 3 deliberate breaks caught. Config ignores unknown keys, as Go does at the reference. `orchestra-platform`: `gopath` public (+ `dir`, `volume_name`), `os_message` exported.
 - 4 PORTING rows approved by the owner 2026-12-05 ("Approve all 4"): Go 1.27.2 is the reference for JSON error texts; rare-character quoting; Save doesn't report a close error; non-UTF-8 folder names on Linux/macOS.
 - Conflicts with PR 2A (#32) only in `core/mod.rs`, `lib.rs` and docs: merge `main` in after #32 lands.
+
+## PR 2C: event bus and writer lock in Rust (2026-12-05)
+
+- Branch `claude/rust-2c-bus` from `origin/claude/rust-2b-pyjson-config` (PR #33), worktree `agent-ab79663059442ad3b`, written by an agent, uncommitted. Writer: released by the agent at report time.
+- `crates/orchestra/src/core/bus.rs` (EventBus, StopSignal, retry_sharing, Go TrimSpace/os.Remove) and `core/bus/lock.rs` (LockManager), tests in `bus_tests.rs` and `bus/lock_tests.rs`. All 10 Go bus tests matched (the race tests re-run the test binary, like Go's TestMain); 3 deliberate breaks + a no-guard break caught.
+- Small enabling changes: `core/config.rs` helpers made `pub(crate)` (PathError::new, go_abs, mkdir_all, is_not_exist, read_file, write_file); `orchestra-platform` `GuardLock::acquire_existing` (open the guard without creating the folder, as Go's withGuard).
+- PORTING: 4 rows approved by the owner 2026-12-05 (close errors on Emit and temp files; Windows delete sharing; Windows POSIX-style rename; zero-poll stream stops at once). No events.jsonl/writer.lock Go-vs-Rust parity tool yet (follow-up, ~350 lines).
+- Review (general-purpose agent as security + Rust reviewer): nothing above LOW; no way for two agents to both hold the lock. LOW kept as in Go: temp files opened without exclusive create (fix in Go first if ever).
+- Checks after merging `main` `f80a0ad`: fmt OK; clippy OK (Windows workspace; platform crate Linux/macOS); `cargo test` 111 + 59 pass; parity Go vs Rust lock holder OK (agent run); `git diff --check` OK.
+- Owner: "open 2C PR when checks pass". Published as branch `claude/rust-2c-event-bus` (one commit on `main`). Next: 2D (rest of runner + gitsync).

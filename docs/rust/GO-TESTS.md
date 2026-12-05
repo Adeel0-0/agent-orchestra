@@ -151,16 +151,16 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestBadLinesAreSkipped` |  | pass | |
-| `TestCorruptOrMissingLockMeansUnlocked` |  | pass | |
-| `TestEmitAndReadEvents` |  | pass | |
-| `TestExpiredLockCanBeTakenAndHeartbeatExtends` |  | pass | |
-| `TestLockHasOneOwnerWhenProcessesRace` |  | pass | |
-| `TestLockRaceStress` |  | pass | |
-| `TestReadFromAcceptsCRLFAndRestartsAfterTruncation` |  | pass | |
-| `TestReadFromLeavesHalfWrittenLineForNextRead` |  | pass | |
-| `TestSameAgentRefreshesLeaseAndForceOverrides` |  | pass | |
-| `TestSingleWriterRules` |  | pass | |
+| `TestBadLinesAreSkipped` |  | pass | `core::bus::tests::bad_lines_are_skipped` |
+| `TestCorruptOrMissingLockMeansUnlocked` |  | pass | `core::bus::lock::tests::corrupt_or_missing_lock_means_unlocked` |
+| `TestEmitAndReadEvents` |  | pass | `core::bus::tests::emit_and_read_events` |
+| `TestExpiredLockCanBeTakenAndHeartbeatExtends` |  | pass | `core::bus::lock::tests::expired_lock_can_be_taken_and_heartbeat_extends` |
+| `TestLockHasOneOwnerWhenProcessesRace` |  | pass | `core::bus::lock::tests::lock_has_one_owner_when_processes_race` (helper: `race_worker`, Go's `TestMain`) |
+| `TestLockRaceStress` |  | pass | `core::bus::lock::tests::lock_race_stress` |
+| `TestReadFromAcceptsCRLFAndRestartsAfterTruncation` |  | pass | `core::bus::tests::read_from_accepts_crlf_and_restarts_after_truncation` |
+| `TestReadFromLeavesHalfWrittenLineForNextRead` |  | pass | `core::bus::tests::read_from_leaves_half_written_line_for_next_read` |
+| `TestSameAgentRefreshesLeaseAndForceOverrides` |  | pass | `core::bus::lock::tests::same_agent_refreshes_lease_and_force_overrides` |
+| `TestSingleWriterRules` |  | pass | `core::bus::lock::tests::single_writer_rules` |
 
 ## `internal/chat`
 
