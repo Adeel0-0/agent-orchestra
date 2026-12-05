@@ -831,3 +831,10 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Go and parity results (2026-12-05):** `go test -count=1 ./...` all packages OK (Windows, Go vs Go incl. every broken-build judge). Go vs Rust (lock, procs, db, keys with test names): 25 PASS; 5 SKIP by design with a candidate set (`TestDatabaseTestsCatchBrokenTools`, `TestLockTestsCatchBrokenHolders`, `TestProcTestsCatchBrokenTools`, `TestNameCheckCatchesBrokenTool`, `TestKeyTestsCatchBrokenTools`). `TestDatabaseParity` rerun with db_tool rebuilt after the review fixes: PASS. `git diff --check` OK. Not run locally: Unix Rust tests (symlink, FIFO, macOS keychain), Unix parity (CI only).
 - **Status / writer:** DONE locally, uncommitted. Writer RELEASED. Waiting for the owner: approve the pending PORTING row; OK to commit + open the PR.
 - **Publishing (2026-12-05):** owner: "Approve and open PR". PORTING row approved. Committed on `claude/rust-port-go-hardening` (base `main` `5cb18d6`), pushed, PR opened. Only the owner merges unless told otherwise. Writer: released after publishing.
+
+## PR 2B: pyjson and config in Rust (2026-12-05)
+
+- Branch `claude/rust-2b-pyjson-config` from `main` `23712df`, written by an agent in worktree `agent-a5b79d168db3710e2`, checked by Claude.
+- `crates/orchestra/src/core/{pyjson,config,config_json}.rs` (+ tests). All 13 Go tests matched, 21 extra table tests from Go 1.27.2 output; 3 deliberate breaks caught. Config ignores unknown keys, as Go does at the reference. `orchestra-platform`: `gopath` public (+ `dir`, `volume_name`), `os_message` exported.
+- 4 PORTING rows approved by the owner 2026-12-05 ("Approve all 4"): Go 1.27.2 is the reference for JSON error texts; rare-character quoting; Save doesn't report a close error; non-UTF-8 folder names on Linux/macOS.
+- Conflicts with PR 2A (#32) only in `core/mod.rs`, `lib.rs` and docs: merge `main` in after #32 lands.
