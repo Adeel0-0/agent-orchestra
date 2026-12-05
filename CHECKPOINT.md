@@ -831,3 +831,11 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Go and parity results (2026-12-05):** `go test -count=1 ./...` all packages OK (Windows, Go vs Go incl. every broken-build judge). Go vs Rust (lock, procs, db, keys with test names): 25 PASS; 5 SKIP by design with a candidate set (`TestDatabaseTestsCatchBrokenTools`, `TestLockTestsCatchBrokenHolders`, `TestProcTestsCatchBrokenTools`, `TestNameCheckCatchesBrokenTool`, `TestKeyTestsCatchBrokenTools`). `TestDatabaseParity` rerun with db_tool rebuilt after the review fixes: PASS. `git diff --check` OK. Not run locally: Unix Rust tests (symlink, FIFO, macOS keychain), Unix parity (CI only).
 - **Status / writer:** DONE locally, uncommitted. Writer RELEASED. Waiting for the owner: approve the pending PORTING row; OK to commit + open the PR.
 - **Publishing (2026-12-05):** owner: "Approve and open PR". PORTING row approved. Committed on `claude/rust-port-go-hardening` (base `main` `5cb18d6`), pushed, PR opened. Only the owner merges unless told otherwise. Writer: released after publishing.
+
+## PR 2A: model and policy in Rust (2026-12-05)
+
+- Phase 2 started (owner: "continue with next phase"). Branch `claude/rust-2a-model-policy` from `main` `23712df`, written by an agent in worktree `agent-a6f61998b7557dee0`, reviewed by Claude.
+- `crates/orchestra/src/core/{mod,model,policy}.rs` (+ `model/gofloat.rs`, tests). All 16 Go tests matched, 10 extra tests with values measured from Go 1.27.2; 3 deliberate breaks caught.
+- `random_hex` uses `getrandom` `=0.4.3` (approved crate, already in Cargo.lock, no features), like Go's `crypto/rand`; panics if the OS can't give random bytes, as Go does.
+- PORTING: event line error text (`invalid JSON at byte N`) approved by the owner 2026-12-05.
+- Owner: "approve the row, open PRs when checks pass". Next: 2B (pyjson + config, other agent), then 2C bus.

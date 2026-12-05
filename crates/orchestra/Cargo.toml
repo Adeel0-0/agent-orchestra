@@ -14,6 +14,9 @@ orchestra-platform = { path = "../orchestra-platform" }
 # Approved by the owner on 2026-12-04 for PR 1C (the database): SQLite built from the
 # bundled C source, with no other features.
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
+# Approved by the owner (2026-11-29/2026-12-03, listed in the rules): the operating
+# system's random generator, as Go's crypto/rand. Already in Cargo.lock; no features.
+getrandom = { version = "=0.4.3", default-features = false }
 
 # Approved by the owner on 2026-12-04 for PR 1E (builds). A dev-dependency: only the
 # `build_probe` example uses it, so the app library does not link it yet.

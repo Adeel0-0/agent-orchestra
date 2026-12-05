@@ -237,14 +237,14 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestEventIDsAndRandomHex` |  | pass | |
-| `TestHandoffFromDictDefaults` |  | pass | |
-| `TestNowIsUnixSecondsWithAFraction` |  | pass | |
-| `TestParseEventDefaultsAndErrors` | 17 | pass | |
-| `TestParseEventTypeKeepsOnlyKnownTypes` |  | pass | |
-| `TestPyFloatAndLockExpiry` |  | pass | |
-| `TestPyStrFormatsLikePython` |  | pass | |
-| `TestStateValuesAreTheOnDiskStrings` |  | pass | |
+| `TestEventIDsAndRandomHex` |  | pass | `core::model::tests::event_ids_and_random_hex` |
+| `TestHandoffFromDictDefaults` |  | pass | `core::model::tests::handoff_from_dict_defaults` |
+| `TestNowIsUnixSecondsWithAFraction` |  | pass | `core::model::tests::now_is_unix_seconds_with_a_fraction` |
+| `TestParseEventDefaultsAndErrors` | 17 | pass | `core::model::tests::parse_event_defaults_and_errors` (all 17 cases) |
+| `TestParseEventTypeKeepsOnlyKnownTypes` |  | pass | `core::model::tests::parse_event_type_keeps_only_known_types` |
+| `TestPyFloatAndLockExpiry` |  | pass | `core::model::tests::py_float_and_lock_expiry` |
+| `TestPyStrFormatsLikePython` |  | pass | `core::model::tests::py_str_formats_like_python` |
+| `TestStateValuesAreTheOnDiskStrings` |  | pass | `core::model::tests::state_values_are_the_on_disk_strings` |
 
 ## `internal/openrouter`
 
@@ -360,14 +360,14 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestCompleteAfterLeaseExpiredDoesNotShip` |  | pass | |
-| `TestCompleteFromAnotherAgentDoesNotShip` |  | pass | |
-| `TestCompleteFromTheLockHolderShips` |  | pass | |
-| `TestCompleteWithoutAHeldLockDoesNotShip` |  | pass | |
-| `TestFailedNeverShips` |  | pass | |
-| `TestLockMissingExpiryDoesNotShip` |  | pass | |
-| `TestPausedNeverShips` |  | pass | |
-| `TestUnknownStatusNeverShips` |  | pass | |
+| `TestCompleteAfterLeaseExpiredDoesNotShip` |  | pass | `core::policy::tests::complete_after_lease_expired_does_not_ship` |
+| `TestCompleteFromAnotherAgentDoesNotShip` |  | pass | `core::policy::tests::complete_from_another_agent_does_not_ship` |
+| `TestCompleteFromTheLockHolderShips` |  | pass | `core::policy::tests::complete_from_the_lock_holder_ships` |
+| `TestCompleteWithoutAHeldLockDoesNotShip` |  | pass | `core::policy::tests::complete_without_a_held_lock_does_not_ship` |
+| `TestFailedNeverShips` |  | pass | `core::policy::tests::failed_never_ships` |
+| `TestLockMissingExpiryDoesNotShip` |  | pass | `core::policy::tests::lock_missing_expiry_does_not_ship` |
+| `TestPausedNeverShips` |  | pass | `core::policy::tests::paused_never_ships` |
+| `TestUnknownStatusNeverShips` |  | pass | `core::policy::tests::unknown_status_never_ships` |
 
 ## `internal/proctree`
 
