@@ -14,7 +14,9 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use orchestra_platform::go_quote;
 use orchestra_platform::lock::{ServerLock, ServerLockError};
+use orchestra_platform::nofollow::open_append_no_follow;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::gojson::{self, UnsupportedNumber, Value};
@@ -291,7 +293,8 @@ impl Store {
         closed
     }
 
-    /// `sessions/<sid>.jsonl`.
+    /// `sessions/<sid>.jsonl`. Code that writes it checks the id with
+    /// [`plain_session_id`] first.
     pub fn transcript_path(&self, sid: &str) -> PathBuf {
         self.transcripts.join(format!("{sid}.jsonl"))
     }
@@ -539,11 +542,10 @@ impl Store {
             )?;
         }
         tx.commit()?;
-        if append_line(&self.transcript_path(sid), &payload).is_err() {
-            if self.warnings.len() >= MAX_WARNINGS {
-                self.warnings.remove(0);
-            }
-            self.warnings.push(format!(
+        if !plain_session_id(sid) {
+            self.warn("orchestra app: transcript mirror skipped for a session id that is not a plain name; durable journal retained".to_owned());
+        } else if append_line(&self.transcript_path(sid), &payload).is_err() {
+            self.warn(format!(
                 "orchestra app: transcript mirror write failed; durable journal retained for session {sid}"
             ));
         }
@@ -625,15 +627,32 @@ impl Store {
         )))
     }
 
+    /// Keeps a message Go would log, dropping the oldest past [`MAX_WARNINGS`].
+    fn warn(&mut self, message: String) {
+        if self.warnings.len() >= MAX_WARNINGS {
+            self.warnings.remove(0);
+        }
+        self.warnings.push(message);
+    }
+
     /// Rewrites `sessions/<sid>.jsonl` from the journal when its size disagrees.
-    fn repair(&self, sid: &str) -> Result<(), StoreError> {
+    fn repair(&mut self, sid: &str) -> Result<(), StoreError> {
+        if !plain_session_id(sid) {
+            // Never a path; the journal stays readable and the store still opens.
+            self.warn(format!(
+                "orchestra app: transcript repair skipped for session id {}, which is not a plain name",
+                go_quote(sid)
+            ));
+            return Ok(());
+        }
         let expected: i64 = self.conn.query_row(
             "SELECT COALESCE(SUM(length(CAST(payload AS BLOB))+1),0) FROM events WHERE session_id=?",
             [sid],
             |r| r.get(0),
         )?;
         let target = self.transcript_path(sid);
-        if let Ok(info) = fs::metadata(&target)
+        // Lstat: a symlink is never kept as the mirror, whatever its target's size.
+        if let Ok(info) = fs::symlink_metadata(&target)
             && info.is_file()
             && u64::try_from(expected).is_ok_and(|size| size == info.len())
         {
@@ -644,7 +663,15 @@ impl Store {
             .prepare("SELECT payload FROM events WHERE session_id=? ORDER BY seq")?;
         let mut rows = stmt.query([sid])?;
         let temporary = self.transcripts.join(format!("{sid}.tmp"));
-        let mut out = open_private(&temporary, false).map_err(io_error("open", &temporary))?;
+        // Remove whatever is there (a link is removed, not its target), then create a
+        // new file: create_new (O_EXCL) fails rather than follow a link planted between.
+        match go_remove(&temporary) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => {
+                return Err(io_error("remove", &temporary)(err));
+            }
+            _ => {}
+        }
+        let mut out = create_private(&temporary).map_err(io_error("open", &temporary))?;
         while let Some(row) = rows.next()? {
             let payload: String = row.get(0)?;
             out.write_all(format!("{payload}\n").as_bytes())
@@ -731,22 +758,43 @@ pub fn encode_record(
     Ok(out)
 }
 
+/// Go's `plainSessionID`: whether `sid` can name a file in the sessions folder. Saved
+/// ids are lowercase hex (Python's `uuid4().hex`, Go's `RandomHex`), so any other id
+/// came from a damaged or edited database and must not become a path: `..`,
+/// separators, drive or stream colons and device names are all refused.
+fn plain_session_id(sid: &str) -> bool {
+    !sid.is_empty() && sid.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Go's `os.Remove`: the file, or else an empty folder (on Windows also a junction or
+/// folder link, which is removed, not its target). When both fail, the folder's error
+/// is reported unless `path` is not a folder.
+fn go_remove(path: &Path) -> io::Result<()> {
+    let Err(file_err) = fs::remove_file(path) else {
+        return Ok(());
+    };
+    if file_err.kind() == io::ErrorKind::NotFound {
+        return Err(file_err);
+    }
+    match fs::remove_dir(path) {
+        Ok(()) => Ok(()),
+        Err(dir_err) if dir_err.kind() == io::ErrorKind::NotADirectory => Err(file_err),
+        Err(dir_err) => Err(dir_err),
+    }
+}
+
 /// Appends `line` and a newline in one write, creating the file (mode 0o600) if needed.
+/// It never writes through a symlink or other non-regular file planted at `path`.
 fn append_line(path: &Path, line: &str) -> io::Result<()> {
-    let mut file = open_private(path, true)?;
+    let mut file = open_append_no_follow(path)?;
     file.write_all(format!("{line}\n").as_bytes())
 }
 
-/// Opens a file for writing, appending or truncating, created with mode 0o600 on
-/// Linux and macOS.
-fn open_private(path: &Path, append: bool) -> io::Result<fs::File> {
+/// Creates a new file for writing, failing if anything is at `path`; mode 0o600 on
+/// Linux and macOS (Go: `O_WRONLY|O_CREATE|O_EXCL`).
+fn create_private(path: &Path) -> io::Result<fs::File> {
     let mut options = OpenOptions::new();
-    if append {
-        options.append(true);
-    } else {
-        options.write(true).truncate(true);
-    }
-    options.create(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(path)

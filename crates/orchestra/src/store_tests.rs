@@ -37,7 +37,8 @@ impl Fixture {
     fn session(&mut self) -> String {
         let project = self.root.join("project");
         fs::create_dir_all(&project).unwrap();
-        let (pid, sid) = (format!("p{:031}", 1), format!("s{:031}", 1));
+        // Session ids are lowercase hex, as `CreateSession` makes them (`RandomHex`).
+        let (pid, sid) = (format!("p{:031}", 1), format!("{:032x}", 1));
         let conn = self.store().connection();
         conn.execute(
             "INSERT INTO projects VALUES (?,?,?,?)",
@@ -548,7 +549,7 @@ fn an_event_s_type_is_read_like_go() {
 fn only_the_newest_warnings_are_kept() {
     let mut f = Fixture::new("warnings");
     let sid = f.session();
-    let other = format!("s{:031}", 2);
+    let other = format!("{:032x}", 2);
     f.store()
         .connection()
         .execute(
@@ -582,4 +583,260 @@ fn only_the_newest_warnings_are_kept() {
         MAX_WARNINGS - 1
     );
     assert!(f.store().take_warnings().is_empty());
+}
+
+/// Writes a session row with a chosen id straight into the database, the way a damaged
+/// or edited database would hold one (Go: `plantSessionRow`).
+fn plant_session_row(f: &mut Fixture, sid: &str) {
+    let pid: String = f
+        .store()
+        .connection()
+        .query_row("SELECT id FROM projects LIMIT 1", [], |r| r.get(0))
+        .unwrap();
+    f.store()
+        .connection()
+        .execute(
+            "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![
+                sid,
+                pid,
+                "codex",
+                None::<String>,
+                "planted",
+                None::<String>,
+                None::<String>,
+                "idle",
+                1.0,
+                1.0,
+                "edit",
+                None::<String>
+            ],
+        )
+        .unwrap();
+}
+
+/// Plants `link` pointing at the file `target`; false where symlinks need a privilege
+/// (Go: `symlinkOrSkip`).
+fn symlink_or_skip(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_file(target, link);
+    if made.is_err() {
+        eprintln!("skipped: creating symlinks requires permission on this machine");
+    }
+    made.is_ok()
+}
+
+fn text_event(text: &str) -> BTreeMap<String, Value> {
+    event(&[("type", "text.delta"), ("text", text)])
+}
+
+/// Go: `TestTranscriptSessionIDMustBeAPlainName`.
+#[test]
+fn transcript_session_id_must_be_a_plain_name() {
+    for sid in ["0123456789abcdef0123456789abcdef", "a", "deadbeef"] {
+        assert!(plain_session_id(sid), "{sid:?}");
+    }
+    for sid in [
+        "", ".", "..", "../x", "..\\x", "a/b", "a\\b", "a:b", "ABCDEF", "a.b", "a b", "a\0b",
+        "con", "x\n", "abcdeg",
+    ] {
+        assert!(!plain_session_id(sid), "{sid:?}");
+    }
+}
+
+/// Go: `TestStoreStartupSkipsSessionIDThatLeavesTranscriptFolder`.
+#[test]
+fn startup_skips_session_id_that_leaves_transcript_folder() {
+    let mut f = Fixture::new("skip-startup");
+    f.session();
+    plant_session_row(&mut f, "../escaped");
+    f.reopen();
+    for name in ["escaped.jsonl", "escaped.tmp"] {
+        assert!(
+            fs::symlink_metadata(f.data.join(name)).is_err(),
+            "{name} was written outside the sessions folder"
+        );
+    }
+    f.store().session("../escaped").unwrap();
+    let warnings = f.store().take_warnings();
+    assert_eq!(
+        warnings,
+        [
+            "orchestra app: transcript repair skipped for session id \"../escaped\", which is not a plain name"
+        ]
+    );
+}
+
+/// Go: `TestStoreAppendDoesNotFollowHardlinkedTranscript`.
+#[test]
+fn append_does_not_follow_hardlinked_transcript() {
+    let mut f = Fixture::new("hardlink");
+    let sid = f.session();
+    let victim = f.root.join("victim.txt");
+    fs::write(&victim, "keep").unwrap();
+    let path = f.store().transcript_path(&sid);
+    let _ = fs::remove_file(&path);
+    if let Err(err) = fs::hard_link(&victim, &path) {
+        eprintln!("skipped: hard links unavailable: {err}");
+        return;
+    }
+    f.store().append(&sid, &text_event("x"), None).unwrap();
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+}
+
+/// Go: `TestStoreAppendDoesNotMirrorOutsideTranscriptFolder`.
+#[test]
+fn append_does_not_mirror_outside_transcript_folder() {
+    let mut f = Fixture::new("skip-append");
+    f.session();
+    plant_session_row(&mut f, "../escaped");
+    f.store()
+        .append("../escaped", &text_event("x"), None)
+        .unwrap();
+    assert!(fs::symlink_metadata(f.data.join("escaped.jsonl")).is_err());
+    assert_eq!(
+        f.store().take_warnings(),
+        [
+            "orchestra app: transcript mirror skipped for a session id that is not a plain name; durable journal retained"
+        ]
+    );
+}
+
+/// Go: `TestStoreRepairDoesNotFollowPlantedTempSymlink`.
+#[test]
+fn repair_does_not_follow_planted_temp_symlink() {
+    let mut f = Fixture::new("temp-link");
+    let sid = f.session();
+    f.store()
+        .append(&sid, &text_event("durable"), None)
+        .unwrap();
+    f.store.take().unwrap().close().unwrap();
+    let victim = f.root.join("victim.txt");
+    fs::write(&victim, "keep").unwrap();
+    let sessions = f.data.join("sessions");
+    if !symlink_or_skip(&victim, &sessions.join(format!("{sid}.tmp"))) {
+        return;
+    }
+    let path = sessions.join(format!("{sid}.jsonl"));
+    fs::write(&path, "{partial").unwrap();
+    f.store = Some(Store::open(&f.data).unwrap());
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+    assert!(fs::read_to_string(&path).unwrap().contains("\"durable\""));
+}
+
+/// Go: `TestStoreAppendDoesNotFollowPlantedTranscriptSymlink`.
+#[test]
+fn append_does_not_follow_planted_transcript_symlink() {
+    let mut f = Fixture::new("mirror-link");
+    let sid = f.session();
+    let victim = f.root.join("victim.txt");
+    fs::write(&victim, "keep").unwrap();
+    let path = f.store().transcript_path(&sid);
+    let _ = fs::remove_file(&path);
+    if !symlink_or_skip(&victim, &path) {
+        return;
+    }
+    f.store().append(&sid, &text_event("x"), None).unwrap();
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+    // The next start replaces the link with a real file rebuilt from the journal.
+    f.reopen();
+    assert!(fs::symlink_metadata(&path).unwrap().is_file());
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+}
+
+/// Go: `TestStoreRepairReplacesSymlinkEvenWhenTargetSizeMatches`.
+#[test]
+fn repair_replaces_symlink_even_when_target_size_matches() {
+    let mut f = Fixture::new("same-size-link");
+    let sid = f.session();
+    f.store().append(&sid, &text_event("same"), None).unwrap();
+    let path = f.store().transcript_path(&sid);
+    let data = fs::read(&path).unwrap();
+    f.store.take().unwrap().close().unwrap();
+    let victim = f.root.join("victim.txt");
+    fs::write(&victim, data).unwrap();
+    fs::remove_file(&path).unwrap();
+    if !symlink_or_skip(&victim, &path) {
+        return;
+    }
+    f.store = Some(Store::open(&f.data).unwrap());
+    assert!(fs::symlink_metadata(&path).unwrap().is_file());
+}
+
+/// Go: `TestStoreAppendDoesNotBlockOnPlantedTranscriptFIFO` (Linux and macOS).
+#[cfg(unix)]
+#[test]
+fn append_does_not_block_on_planted_transcript_fifo() {
+    let mut f = Fixture::new("fifo");
+    let sid = f.session();
+    let path = f.store().transcript_path(&sid);
+    let _ = fs::remove_file(&path);
+    let made = std::process::Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .is_ok_and(|status| status.success());
+    if !made {
+        eprintln!("skipped: mkfifo failed");
+        return;
+    }
+    let mut store = f.store.take().unwrap();
+    let (done, finished) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        let result = store.append(&sid, &text_event("x"), None).map(|_| ());
+        let _ = done.send(result.is_ok());
+        store
+    });
+    match finished.recv_timeout(Duration::from_secs(10)) {
+        Ok(ok) => assert!(ok, "journal write failed"),
+        Err(_) => panic!("append blocked on a FIFO at the transcript path"),
+    }
+    f.store = Some(writer.join().unwrap());
+}
+
+/// Go's `os.Remove` also removes an empty folder (or, on Windows, a junction) planted
+/// at `<sid>.tmp`, so repair goes on and the store opens.
+#[test]
+fn repair_removes_a_folder_planted_at_the_temp_name() {
+    let mut f = Fixture::new("temp-folder");
+    let sid = f.session();
+    f.store()
+        .append(&sid, &text_event("durable"), None)
+        .unwrap();
+    f.store.take().unwrap().close().unwrap();
+    let sessions = f.data.join("sessions");
+    fs::create_dir(sessions.join(format!("{sid}.tmp"))).unwrap();
+    let path = sessions.join(format!("{sid}.jsonl"));
+    fs::write(&path, "{partial").unwrap();
+    f.store = Some(Store::open(&f.data).unwrap());
+    assert!(fs::read_to_string(&path).unwrap().contains("\"durable\""));
+}
+
+/// As above, with a junction to a folder that must survive (Windows).
+#[cfg(windows)]
+#[test]
+fn repair_removes_a_junction_planted_at_the_temp_name() {
+    let mut f = Fixture::new("temp-junction");
+    let sid = f.session();
+    f.store()
+        .append(&sid, &text_event("durable"), None)
+        .unwrap();
+    f.store.take().unwrap().close().unwrap();
+    let victim = f.root.join("victim");
+    fs::create_dir(&victim).unwrap();
+    fs::write(victim.join("keep.txt"), "keep").unwrap();
+    let sessions = f.data.join("sessions");
+    let made = std::process::Command::new("cmd")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(sessions.join(format!("{sid}.tmp")))
+        .arg(&victim)
+        .output()
+        .is_ok_and(|out| out.status.success());
+    assert!(made, "mklink /J failed");
+    let path = sessions.join(format!("{sid}.jsonl"));
+    fs::write(&path, "{partial").unwrap();
+    f.store = Some(Store::open(&f.data).unwrap());
+    assert!(fs::read_to_string(&path).unwrap().contains("\"durable\""));
+    assert_eq!(fs::read_to_string(victim.join("keep.txt")).unwrap(), "keep");
 }

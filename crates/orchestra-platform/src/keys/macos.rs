@@ -45,6 +45,13 @@ pub(super) fn get(service: &str, account: &str) -> Result<Option<String>, StoreE
 }
 
 pub(super) fn set(service: &str, account: &str, value: &str) -> Result<(), StoreError> {
+    // Checked before `security` starts, as in Go; the caller reports any failure here
+    // as the save error.
+    let Some(line) = add_command(service, account, value) else {
+        return Err(StoreError::Other(
+            "a line break or NUL cannot be saved".to_owned(),
+        ));
+    };
     let mut child = Command::new(SECURITY)
         .arg("-i")
         .stdin(Stdio::piped())
@@ -54,7 +61,7 @@ pub(super) fn set(service: &str, account: &str, value: &str) -> Result<(), Store
         .map_err(|err| io_error(&err))?;
     // The key goes to `security -i` on stdin, never on a command line.
     let written = match child.stdin.take() {
-        Some(mut stdin) => stdin.write_all(add_command(service, account, value).as_bytes()),
+        Some(mut stdin) => stdin.write_all(line.as_bytes()),
         None => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
     };
     // Go checks the exit first, then the write.

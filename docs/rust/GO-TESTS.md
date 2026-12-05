@@ -1,15 +1,15 @@
 # Go tests to match in Rust
 
 Generated from `main` at `4a3bdd7`. The 3 Go tests added by the Job Object fix (#23)
-and the 1 added by the `.cmd` guard fix (#24) were added by hand; the Go reference is now
-`757b78c`. Each Go test needs a Rust test
+the 1 added by the `.cmd` guard fix (#24) and the 10 added by the transcript and keyring
+hardening (#29) were added by hand; the Go reference is now `5cb18d6`. Each Go test needs a Rust test
 that checks the same behavior, or a reason, approved by the owner, why it doesn't.
 Write the Rust test before the Rust code, and put its name in the **Rust test** column.
 
-- **Go tests to match:** 382 in 19 packages
+- **Go tests to match:** 392 in 19 packages
 - **Table cases** (subtests run with `t.Run` on Windows): 40. Each one needs a matching Rust case.
-- **Only on Linux or macOS**, so not run when this list was made on Windows: 6
-- **Skipped on Windows:** 3. **Failed:** 0
+- **Only on Linux or macOS**, so not run when this list was made on Windows: 7
+- **Skipped on Windows:** 6. **Failed:** 0
 - `tests/parity` is the comparison suite. It tests both programs, so it isn't ported.
 - A table loop without `t.Run` counts as one test here. Check its cases when porting.
 
@@ -112,15 +112,23 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestSessionSlowSubscriberCannotStallTurnAndCanReplay` |  | pass | |
 | `TestSessionSubscribeRejectsOffsetsBeyondJournal` |  | pass | |
 | `TestSessionUnchangedHistoryDoesNotSnapshotEachTextDelta` |  | pass | |
+| `TestStoreAppendDoesNotBlockOnPlantedTranscriptFIFO` |  | not run (!windows) | `store::tests::append_does_not_block_on_planted_transcript_fifo` |
+| `TestStoreAppendDoesNotFollowHardlinkedTranscript` |  | pass | `store::tests::append_does_not_follow_hardlinked_transcript` |
+| `TestStoreAppendDoesNotFollowPlantedTranscriptSymlink` |  | skip | `store::tests::append_does_not_follow_planted_transcript_symlink` |
+| `TestStoreAppendDoesNotMirrorOutsideTranscriptFolder` |  | pass | `store::tests::append_does_not_mirror_outside_transcript_folder` |
 | `TestStoreEventsStateAndReplayOffsetAreDurable` |  | pass | `store::tests::events_state_and_replay_offset_are_durable` |
 | `TestStoreInvalidPathsIDsAndAgentsAreRejected` |  | pass | |
 | `TestStorePartialTranscriptMirrorIsRepairedFromJournal` |  | pass | `store::tests::partial_transcript_mirror_is_repaired_from_journal` |
 | `TestStoreProjectDedupAndSessionSurviveReopen` |  | pass | |
+| `TestStoreRepairDoesNotFollowPlantedTempSymlink` |  | skip | `store::tests::repair_does_not_follow_planted_temp_symlink` |
+| `TestStoreRepairReplacesSymlinkEvenWhenTargetSizeMatches` |  | skip | `store::tests::repair_replaces_symlink_even_when_target_size_matches` |
 | `TestStoreRestartMarksRunningSessionInterruptedOnce` |  | pass | `store::tests::restart_marks_running_session_interrupted_once` |
 | `TestStoreSecondServerOnSameDataDirIsRefused` |  | pass | `store::tests::second_server_on_same_data_dir_is_refused` |
 | `TestStoreSettingsRejectUnknownKeysAndNeverAcceptSecrets` |  | pass | |
 | `TestStoreStartupKeepsCompleteTranscriptFileUntouched` |  | pass | `store::tests::startup_keeps_complete_transcript_file_untouched` |
+| `TestStoreStartupSkipsSessionIDThatLeavesTranscriptFolder` |  | pass | `store::tests::startup_skips_session_id_that_leaves_transcript_folder` |
 | `TestStoreTerminalEventAndStatusAreAtomicAcrossRestart` |  | pass | `store::tests::terminal_event_and_status_are_atomic_across_restart` |
+| `TestTranscriptSessionIDMustBeAPlainName` |  | pass | `store::tests::transcript_session_id_must_be_a_plain_name` |
 | `TestUIBootstrapNoncesAreBoundedAndOldestIsEvicted` |  | pass | |
 | `TestUIConcurrentNonceExchangeHasExactlyOneWinner` |  | pass | |
 | `TestUIExpiredNonceAndQueryTokenCannotAuthenticate` |  | pass | |
@@ -292,6 +300,8 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestSSEMidstreamErrorIsNotSuccess` |  | pass | |
 | `TestSSETruncatedOrInvalidStreamIsError` |  | pass | |
 | `TestSaveKeyInteractive` |  | pass | |
+| `TestSecurityAddLineQuotesEachField` |  | pass | `keys::keychain_text::tests::the_save_command_quotes_like_go` |
+| `TestSecurityAddLineRefusesLineBreaksAndNUL` |  | pass | `keys::keychain_text::tests::the_save_command_refuses_line_breaks_and_nul` |
 | `TestStepLimitFinishesWithError` |  | pass | |
 | `TestStreamFailureDoesNotExecutePartialToolCall` |  | pass | |
 | `TestSummariesNeverCarryLocalImagePaths` |  | pass | |
@@ -495,3 +505,6 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 - `internal/tools`: `TestSymlinkEscapeIsNotReadOrSearched`
 - `internal/tools`: `TestDanglingSymlinkCannotWriteOutside`
 - `internal/app`: `TestSamePathTreatsShortAndLongWindowsNamesAsOne`
+- `internal/app`: `TestStoreAppendDoesNotFollowPlantedTranscriptSymlink`
+- `internal/app`: `TestStoreRepairDoesNotFollowPlantedTempSymlink`
+- `internal/app`: `TestStoreRepairReplacesSymlinkEvenWhenTargetSizeMatches`

@@ -28,14 +28,23 @@ pub(super) fn security_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r#"'"'"'"#))
 }
 
-/// The line Go sends to `security -i` to save a key (Go: `setNative`).
-pub(super) fn add_command(service: &str, account: &str, value: &str) -> String {
-    format!(
+/// The line Go sends to `security -i` to save a key (Go: `securityAddLine`). `None`
+/// when a field holds a line feed, carriage return or NUL: `security` reads one
+/// command per line, so a line break would start a second command and NUL cuts the
+/// line short. Single quotes protect against neither.
+pub(super) fn add_command(service: &str, account: &str, value: &str) -> Option<String> {
+    if [service, account, value]
+        .iter()
+        .any(|field| field.contains(['\n', '\r', '\0']))
+    {
+        return None;
+    }
+    Some(format!(
         "add-generic-password -U -s {} -a {} -w {}\n",
         security_quote(service),
         security_quote(account),
         security_quote(value)
-    )
+    ))
 }
 
 /// Go's `hex.DecodeString`: pairs of hex digits in either case.
@@ -149,12 +158,35 @@ mod tests {
         assert_eq!(decode_hex("+1"), None);
     }
 
+    /// Go: `TestSecurityAddLineQuotesEachField`.
     #[test]
     fn the_save_command_quotes_like_go() {
         assert_eq!(security_quote("it's"), r#"'it'"'"'s'"#);
         assert_eq!(
-            add_command("svc", "acct", "sk-'x"),
-            "add-generic-password -U -s 'svc' -a 'acct' -w 'sk-'\"'\"'x'\n"
+            add_command("svc", "acct", "sk-'x").as_deref(),
+            Some("add-generic-password -U -s 'svc' -a 'acct' -w 'sk-'\"'\"'x'\n")
         );
+        assert_eq!(
+            add_command("agent-orchestra", "open'router", "sk-x").as_deref(),
+            Some("add-generic-password -U -s 'agent-orchestra' -a 'open'\"'\"'router' -w 'sk-x'\n")
+        );
+    }
+
+    /// Go: `TestSecurityAddLineRefusesLineBreaksAndNUL`.
+    #[test]
+    fn the_save_command_refuses_line_breaks_and_nul() {
+        for bad in ["a\nb", "a\rb", "a\0b", "\n", "x\r\n"] {
+            for (service, account, value) in [
+                (bad, "openrouter", "sk-x"),
+                ("agent-orchestra", bad, "sk-x"),
+                ("agent-orchestra", "openrouter", bad),
+            ] {
+                assert_eq!(
+                    add_command(service, account, value),
+                    None,
+                    "{service:?} {account:?}"
+                );
+            }
+        }
     }
 }

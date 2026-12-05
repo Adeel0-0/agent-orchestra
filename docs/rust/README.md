@@ -7,21 +7,25 @@ approves the switch. The full plan is kept outside the repository, as the owner 
 
 ## Go reference
 
-Rust is compared with **`main` at `757b78c`**. It includes the agent cleanup fix (#19),
+Rust is compared with **`main` at `5cb18d6`**. It includes the agent cleanup fix (#19),
 the comparison suite (#20), the Verify cleanup fix (#21), the Job Object fix (#23),
-which refuses to start an agent that Windows won't put in a Job Object, and the `.cmd`
-guard fix (#24), which also checks names that end in spaces, dots or `.` segments. If a later Go
+which refuses to start an agent that Windows won't put in a Job Object, the `.cmd`
+guard fix (#24), which also checks names that end in spaces, dots or `.` segments, and
+the transcript and keyring hardening (#29): transcript files are only named by plain hex
+session ids and are never written through a link, and the macOS key line refuses line
+breaks and NUL. If a later Go
 fix changes the reference, record it in `CHECKPOINT.md`.
 
 ## Test checklist
 
-[GO-TESTS.md](GO-TESTS.md) lists every Go test that Rust must match: **382 tests in 19
+[GO-TESTS.md](GO-TESTS.md) lists every Go test that Rust must match: **392 tests in 19
 packages**. That count has 370 tests from `4a3bdd7`, plus 8 new tests for `model`, which
-had none, 3 tests from the Job Object fix and 1 from the `.cmd` guard fix. It also lists **40 table cases** run with `t.Run`.
+had none, 3 tests from the Job Object fix, 1 from the `.cmd` guard fix and 10 from the
+transcript and keyring hardening. It also lists **40 table cases** run with `t.Run`.
 
 - **Before Rust code:** fill in the **Rust test** column for that code's Go tests.
-- **Platform-specific tests:** 6 only run on Linux or macOS, and CI runs them there. 3
-  were skipped on Windows: the two symlink tests need a permission Windows doesn't give
+- **Platform-specific tests:** 7 only run on Linux or macOS, and CI runs them there. 6
+  were skipped on Windows: the five symlink tests need a permission Windows doesn't give
   by default. `TestSamePathTreatsShortAndLongWindowsNamesAsOne` is Windows-only and skips
   itself when short (8.3) names are off, so check that CI's Windows job really runs it.
 - **To regenerate:** run `go test -json ./...`, then the script described in
