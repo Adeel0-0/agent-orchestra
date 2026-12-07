@@ -9,3 +9,4 @@
 pub mod core;
 pub mod gojson;
 pub mod store;
+pub mod watcher;
