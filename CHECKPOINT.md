@@ -861,3 +861,32 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - Review (general-purpose agent as security + Rust reviewer): nothing above LOW; no way for two agents to both hold the lock. LOW kept as in Go: temp files opened without exclusive create (fix in Go first if ever).
 - Checks after merging `main` `f80a0ad`: fmt OK; clippy OK (Windows workspace; platform crate Linux/macOS); `cargo test` 111 + 59 pass; parity Go vs Rust lock holder OK (agent run); `git diff --check` OK.
 - Owner: "open 2C PR when checks pass". Published as branch `claude/rust-2c-event-bus` (one commit on `main`). Next: 2D (rest of runner + gitsync).
+
+## PR 2D: rest of runner + gitsync in Rust (2026-12-05)
+
+- Branch `claude/rust-2d-runner-gitsync` from `origin/main` `33b7853`, worktree `D:\agent-orchestra\.claude\worktrees\agent-a25587b5802e9265c`, written by an agent, uncommitted. Writer: released by the agent at report time.
+- Scope: Go `internal/runner` (runner.go, the rest of stream.go) and `internal/gitsync`. Go reference `5cb18d6`. Go error texts measured with a temporary probe test in `internal/runner` (removed; Go unchanged).
+- Files: `crates/orchestra/src/runner.rs` + `runner/{command,run,stream,test_support}.rs` + `runner/{run,stream}_tests.rs`; `gitsync.rs` + `gitsync_tests.rs`; test helper `crates/orchestra/examples/runner_helper.rs` (Go's TestMain helper modes; the libtest harness prints to stdout, so the test binary can't be the helper). Small enabling changes: platform `go_duration` exported; new `process::stop_inheriting_std_handles` (Windows `SetHandleInformation`, unsafe with SAFETY; used only by the helper); `core::config::go_getwd` pub(crate).
+- All 25 Go runner tests (4 table cases) and 2 gitsync tests mapped in GO-TESTS.md; extra tests use Go 1.27.2 texts. Process tests run one at a time (`serial()`), as Go's do.
+- 6 PORTING rows **approved by the owner on 2026-12-07** (with the review notes): Windows handle inheritance (plan: PR 2F's main calls `stop_inheriting_std_handles` at startup); quoted shell program name; pipes after reap; rare start errors/inputs; `Process` dropped without wait/kill (Windows); 10 ms polling.
+- Security review (2026-12-07): no CRITICAL/HIGH. Applied, tests first:
+  - L1: deadlines use `runner::later` (checked_add, halving to a far deadline), so `Duration::MAX` doesn't panic. `StopOnUnwind` kills and confirms the group if `run` unwinds after the start (Go's defer; it matters on Unix).
+  - SAFETY comment of `stop_inheriting_std_handles` reworded; it also skips `INVALID_HANDLE_VALUE`.
+  - L4: `Options`/`StreamOptions` Debug redacts env values and stdin.
+  - L2: measured that Rust std runs `x.cmd.exe` beside `x.cmd` (Go doesn't). New pending PORTING row plus pinning test.
+  - M2 docs: batch-argument escaping measured. New pending PORTING row plus pinning test.
+- Go fix first: PR #36 (`origin/claude/go-run-guard-git-names`, commit `53dad19`) for M2 (cmd.exe guard on `Run`'s argument path and on shim paths) and L3 (git names). It is now ported, tests first:
+  - Platform `find::check_shim_arguments` also refuses a `.cmd`/`.bat` path containing cmd.exe syntax (`UnsafeShim::Path`, Go's `ErrUnsafeShimPath` text), on every OS. New `find::check_shim_command` checks the path, the name and the arguments. `start_stream` maps the error to the new `StartStreamError::UnsafeShimPath`.
+  - `command::prepare` gets a `shim_guard` flag. `Runner::run` sets it on Windows, so `run_script` and gitsync are covered. The check runs right after resolution, as in Go.
+  - gitsync `name_error` and `plain_names`: fetch, rebase (no `--abort`), push and fast_forward_branch run no git for an empty name or one starting with `-`, `+` or `:`.
+  - Tests in `runner/shimguard_tests.rs` and `gitsync_tests.rs`. Go tests that change `PATH` run again in a child test process (`crates/orchestra/src/test_child.rs`), because `set_var` would need unsafe code.
+  - 5 more deliberate breaks, all caught: the guard turned off in `Run`; the path not checked; the name not checked; the fast-forward target not checked; `:` allowed.
+- Later phases, not in 2D:
+  - PR #36's daemon check (`executeGitSync` checks remote, main branch and sync branches with `NameError` before staging; `TestGitNameThatGitWouldMisreadCommitsNothing`) comes in **PR 2F**.
+  - Its app part (`internal/app/shimguard.go`: git/gh shims in review.go, server.go and worktree.go; 5 tests in `shimguard_windows_test.go`) comes with the app's Rust phase.
+  - Both are listed in GO-TESTS.md with no Rust test yet.
+- Go reference: still `5cb18d6`. It moves to the #36 merge commit once #36 merges; the coordinator does that bump.
+- 2 PORTING rows **pending owner approval**: the `.exe` beside a batch-file path; arguments that pass the cmd.exe guard (std quotes `x=y`/`a,b`/`a;b` and doubles a trailing backslash; Go splits or keeps them).
+- Checks (after the #36 port): see the latest report; all pass. `cargo check -p orchestra` for Linux can't run here (libsqlite3-sys/ring need a C cross compiler). 13 deliberate breaks caught in total.
+- Not run: parity suite; Rust review.
+- Next: owner decisions on the 2 pending rows; reference bump after #36 merges; commit/PR when the owner says.

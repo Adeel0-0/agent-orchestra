@@ -399,7 +399,7 @@ pub(crate) fn is_not_exist(err: &io::Error) -> bool {
 
 /// Go's `os.Getwd`. Elsewhere than Windows, Go returns `$PWD` when it names the current
 /// folder, which keeps a path reached through a symbolic link.
-fn go_getwd() -> Result<String, PathError> {
+pub(crate) fn go_getwd() -> Result<String, PathError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
