@@ -494,6 +494,9 @@ func runGH(cwd string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
+	if err := shimGuard(cmd); err != nil {
+		return "", conflictErr(err.Error())
+	}
 	cmd.Dir = cwd
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GIT_TERMINAL_PROMPT=0")

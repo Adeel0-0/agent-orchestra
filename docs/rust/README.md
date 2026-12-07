@@ -7,13 +7,15 @@ approves the switch. The full plan is kept outside the repository, as the owner 
 
 ## Go reference
 
-Rust is compared with **`main` at `5cb18d6`**. It includes the agent cleanup fix (#19),
+Rust is compared with **`main` at `e7498f6`**. It includes the agent cleanup fix (#19),
 the comparison suite (#20), the Verify cleanup fix (#21), the Job Object fix (#23),
 which refuses to start an agent that Windows won't put in a Job Object, the `.cmd`
 guard fix (#24), which also checks names that end in spaces, dots or `.` segments, and
 the transcript and keyring hardening (#29): transcript files are only named by plain hex
 session ids and are never written through a link, and the macOS key line refuses line
-breaks and NUL. If a later Go
+breaks and NUL, and the `Run` cmd guard and git name fix (#36): `.cmd` and `.bat` programs
+are refused unsafe arguments and paths on every start path, and git refuses remote and
+branch names that start with `-`, `+` or `:`, or are empty. If a later Go
 fix changes the reference, record it in `CHECKPOINT.md`.
 
 ## Test checklist

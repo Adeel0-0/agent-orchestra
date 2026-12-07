@@ -27,6 +27,9 @@ const maxLine = 16 * 1024 * 1024
 // ErrUnsafeShimArgument is returned when an argument to a .cmd/.bat file would be reinterpreted.
 var ErrUnsafeShimArgument = errors.New("argument would be interpreted by cmd.exe")
 
+// ErrUnsafeShimPath is returned when the path of a .cmd/.bat file itself would be reinterpreted.
+var ErrUnsafeShimPath = errors.New("its path would be interpreted by cmd.exe")
+
 // StreamOptions configure a streaming process.
 type StreamOptions struct {
 	Cwd   string
@@ -86,6 +89,45 @@ func openedName(path string) string {
 	}
 }
 
+// CheckShimArguments refuses a command cmd.exe would reinterpret when exe, the resolved
+// program, is opened as a .cmd or .bat file. Windows runs those through cmd.exe, and
+// Go's argument quoting is not safe for it. The path itself is on the command line
+// cmd.exe parses, so a path with cmd.exe syntax in it is refused (ErrUnsafeShimPath),
+// then the first unsafe argument (ErrUnsafeShimArgument). The argument error names the
+// file that is opened.
+func CheckShimArguments(exe string, args []string) error {
+	return checkShim(exe, nil, args)
+}
+
+// CheckShimCommand is CheckShimArguments for a command exec has resolved: it checks
+// cmd.Path and also cmd.Args[0], which is what goes on the command line when it differs
+// (such as "git" for C:\...\git.cmd).
+func CheckShimCommand(cmd *exec.Cmd) error {
+	if len(cmd.Args) == 0 {
+		return checkShim(cmd.Path, nil, nil)
+	}
+	return checkShim(cmd.Path, cmd.Args[:1], cmd.Args[1:])
+}
+
+func checkShim(exe string, names, args []string) error {
+	opened := openedName(exe)
+	if ext := strings.ToLower(filepath.Ext(opened)); ext != ".cmd" && ext != ".bat" {
+		return nil
+	}
+	for _, name := range append([]string{exe}, names...) {
+		if strings.ContainsAny(name, cmdUnsafe) {
+			return fmt.Errorf("refusing to run %q: %w", name, ErrUnsafeShimPath)
+		}
+	}
+	for _, arg := range args {
+		if strings.ContainsAny(arg, cmdUnsafe) {
+			return fmt.Errorf("refusing to pass %q to %s: %w; send text like this on stdin instead",
+				arg, filepath.Base(opened), ErrUnsafeShimArgument)
+		}
+	}
+	return nil
+}
+
 // StartStream starts argv with stdout piped for line reading and stderr collected.
 func StartStream(argv []string, opts StreamOptions) (*Process, error) {
 	if len(argv) == 0 {
@@ -95,14 +137,8 @@ func StartStream(argv []string, opts StreamOptions) (*Process, error) {
 	if exe == "" {
 		return nil, fmt.Errorf("command not found: %s", argv[0])
 	}
-	opened := openedName(exe)
-	if ext := strings.ToLower(filepath.Ext(opened)); ext == ".cmd" || ext == ".bat" {
-		for _, arg := range argv[1:] {
-			if strings.ContainsAny(arg, cmdUnsafe) {
-				return nil, fmt.Errorf("refusing to pass %q to %s: %w; send text like this on stdin instead",
-					arg, filepath.Base(opened), ErrUnsafeShimArgument)
-			}
-		}
+	if err := CheckShimArguments(exe, argv[1:]); err != nil {
+		return nil, err
 	}
 	cmd, err := buildCommand(context.Background(), ArgsCommand(append([]string{exe}, argv[1:]...)...))
 	if err != nil {

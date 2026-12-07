@@ -13,3 +13,4 @@ pub mod runner;
 pub mod store;
 #[cfg(test)]
 mod test_child;
+pub mod watcher;
