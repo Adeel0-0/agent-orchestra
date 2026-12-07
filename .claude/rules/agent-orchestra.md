@@ -55,6 +55,10 @@ repository; `CHECKPOINT.md` records its decisions and the current step.
   Approved on 2026-12-04 (PR 1E), as a dev-dependency of `crates/orchestra` until the
   app needs it: `ureq = { version = "=3.5.2", default-features = false,
   features = ["rustls", "platform-verifier"] }`.
+  Approved on 2026-12-05 (PR 2E), as a normal dependency of `crates/orchestra` only:
+  `notify = { version = "=9.0.0" }` with its default features, which are only
+  `macos_fsevent` (FSEvents on macOS); license CC0-1.0. No debouncer crates and no other
+  features.
 - **Toolchain:** `rust-toolchain.toml` pins the Rust version. Don't change it without
   the owner's OK.
 - **Layout:** a workspace at the repository root, with `crates/orchestra` (the app)
