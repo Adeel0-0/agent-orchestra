@@ -500,9 +500,9 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestReportsChangedFilesAfterDebounceAndSkipsIgnored` |  | pass | |
-| `TestShouldIgnoreMatchesPythonRules` |  | pass | |
-| `TestTranslateCharacterClasses` |  | pass | |
+| `TestReportsChangedFilesAfterDebounceAndSkipsIgnored` |  | pass | `watcher::tests::reports_changed_files_after_debounce_and_skips_ignored` (extras with Go-measured results: `paths_come_sorted_by_bytes_in_one_call`, `every_change_restarts_the_debounce`, `removed_and_renamed_files_are_reported`, `nothing_under_a_skipped_folder_is_reported`, `a_single_watched_file_ignores_its_neighbors`, `a_permission_change_is_not_reported` (Linux), `an_attribute_change_is_reported_on_windows_unlike_go` (Windows, approved PORTING row), `a_file_under_a_recursive_root_adds_no_second_watch`, `a_root_and_a_file_below_it_both_work`, `chmod_like_events_are_dropped`, `a_panicking_callback_does_not_stop_the_watcher`, `stop_drops_changes_still_waiting`, `a_missing_watch_path_is_skipped`, `paths_stay_under_a_root_reached_through_a_link` (Linux, macOS), `new_makes_paths_absolute_and_clean`, `rel_matches_gos_filepath_rel`) |
+| `TestShouldIgnoreMatchesPythonRules` |  | pass | `watcher::tests::should_ignore_matches_python_rules` (extras: `should_ignore_lowercases_like_go_on_windows` (Windows), `should_ignore_keeps_case_off_windows` (Linux, macOS), `watcher::fnmatch::tests::lowercase_matches_gos_tolower_for_every_character`) |
+| `TestTranslateCharacterClasses` |  | pass | `watcher::fnmatch::tests::translate_character_classes` (extras: `translate_builds_gos_expression_text`, `patterns_go_cannot_compile_are_errors_with_gos_text`, `matching_follows_gos_regexp`, `repetitions_follow_gos_rules`, `watcher::tests::new_refuses_a_pattern_go_cannot_compile`) |
 
 ## `internal/webui`
 
