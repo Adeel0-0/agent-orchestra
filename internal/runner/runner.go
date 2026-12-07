@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -166,6 +167,15 @@ func (r *Runner) Run(c Command, opts Options) (res Result) {
 	if err != nil {
 		res.Stderr = err.Error()
 		return res
+	}
+	// Same guard as StartStream, on the program as found (cmd.Path) and its name, so a
+	// git.cmd on PATH or a .bat script cannot have its path or arguments reinterpreted
+	// by cmd.exe.
+	if c.Args != nil && cmd.Err == nil && runtime.GOOS == "windows" {
+		if err := CheckShimCommand(cmd); err != nil {
+			res.Stderr = err.Error()
+			return res
+		}
 	}
 	cmd.Dir = cwd
 	cmd.Env = mergeEnv(opts.Env)

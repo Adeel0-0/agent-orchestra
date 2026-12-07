@@ -750,6 +750,9 @@ func gitRead(cwd string, limit int, args ...string) (output *string, truncated b
 	argv := append([]string{"-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit",
 		"--no-pager", "--no-optional-locks", "-C", cwd}, args...)
 	cmd := exec.CommandContext(run, "git", argv...)
+	if err := shimGuard(cmd); err != nil {
+		return nil, false, conflictErr(err.Error())
+	}
 	cmd.WaitDelay = 2 * time.Second
 	out := &capWriter{limit: limit, full: kill}
 	cmd.Stdout = out

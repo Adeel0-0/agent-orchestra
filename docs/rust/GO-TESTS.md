@@ -2,7 +2,9 @@
 
 Generated from `main` at `4a3bdd7`. The 3 Go tests added by the Job Object fix (#23)
 the 1 added by the `.cmd` guard fix (#24) and the 10 added by the transcript and keyring
-hardening (#29) were added by hand; the Go reference is now `5cb18d6`. Each Go test needs a Rust test
+hardening (#29) were added by hand; the Go reference is now `5cb18d6`. The 16 added by the
+`Run` cmd guard and git option-name fix (runner, gitsync, app and daemon, 2026-12-07) were also added
+by hand and are not in the counts below. Each Go test needs a Rust test
 that checks the same behavior, or a reason, approved by the owner, why it doesn't.
 Write the Rust test before the Rust code, and put its name in the **Rust test** column.
 
@@ -58,6 +60,11 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestForgedGitLinkInWorktreeIsRefused` |  | pass | |
 | `TestGitDiffDrainsLargeOutputAndReportsExplicitCap` |  | pass | |
 | `TestGitErrorsHideCredentialsInURLs` |  | pass | |
+| `TestGitAndGhShimsStillRunWithPlainArguments` |  | pass (windows only) | |
+| `TestGitReadRefusesUnsafeArgumentToGitShim` |  | pass (windows only) | |
+| `TestGitShimInAFolderWithCmdMetacharactersIsRefused` |  | pass (windows only) | |
+| `TestGitRunRefusesUnsafeCommitMessageToGitShim` |  | pass (windows only) | |
+| `TestRunGHRefusesUnsafePRTitleToGhShim` |  | pass (windows only) | |
 | `TestImagesAreNotStoredWhenTheSessionIsBusy` |  | pass | |
 | `TestIsolatedSessionsGetSeparateWorktreesOutsideTheProject` |  | pass | |
 | `TestIsolatedSessionsRunTurnsInParallelWithoutTouchingEachOther` |  | pass | |
@@ -214,6 +221,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestCoordinationFileReleaseIsNeverShipped` |  | pass | |
 | `TestDirtyTreeWithoutHandoffRunsNothing` |  | pass | |
 | `TestFailedVerificationIsNotRetriedEveryTick` |  | pass | |
+| `TestGitNameThatGitWouldMisreadCommitsNothing` | 3 | pass | |
 | `TestFirstStartDoesNotReplayOldHandoffs` |  | pass | |
 | `TestHandoffSentWhileDaemonDownRunsOnRestart` |  | pass | |
 | `TestHandoffSkippedWhenAnotherWriterClaimedFirst` |  | pass | |
@@ -232,6 +240,9 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 |---|---:|---|---|
 | `TestParsePorcelainZKeepsFirstCharacterAndHandlesRenames` |  | pass | |
 | `TestStatusAgainstARealRepository` |  | pass | |
+| `TestGitStepsRefuseNamesThatGitWouldReadAsOptions` |  | pass | |
+| `TestGitStepsStillRunWithNormalNames` |  | pass | |
+| `TestNameErrorTexts` |  | pass | |
 
 ## `internal/model`
 
@@ -419,6 +430,13 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestParsedJSONTakesLastObjectLine` |  | pass | |
 | `TestPayloadKeepsTheLast64KB` |  | pass | |
 | `TestRunEndsWhatTheCommandLeftRunning` |  | pass | |
+| `TestRunFindsShimOnPathAndRefusesUnsafeArgument` |  | pass (windows only) | |
+| `TestRunGuardSeesCmdShimsWithTrailingSpacesOrDots` |  | pass (windows only) | |
+| `TestRunPassesMetacharactersToNonShimPrograms` |  | pass | |
+| `TestRunPassesPlainArgumentsToShims` |  | pass (windows only) | |
+| `TestRunRefusesCmdMetacharactersInShimArguments` |  | pass (windows only) | |
+| `TestRunRefusesShimWhosePathHasCmdMetacharacters` |  | pass (windows only) | |
+| `TestRunScriptRefusesUnsafeArgumentToBatchScript` |  | pass (windows only) | |
 | `TestRunScriptUsesPythonForPyFiles` |  | pass | |
 | `TestRunWithoutAJobObjectStillRunsButIsNeverClean` |  | pass (windows only) | `process::windows::a_command_without_a_job_runs_but_is_never_confirmed` |
 | `TestShellStringCommand` |  | pass | |
