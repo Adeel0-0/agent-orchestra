@@ -245,6 +245,19 @@ func (d *Daemon) syncFailed(step, errText string) bool {
 // executeGitSync stops at the first failing step and emits GIT_SYNC_FAILED naming it.
 func (d *Daemon) executeGitSync() bool {
 	cfg := d.Config.Git
+	// The pushing steps would refuse a misread name, but only after the commit; check
+	// them all before anything is staged.
+	if cfg.AutoPush {
+		names := [][2]string{{"remote", cfg.Remote}, {"branch", cfg.MainBranch}}
+		for _, b := range cfg.SyncBranches {
+			names = append(names, [2]string{"branch", b})
+		}
+		for _, n := range names {
+			if msg := gitsync.NameError(n[0], n[1]); msg != "" {
+				return d.syncFailed("config", msg)
+			}
+		}
+	}
 	st := d.Git.Status()
 	if st.Branch != cfg.MainBranch {
 		return d.syncFailed("branch", fmt.Sprintf("checked out '%s', expected '%s'", st.Branch, cfg.MainBranch))

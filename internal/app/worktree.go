@@ -80,6 +80,9 @@ func gitRun(cwd string, timeout time.Duration, args ...string) (string, error) {
 	argv := append([]string{"-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"}, noHooks...)
 	argv = append(append(argv, "--no-pager", "-C", cwd), args...)
 	cmd := exec.CommandContext(ctx, "git", argv...)
+	if err := shimGuard(cmd); err != nil {
+		return "", conflictErr(err.Error())
+	}
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true")
 	stdout := &capWriter{limit: gitOutputLimit, full: func() {}}

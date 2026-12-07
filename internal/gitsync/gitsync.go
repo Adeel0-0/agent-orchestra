@@ -3,6 +3,7 @@
 package gitsync
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/Adeel0-0/agent-orchestra/internal/runner"
@@ -99,12 +100,56 @@ func (e *Engine) StageAll() bool { return e.git("add", ".") }
 // Commit runs `git commit -m message`.
 func (e *Engine) Commit(message string) bool { return e.git("commit", "-m", message) }
 
+// misreadPrefixes are first characters that make git read a remote or branch as
+// something else: "-" an option (--upload-pack=, --receive-pack=, --exec=, -x run
+// commands), "+" a force-push refspec, ":" a delete refspec.
+var misreadPrefixes = []struct{ prefix, meaning string }{
+	{"-", "an option"},
+	{"+", "a force-push refspec"},
+	{":", "a delete refspec"},
+}
+
+// NameError explains why value (a remote, branch or upstream, named by kind) cannot be
+// passed to git as a plain argument, or returns "" when it can. An empty name is
+// refused too: as a push source it would make "<empty>:refs/heads/x", a delete.
+func NameError(kind, value string) string {
+	if value == "" {
+		return fmt.Sprintf("refusing %s name %q: it is empty", kind, value)
+	}
+	for _, p := range misreadPrefixes {
+		if strings.HasPrefix(value, p.prefix) {
+			return fmt.Sprintf("refusing %s name %q: it starts with %q, so git would read it as %s", kind, value, p.prefix, p.meaning)
+		}
+	}
+	return ""
+}
+
+// plainNames reports whether every name can be passed to git as a plain argument. If
+// one can't, LastError says why (NameError) and git is not run.
+func (e *Engine) plainNames(names ...[2]string) bool {
+	for _, n := range names {
+		if msg := NameError(n[0], n[1]); msg != "" {
+			e.LastError = msg
+			return false
+		}
+	}
+	return true
+}
+
 // Fetch runs `git fetch <remote> --prune`.
-func (e *Engine) Fetch(remote string) bool { return e.git("fetch", remote, "--prune") }
+func (e *Engine) Fetch(remote string) bool {
+	if !e.plainNames([2]string{"remote", remote}) {
+		return false
+	}
+	return e.git("fetch", remote, "--prune")
+}
 
 // Rebase rebases onto upstream. On failure it runs `git rebase --abort` so the
 // tree is left as it was, and keeps the original error in LastError.
 func (e *Engine) Rebase(upstream string) bool {
+	if !e.plainNames([2]string{"upstream", upstream}) {
+		return false
+	}
 	if e.git("rebase", upstream) {
 		return true
 	}
@@ -115,11 +160,19 @@ func (e *Engine) Rebase(upstream string) bool {
 }
 
 // Push runs `git push <remote> <branch>`.
-func (e *Engine) Push(remote, branch string) bool { return e.git("push", remote, branch) }
+func (e *Engine) Push(remote, branch string) bool {
+	if !e.plainNames([2]string{"remote", remote}, [2]string{"branch", branch}) {
+		return false
+	}
+	return e.git("push", remote, branch)
+}
 
 // FastForwardBranch moves remote target up to local source with
 // `git push <remote> <source>:refs/heads/<target>`. The remote refuses anything
 // but a fast-forward, and nothing is checked out under the agents.
 func (e *Engine) FastForwardBranch(target, source, remote string) bool {
+	if !e.plainNames([2]string{"remote", remote}, [2]string{"branch", source}, [2]string{"branch", target}) {
+		return false
+	}
 	return e.git("push", remote, source+":refs/heads/"+target)
 }
