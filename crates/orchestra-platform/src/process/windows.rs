@@ -12,7 +12,9 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+use windows_sys::Win32::Foundation::{
+    HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
@@ -27,6 +29,39 @@ use crate::text::os_message;
 
 /// How often a running `taskkill` is checked.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// Marks this process's stdin, stdout and stderr handles as not inheritable, so the
+/// programs it starts later don't get copies of them unless they are passed on
+/// explicitly (Rust's `Stdio::inherit` duplicates them for that child). Go's
+/// `syscall.StartProcess` gives each child only the handles it names; Rust's standard
+/// library lets a child inherit every inheritable handle. Test helpers call this to
+/// leave a background process the way a Go program would, without holding the caller's
+/// pipes open.
+///
+/// # Errors
+///
+/// The system's error if a handle can't be changed.
+pub fn stop_inheriting_std_handles() -> io::Result<()> {
+    let handles = [
+        io::stdin().as_raw_handle(),
+        io::stdout().as_raw_handle(),
+        io::stderr().as_raw_handle(),
+    ];
+    for handle in handles {
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            continue; // no such handle: nothing to inherit
+        }
+        // SAFETY: the call takes a handle value and no pointers, so it can't touch memory.
+        // The standard handles can change while we run (`SetStdHandle`, `CloseHandle`,
+        // `FreeConsole`), so the value may be stale or already reused: then the call
+        // fails, or it clears the inherit flag of another handle of our own, which only
+        // keeps that handle out of children started later.
+        if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
 
 /// Makes `cmd` start suspended in a new console process group. [`Group::started`] puts it
 /// in the Job Object and only then resumes it, so nothing it starts can run outside the

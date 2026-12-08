@@ -2,7 +2,7 @@
 
 Generated from `main` at `4a3bdd7`. The 3 Go tests added by the Job Object fix (#23)
 the 1 added by the `.cmd` guard fix (#24) and the 10 added by the transcript and keyring
-hardening (#29) were added by hand; the Go reference is now `5cb18d6`. The 16 added by the
+hardening (#29) were added by hand; the Go reference is now `e7498f6`. The 16 added by the
 `Run` cmd guard and git option-name fix (runner, gitsync, app and daemon, 2026-12-07) were also added
 by hand and are not in the counts below. Each Go test needs a Rust test
 that checks the same behavior, or a reason, approved by the owner, why it doesn't.
@@ -238,11 +238,11 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestParsePorcelainZKeepsFirstCharacterAndHandlesRenames` |  | pass | |
-| `TestStatusAgainstARealRepository` |  | pass | |
-| `TestGitStepsRefuseNamesThatGitWouldReadAsOptions` |  | pass | |
-| `TestGitStepsStillRunWithNormalNames` |  | pass | |
-| `TestNameErrorTexts` |  | pass | |
+| `TestParsePorcelainZKeepsFirstCharacterAndHandlesRenames` |  | pass | `gitsync::tests::parse_porcelain_z_keeps_first_character_and_handles_renames` |
+| `TestStatusAgainstARealRepository` |  | pass | `gitsync::tests::status_against_a_real_repository` |
+| `TestGitStepsRefuseNamesThatGitWouldReadAsOptions` |  | pass | `gitsync::tests::git_steps_refuse_names_that_git_would_read_as_options` (fake git on `PATH` in a child test process) |
+| `TestGitStepsStillRunWithNormalNames` |  | pass | `gitsync::tests::git_steps_still_run_with_normal_names` (same) |
+| `TestNameErrorTexts` |  | pass | `gitsync::tests::name_error_texts` |
 
 ## `internal/model`
 
@@ -422,38 +422,38 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestArgsCommandExitCodeAndStderr` |  | pass | |
-| `TestKillAfterNormalExitEndsLeftoverProcesses` |  | pass | `process::confirming_after_a_normal_exit_ends_what_was_left_running` (process group part; the rest when the stream is ported) |
-| `TestKillConfirmsANormalStopAndALeftover` |  | pass | |
-| `TestKillReturnsWhenTheProcessCannotBeStopped` |  | pass | |
-| `TestKillThatPanicsIsNeverClean` |  | pass | |
-| `TestParsedJSONTakesLastObjectLine` |  | pass | |
-| `TestPayloadKeepsTheLast64KB` |  | pass | |
-| `TestRunEndsWhatTheCommandLeftRunning` |  | pass | |
-| `TestRunFindsShimOnPathAndRefusesUnsafeArgument` |  | pass (windows only) | |
-| `TestRunGuardSeesCmdShimsWithTrailingSpacesOrDots` |  | pass (windows only) | |
-| `TestRunPassesMetacharactersToNonShimPrograms` |  | pass | |
-| `TestRunPassesPlainArgumentsToShims` |  | pass (windows only) | |
-| `TestRunRefusesCmdMetacharactersInShimArguments` |  | pass (windows only) | |
-| `TestRunRefusesShimWhosePathHasCmdMetacharacters` |  | pass (windows only) | |
-| `TestRunScriptRefusesUnsafeArgumentToBatchScript` |  | pass (windows only) | |
-| `TestRunScriptUsesPythonForPyFiles` |  | pass | |
-| `TestRunWithoutAJobObjectStillRunsButIsNeverClean` |  | pass (windows only) | `process::windows::a_command_without_a_job_runs_but_is_never_confirmed` |
-| `TestShellStringCommand` |  | pass | |
-| `TestShellStringWithSeveralQuotedParts` |  | pass | |
-| `TestStartFailureIsAResultNotAPanic` |  | pass | |
-| `TestStdinIsReleasedWhenTheProcessCannotBeStopped` |  | pass | |
-| `TestStreamGuardSeesCmdShimsWithTrailingSpacesOrDots` |  | pass (windows only) | `find::cmd_files_named_with_trailing_spaces_or_dots_refuse_arguments` |
-| `TestStreamInteractiveStdinCarriesAConversation` |  | pass | |
-| `TestStreamKillEndsTheWholeTree` |  | pass | `process::killing_a_group_ends_the_whole_tree` (process group part; the rest when the stream is ported) |
-| `TestStreamMissingCommand` |  | pass | |
-| `TestStreamReadsLinesAndStdin` |  | pass | |
-| `TestStreamRefusesUnsafeArgumentsToCmdShims` |  | pass | `find::cmd_files_refuse_arguments_cmd_exe_would_read` |
-| `TestStreamRefusesToStartWithoutAJobObject` |  | pass (windows only) | `process::windows::a_command_that_needs_a_job_never_runs_without_one` |
-| `TestTimeoutKillsGrandchildrenOfAShellCommand` |  | pass | |
-| `TestTimeoutResult` |  | pass | |
-| `TestUnconfirmedCleanupIsNeverASuccess` | 4 | pass | |
-| `TestWaitIsLimitedOnlyAfterTheCommandWasStopped` |  | pass | |
+| `TestArgsCommandExitCodeAndStderr` |  | pass | `runner::run::tests::args_command_exit_code_and_stderr` |
+| `TestKillAfterNormalExitEndsLeftoverProcesses` |  | pass | `runner::stream::tests::kill_after_normal_exit_ends_leftover_processes` (and `process::confirming_after_a_normal_exit_ends_what_was_left_running`) |
+| `TestKillConfirmsANormalStopAndALeftover` |  | pass | `runner::stream::tests::kill_confirms_a_normal_stop_and_a_leftover` |
+| `TestKillReturnsWhenTheProcessCannotBeStopped` |  | pass | `runner::stream::tests::kill_returns_when_the_process_cannot_be_stopped` |
+| `TestKillThatPanicsIsNeverClean` |  | pass | `runner::stream::tests::kill_that_panics_is_never_clean` |
+| `TestParsedJSONTakesLastObjectLine` |  | pass | `runner::run::tests::parsed_json_takes_last_object_line` |
+| `TestPayloadKeepsTheLast64KB` |  | pass | `runner::run::tests::payload_keeps_the_last_64kb` |
+| `TestRunEndsWhatTheCommandLeftRunning` |  | pass | `runner::run::tests::run_ends_what_the_command_left_running` |
+| `TestRunFindsShimOnPathAndRefusesUnsafeArgument` |  | pass (windows only) | `runner::run::shimguard_tests::run_finds_shim_on_path_and_refuses_unsafe_argument` (`PATH` set in a child test process) |
+| `TestRunGuardSeesCmdShimsWithTrailingSpacesOrDots` |  | pass (windows only) | `runner::run::shimguard_tests::run_guard_sees_cmd_shims_with_trailing_spaces_or_dots` |
+| `TestRunPassesMetacharactersToNonShimPrograms` |  | pass | `runner::run::shimguard_tests::run_passes_metacharacters_to_non_shim_programs` |
+| `TestRunPassesPlainArgumentsToShims` |  | pass (windows only) | `runner::run::shimguard_tests::run_passes_plain_arguments_to_shims` |
+| `TestRunRefusesCmdMetacharactersInShimArguments` |  | pass (windows only) | `runner::run::shimguard_tests::run_refuses_cmd_metacharacters_in_shim_arguments` (the secret goes in `Options::env`, not the test's own environment) |
+| `TestRunRefusesShimWhosePathHasCmdMetacharacters` |  | pass (windows only) | `runner::run::shimguard_tests::run_refuses_shim_whose_path_has_cmd_metacharacters` and `runner::run::shimguard_tests::run_refuses_shim_on_path_whose_path_has_cmd_metacharacters` (its `PATH` part, in a child test process), with `find::cmd_files_whose_path_cmd_exe_would_read_are_refused` and `find::shim_commands_check_the_path_the_name_and_the_arguments` |
+| `TestRunScriptRefusesUnsafeArgumentToBatchScript` |  | pass (windows only) | `runner::run::shimguard_tests::run_script_refuses_unsafe_argument_to_batch_script` |
+| `TestRunScriptUsesPythonForPyFiles` |  | pass | `runner::run::tests::run_script_uses_python_for_py_files` |
+| `TestRunWithoutAJobObjectStillRunsButIsNeverClean` |  | pass (windows only) | `process::windows::a_command_without_a_job_runs_but_is_never_confirmed` (`Runner::run` starts every command through the same `process::spawn(cmd, false)`) |
+| `TestShellStringCommand` |  | pass | `runner::run::tests::shell_string_command` |
+| `TestShellStringWithSeveralQuotedParts` |  | pass | `runner::run::tests::shell_string_with_several_quoted_parts` |
+| `TestStartFailureIsAResultNotAPanic` |  | pass | `runner::run::tests::start_failure_is_a_result_not_a_panic` |
+| `TestStdinIsReleasedWhenTheProcessCannotBeStopped` |  | pass | `runner::stream::tests::stdin_is_released_when_the_process_cannot_be_stopped` |
+| `TestStreamGuardSeesCmdShimsWithTrailingSpacesOrDots` |  | pass (windows only) | `runner::stream::tests::stream_guard_sees_cmd_shims_with_trailing_spaces_or_dots` (and `find::cmd_files_named_with_trailing_spaces_or_dots_refuse_arguments`) |
+| `TestStreamInteractiveStdinCarriesAConversation` |  | pass | `runner::stream::tests::stream_interactive_stdin_carries_a_conversation` |
+| `TestStreamKillEndsTheWholeTree` |  | pass | `runner::stream::tests::stream_kill_ends_the_whole_tree` (and `process::killing_a_group_ends_the_whole_tree`) |
+| `TestStreamMissingCommand` |  | pass | `runner::stream::tests::stream_missing_command` |
+| `TestStreamReadsLinesAndStdin` |  | pass | `runner::stream::tests::stream_reads_lines_and_stdin` |
+| `TestStreamRefusesUnsafeArgumentsToCmdShims` |  | pass | `runner::stream::tests::stream_refuses_unsafe_arguments_to_cmd_shims` (and `find::cmd_files_refuse_arguments_cmd_exe_would_read`) |
+| `TestStreamRefusesToStartWithoutAJobObject` |  | pass (windows only) | `process::windows::a_command_that_needs_a_job_never_runs_without_one` and `process::windows::spawn_ends_a_command_that_could_not_join_its_job` (`start_stream` starts through `process::spawn(cmd, true)`; the job refusal can only be injected there) |
+| `TestTimeoutKillsGrandchildrenOfAShellCommand` |  | pass | `runner::run::tests::timeout_kills_grandchildren_of_a_shell_command` |
+| `TestTimeoutResult` |  | pass | `runner::run::tests::timeout_result` |
+| `TestUnconfirmedCleanupIsNeverASuccess` | 4 | pass | `runner::run::tests::unconfirmed_cleanup_is_never_a_success` (all 4 cases) |
+| `TestWaitIsLimitedOnlyAfterTheCommandWasStopped` |  | pass | `runner::run::tests::wait_is_limited_only_after_the_command_was_stopped` |
 
 ## `internal/tools`
 

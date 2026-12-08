@@ -77,7 +77,7 @@ const NANOS_PER_SECOND: u128 = 1_000_000_000;
 
 /// `d` as Go's `time.Duration.String` writes it, such as `30ms`, `1.5s` or `1m0s`.
 /// Go's durations stop at about 292 years; longer ones aren't needed here.
-pub(crate) fn go_duration(d: Duration) -> String {
+pub fn go_duration(d: Duration) -> String {
     let nanos = d.as_nanos();
     if nanos == 0 {
         return "0s".to_owned();

@@ -236,6 +236,53 @@ impl fmt::Display for UnsafeShimArgument {
 
 impl Error for UnsafeShimArgument {}
 
+/// The path of a `.cmd` or `.bat` file (or the name it was asked for) that `cmd.exe`
+/// would read as syntax, because it is on the command line cmd.exe parses (Go:
+/// `ErrUnsafeShimPath`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsafeShimPath {
+    path: String,
+}
+
+impl fmt::Display for UnsafeShimPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "refusing to run {}: its path would be interpreted by cmd.exe",
+            go_quote(&self.path)
+        )
+    }
+}
+
+impl Error for UnsafeShimPath {}
+
+/// Why a command for a `.cmd` or `.bat` file was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnsafeShim {
+    /// Its path or name (Go: `ErrUnsafeShimPath`).
+    Path(UnsafeShimPath),
+    /// One of its arguments (Go: `ErrUnsafeShimArgument`).
+    Argument(UnsafeShimArgument),
+}
+
+impl fmt::Display for UnsafeShim {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Path(err) => err.fmt(f),
+            Self::Argument(err) => err.fmt(f),
+        }
+    }
+}
+
+impl Error for UnsafeShim {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Path(err) => Some(err),
+            Self::Argument(err) => Some(err),
+        }
+    }
+}
+
 /// `path` as Windows opens it (Go: `openedName`). Windows drops trailing spaces, dots and
 /// "." segments, so "tool.cmd ", "tool.cmd." and "tool.cmd/." all run tool.cmd through
 /// `cmd.exe`. Cleaning and trimming repeat until nothing changes, because each can
@@ -253,31 +300,67 @@ fn opened_name(style: Style, path: &str) -> String {
     }
 }
 
-/// Refuses arguments that `cmd.exe` would read as syntax when `program` opens a `.cmd`
-/// or `.bat` file (Go: the check in `runner.StartStream`), judged by the name Windows
-/// opens: see [`opened_name`]. Like Go, this checks on every system, and any other
-/// program is never refused. The error names the file that is opened.
+/// Refuses a command that `cmd.exe` would reinterpret when `program`, the resolved
+/// program, opens a `.cmd` or `.bat` file (Go: `CheckShimArguments`, used by
+/// `StartStream`), judged by the name Windows opens: see [`opened_name`]. The path is on
+/// the command line cmd.exe parses, so a path with cmd.exe syntax in it is refused
+/// first, then the first unsafe argument. Like Go, this checks on every system, and any
+/// other program is never refused. The argument error names the file that is opened.
 ///
 /// # Errors
 ///
-/// [`UnsafeShimArgument`] for the first argument that isn't safe.
+/// [`UnsafeShim::Path`] for an unsafe path, else [`UnsafeShim::Argument`] for the first
+/// argument that isn't safe.
 pub fn check_shim_arguments<S: AsRef<OsStr>>(
     program: &Path,
     arguments: &[S],
-) -> Result<(), UnsafeShimArgument> {
+) -> Result<(), UnsafeShim> {
+    check_shim(program, None, arguments)
+}
+
+/// [`check_shim_arguments`] for a command whose program `path` was found for `name`
+/// (Go: `CheckShimCommand`, used by `Runner.Run`): `name` is checked as well as `path`,
+/// because it is what goes on the command line when it differs (such as `git` for
+/// `C:\...\git.cmd`).
+///
+/// # Errors
+///
+/// As [`check_shim_arguments`].
+pub fn check_shim_command<S: AsRef<OsStr>>(
+    path: &Path,
+    name: &str,
+    arguments: &[S],
+) -> Result<(), UnsafeShim> {
+    check_shim(path, Some(name), arguments)
+}
+
+/// Go: `checkShim`.
+fn check_shim<S: AsRef<OsStr>>(
+    program: &Path,
+    name: Option<&str>,
+    arguments: &[S],
+) -> Result<(), UnsafeShim> {
     let style = Style::NATIVE;
-    let program = opened_name(style, &program.to_string_lossy());
-    let ext = gopath::ext(style, &program).to_lowercase();
+    let exe = program.to_string_lossy();
+    let opened = opened_name(style, &exe);
+    let ext = gopath::ext(style, &opened).to_lowercase();
     if ext != ".cmd" && ext != ".bat" {
         return Ok(());
+    }
+    for path in std::iter::once(exe.as_ref()).chain(name) {
+        if path.contains(CMD_UNSAFE) {
+            return Err(UnsafeShim::Path(UnsafeShimPath {
+                path: path.to_owned(),
+            }));
+        }
     }
     for argument in arguments {
         let argument = argument.as_ref().to_string_lossy();
         if argument.contains(CMD_UNSAFE) {
-            return Err(UnsafeShimArgument {
+            return Err(UnsafeShim::Argument(UnsafeShimArgument {
                 argument: argument.into_owned(),
-                program: gopath::base(style, &program),
-            });
+                program: gopath::base(style, &opened),
+            }));
         }
     }
     Ok(())
@@ -358,6 +441,53 @@ mod tests {
         assert!(check_shim_arguments(&shim, &["--model", "x-1", "plain words"]).is_ok());
         let exe = Path::new("agent.exe");
         assert!(check_shim_arguments(exe, &["a&b", "100%"]).is_ok());
+    }
+
+    /// Go: `TestRunRefusesShimWhosePathHasCmdMetacharacters` (its `StartStream` part, PR
+    /// #36). The path of a .cmd or .bat file is on the command line cmd.exe parses, so a
+    /// path with cmd.exe syntax in it is refused before any argument, on every system as
+    /// in Go. Other programs may have such paths.
+    #[test]
+    fn cmd_files_whose_path_cmd_exe_would_read_are_refused() {
+        for dir in ["x&mk&y", "50%", "a^b", "a!b", "a|b", "a<b", "a>b", "a\"b"] {
+            let shim = Path::new(dir).join("tool.cmd");
+            let err = check_shim_arguments(&shim, &["a&b"]).unwrap_err();
+            assert!(matches!(err, UnsafeShim::Path(_)), "{dir}: {err}");
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "refusing to run {}: its path would be interpreted by cmd.exe",
+                    go_quote(&shim.to_string_lossy())
+                )
+            );
+            assert!(
+                check_shim_arguments(&shim, &[] as &[&str]).is_err(),
+                "{dir}"
+            );
+            let exe = Path::new(dir).join("tool.exe");
+            assert!(check_shim_arguments(&exe, &[] as &[&str]).is_ok(), "{dir}");
+        }
+        let plain = Path::new("tools").join("tool.bat");
+        assert!(matches!(
+            check_shim_arguments(&plain, &["a&b"]),
+            Err(UnsafeShim::Argument(_))
+        ));
+    }
+
+    /// Go: `CheckShimCommand` (PR #36), behind `Runner::run`: the program as found and the
+    /// name it was asked for are both checked, then the arguments.
+    #[test]
+    fn shim_commands_check_the_path_the_name_and_the_arguments() {
+        let found = Path::new("bin").join("git.cmd");
+        assert!(check_shim_command(&found, "git", &["status"]).is_ok());
+        let err = check_shim_command(&found, "x&y", &["status"]).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            r#"refusing to run "x&y": its path would be interpreted by cmd.exe"#
+        );
+        let err = check_shim_command(&found, "git", &["a&b"]).unwrap_err();
+        assert!(matches!(err, UnsafeShim::Argument(_)), "{err}");
+        assert!(check_shim_command(Path::new("git.exe"), "x&y", &["a&b"]).is_ok());
     }
 
     /// `~` in the test tables below stands for a backslash, so none has to be escaped.

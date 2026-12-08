@@ -19,6 +19,20 @@ use unix::prepare;
 pub use windows::Group;
 #[cfg(windows)]
 use windows::prepare;
+#[cfg(windows)]
+pub use windows::stop_inheriting_std_handles;
+
+/// Does nothing on Linux and macOS: Rust opens every file and pipe there with
+/// close-on-exec, and a child's stdin, stdout and stderr are replaced when it starts,
+/// so a child only gets what it is given, as in Go. See the Windows version.
+///
+/// # Errors
+///
+/// None.
+#[cfg(unix)]
+pub fn stop_inheriting_std_handles() -> io::Result<()> {
+    Ok(())
+}
 
 use std::time::Duration;
 

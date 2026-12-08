@@ -14,4 +14,4 @@ pub mod process;
 pub mod proctree;
 mod text;
 
-pub use text::{go_quote, os_message};
+pub use text::{go_duration, go_quote, os_message};

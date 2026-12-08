@@ -7,6 +7,10 @@
 #![forbid(unsafe_code)]
 
 pub mod core;
+pub mod gitsync;
 pub mod gojson;
+pub mod runner;
 pub mod store;
+#[cfg(test)]
+mod test_child;
 pub mod watcher;
