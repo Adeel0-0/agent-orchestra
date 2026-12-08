@@ -286,7 +286,7 @@ impl StopSignal {
 
 /// The event as Go's encoder sees `model.AgentEvent`: its fields in order, the payload
 /// a map with sorted keys.
-fn event_value(evt: &AgentEvent) -> pyjson::Value {
+pub(crate) fn event_value(evt: &AgentEvent) -> pyjson::Value {
     let payload = evt
         .payload
         .iter()

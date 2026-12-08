@@ -1,0 +1,567 @@
+//! Runs the `orchestra-rs` binary in temporary folders, as Go's `cmd/orchestra/cli_test.go`
+//! runs the Go binary. Each test names the Go test it matches; the others check texts
+//! and results printed by the Go program (`e7498f6`, Go 1.27.2, Windows amd64).
+
+#![allow(
+    clippy::unwrap_used,
+    reason = "a panic is how a test fails; clippy exempts only the #[test] functions here"
+)]
+
+use std::fs;
+use std::io::{BufRead as _, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use orchestra::core::config;
+use orchestra::gojson::{self, Value};
+
+const BIN: &str = env!("CARGO_BIN_EXE_orchestra-rs");
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+/// A fresh folder under the system's temporary folder, removed at the end.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("orchestra-cli-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn join(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Debug)]
+struct Outcome {
+    code: i32,
+    out: String,
+    err: String,
+}
+
+fn cli(dir: &Path, args: &[&str]) -> Outcome {
+    let out = Command::new(BIN)
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    Outcome {
+        code: out.status.code().unwrap(),
+        out: String::from_utf8(out.stdout).unwrap(),
+        err: String::from_utf8(out.stderr).unwrap(),
+    }
+}
+
+fn object(text: &str) -> std::collections::BTreeMap<String, Value> {
+    gojson::decode(text.as_bytes())
+        .unwrap()
+        .into_object()
+        .unwrap()
+}
+
+/// Go: `TestCLIMessagesAndExitCodes`.
+#[test]
+fn cli_messages_and_exit_codes() {
+    let temp = TempDir::new();
+    let dir = temp.path();
+    let r = cli(
+        dir,
+        &[
+            "claim", "AUTH-001", "--agent", "claude", "--scope", "OAuth2",
+        ],
+    );
+    assert!(
+        r.code == 0 && r.out == "[OK] Agent 'claude' claimed writer lock for task 'AUTH-001'.\n",
+        "claim: {r:?}"
+    );
+    let r = cli(dir, &["claim", "X", "--agent", "codex"]);
+    assert!(
+        r.code == 1
+            && r.err.starts_with(
+                "[FAILED] Cannot acquire lock: held by agent 'claude' for task 'AUTH-001'."
+            ),
+        "refused claim: {r:?}"
+    );
+    let r = cli(dir, &["release", "--agent", "codex"]);
+    assert!(
+        r.code == 1 && r.err.contains("held by 'claude', not 'codex'"),
+        "refused release: {r:?}"
+    );
+    let r = cli(dir, &["status"]);
+    assert!(
+        r.code == 0
+            && r.out.contains("Is Locked:    True")
+            && r.out.contains("  Agent:      claude"),
+        "status: {r:?}"
+    );
+    let r = cli(dir, &["--agent", "x"]);
+    assert_eq!(r.code, 2, "bad command should be a usage error: {r:?}");
+    let r = cli(dir, &["release", "--status", "bogus"]);
+    assert_eq!(r.code, 2, "bad choice should be a usage error: {r:?}");
+    let r = cli(
+        dir,
+        &[
+            "release",
+            "--agent",
+            "claude",
+            "--status",
+            "paused",
+            "--summary",
+            "wip",
+        ],
+    );
+    assert!(
+        r.code == 0 && r.out == "[OK] Writer lock released for task 'AUTH-001'. Event emitted.\n",
+        "release: {r:?}"
+    );
+    let r = cli(
+        dir,
+        &[
+            "emit",
+            "REVIEW_VERDICT",
+            r#"{"accepted": true}"#,
+            "--agent",
+            "codex",
+        ],
+    );
+    assert!(
+        r.code == 0 && r.out.contains("(REVIEW_VERDICT)"),
+        "emit: {r:?}"
+    );
+    let r = cli(dir, &["emit", "X", "{bad"]);
+    assert!(
+        r.code == 1 && r.err.starts_with("[FAILED] Invalid JSON payload:"),
+        "bad payload: {r:?}"
+    );
+
+    let r = cli(dir, &["status", "--json"]);
+    let st = object(&r.out);
+    assert_eq!(st.get("is_locked"), Some(&Value::Bool(false)), "{}", r.out);
+    let Some(Value::Object(latest)) = st.get("latest_event") else {
+        panic!("status --json: {}", r.out);
+    };
+    assert_eq!(
+        latest.get("event_type"),
+        Some(&Value::String("REVIEW_VERDICT".to_owned()))
+    );
+}
+
+/// Go: `TestInitAndConfigErrors`.
+#[test]
+fn init_and_config_errors() {
+    let temp = TempDir::new();
+    let dir = temp.path();
+    let r = cli(dir, &["init"]);
+    assert!(
+        r.code == 0 && r.out == "[OK] Created orchestra.json with starter defaults.\n",
+        "init: {r:?}"
+    );
+    let r = cli(dir, &["init"]);
+    assert!(
+        r.code == 1 && r.out.contains("already exists"),
+        "second init: {r:?}"
+    );
+    let r = cli(dir, &["init", "--force"]);
+    assert_eq!(r.code, 0, "init --force: {r:?}");
+    config::load(dir.to_str().unwrap()).expect("init wrote an unloadable config");
+
+    fs::write(temp.join("orchestra.json"), r#"{"git": {"#).unwrap();
+    // Phase 5 is halted: a broken file is exit 1 with a message, not Python's exit 2.
+    let r = cli(dir, &["status"]);
+    assert!(
+        r.code == 1 && r.err.starts_with("[FAILED] Invalid configuration:"),
+        "broken config: {r:?}"
+    );
+    fs::write(temp.join("orchestra.json"), r#"{"unknown_key": true}"#).unwrap();
+    let r = cli(dir, &["status"]);
+    assert_eq!(
+        r.code, 0,
+        "unknown keys must be accepted while phase 5 is halted: {r:?}"
+    );
+}
+
+#[test]
+fn init_messages_match_go() {
+    let temp = TempDir::new();
+    fs::create_dir(temp.join("orchestra.json")).unwrap();
+    let r = cli(temp.path(), &["init"]);
+    assert_eq!(r.code, 1);
+    assert_eq!(
+        r.out,
+        "orchestra.json already exists. Use --force to overwrite.\n"
+    );
+    assert_eq!(r.err, "");
+}
+
+#[test]
+fn emit_payload_errors_match_go() {
+    let temp = TempDir::new();
+    let dir = temp.path();
+    let failed = |msg: &str| format!("[FAILED] Invalid JSON payload: {msg}\n");
+    for (payload, msg) in [
+        (
+            "{bad}",
+            "invalid character 'b' looking for beginning of object key string",
+        ),
+        (
+            r#"{"a": 1,}"#,
+            "invalid character '}' looking for beginning of object key string",
+        ),
+        (
+            r#"{"a": 1} x"#,
+            "invalid character 'x' after top-level value",
+        ),
+        (r#"{"a""#, "unexpected end of JSON input"),
+        ("[1]", "payload must be a JSON object"),
+        (r#""é""#, "payload must be a JSON object"),
+        ("null", "payload must be a JSON object"),
+        (
+            r#"{"n": 1e999}"#,
+            "json: cannot unmarshal number 1e999 into Go struct field .n of type float64",
+        ),
+        (
+            r#"{"a": {"b": [0, 1e999]}}"#,
+            "json: cannot unmarshal number 1e999 into .a.b.1 of type float64",
+        ),
+    ] {
+        let r = cli(dir, &["emit", "X", payload]);
+        assert_eq!((r.code, r.out.as_str()), (1, ""), "{payload}");
+        assert_eq!(r.err, failed(msg), "{payload}");
+    }
+    // An empty payload is an empty object; "-" is an event type like any other.
+    for args in [&["emit", "X", ""][..], &["emit", "-"]] {
+        let r = cli(dir, args);
+        assert_eq!(r.code, 0, "{r:?}");
+        assert!(r.out.starts_with("[OK] Emitted event evt_"), "{r:?}");
+        assert!(r.out.ends_with(" (CUSTOM_EVENT)\n"), "{r:?}");
+    }
+    let r = cli(
+        dir,
+        &["emit", "TASK_PROGRESS", r#"{"a": 1}"#, "--agent", "日本"],
+    );
+    assert!(r.out.ends_with(" (TASK_PROGRESS)\n"), "{r:?}");
+    let log = fs::read_to_string(temp.join(".orchestra/events.jsonl")).unwrap();
+    let last = object(log.lines().last().unwrap());
+    assert_eq!(
+        last.get("source_agent"),
+        Some(&Value::String("日本".to_owned()))
+    );
+}
+
+/// Go converts the lease with `int(float64)`; on amd64 a lease too large for that
+/// becomes the smallest int, so the lock is already expired (measured with Go).
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_lease_too_large_wraps_as_in_go() {
+    let temp = TempDir::new();
+    let dir = temp.path();
+    let r = cli(dir, &["claim", "A", "--lease", "9223372036854775807"]);
+    assert_eq!(
+        r.out,
+        "[OK] Agent 'agent' claimed writer lock for task 'A'.\n"
+    );
+    let lock = object(&fs::read_to_string(temp.join(".orchestra/writer.lock")).unwrap());
+    let Some(Value::Number(expires)) = lock.get("expires_at") else {
+        panic!("{lock:?}");
+    };
+    assert!(*expires < -9.2e18, "{expires}");
+    let r = cli(dir, &["status"]);
+    assert!(
+        r.out.contains("Is Locked:    False\n  Task:       A\n"),
+        "{r:?}"
+    );
+    // So another agent may claim it.
+    assert_eq!(cli(dir, &["claim", "B", "--agent", "other"]).code, 0);
+}
+
+#[test]
+fn start_checks_the_config_then_waits_for_the_daemon() {
+    let temp = TempDir::new();
+    let dir = temp.path();
+    let r = cli(dir, &["start", "--interval", "0x1p-2"]);
+    assert_eq!(r.code, 1, "{r:?}");
+    assert_eq!(r.out, "");
+    assert_eq!(
+        r.err,
+        "orchestra-rs: \"start\" is not available yet; use the Go orchestra\n"
+    );
+    fs::write(temp.join("orchestra.json"), r#"{"git": {"#).unwrap();
+    let r = cli(dir, &["start"]);
+    assert_eq!(r.code, 1);
+    assert!(
+        r.err.starts_with("[FAILED] Invalid configuration: "),
+        "{r:?}"
+    );
+    assert!(
+        r.err
+            .ends_with("orchestra.json: invalid JSON: unexpected end of JSON input\n"),
+        "{r:?}"
+    );
+}
+
+/// Writes a script for `run` that prints padded text, writes `oops` on stderr and
+/// exits with 3, and one that prints its arguments.
+fn scripts(temp: &TempDir) -> (&'static str, &'static str) {
+    if cfg!(windows) {
+        fs::write(
+            temp.join("s.cmd"),
+            "@echo   hello  \r\n@echo oops 1>&2\r\n@exit /b 3\r\n",
+        )
+        .unwrap();
+        fs::write(temp.join("args.cmd"), "@echo %*\r\n").unwrap();
+        ("s.cmd", "args.cmd")
+    } else {
+        for (name, body) in [
+            (
+                "s.sh",
+                "#!/bin/sh\necho '  hello  '\necho oops >&2\nexit 3\n",
+            ),
+            ("args.sh", "#!/bin/sh\necho \"$@\"\n"),
+        ] {
+            fs::write(temp.join(name), body).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                fs::set_permissions(temp.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        ("s.sh", "args.sh")
+    }
+}
+
+#[test]
+fn run_prints_trimmed_output_and_returns_the_exit_code() {
+    let temp = TempDir::new();
+    let (script, args) = scripts(&temp);
+    let r = cli(temp.path(), &["run", script, "a", "b"]);
+    assert_eq!(r.code, 3, "{r:?}");
+    assert_eq!(r.out, format!("[RUN] Running script: {script}...\nhello\n"));
+    assert_eq!(r.err, "oops\n");
+
+    let r = cli(temp.path(), &["run", args, "--", "-x", "--y"]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(
+        r.out,
+        format!("[RUN] Running script: {args}...\n-- -x --y\n")
+    );
+    assert_eq!(r.err, "");
+}
+
+/// Reads `listen`'s lines until `want` lines arrived or 10 s passed.
+fn read_lines(rx: &mpsc::Receiver<String>, want: usize) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut lines = Vec::new();
+    while lines.len() < want {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(left) {
+            Ok(line) => lines.push(line),
+            Err(_) => break,
+        }
+    }
+    lines
+}
+
+/// Ends `listen` even when an assertion fails, so it doesn't hold the test's output.
+struct KillOnDrop(std::process::Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn listen_streams_events() {
+    let temp = TempDir::new();
+    let dir = temp.path();
+    let old = r#"{"b": 1.0, "a": "é", "c": [1e21, "<&>"]}"#;
+    assert_eq!(cli(dir, &["emit", "OLD_ONE", old]).code, 0);
+    for (args, first) in [
+        // Measured with Go: escaped as Python's json.dumps does.
+        (
+            &["listen", "--all"][..],
+            Some("[CUSTOM_EVENT] (cli) -> {\"a\": \"\\u00e9\", \"b\": 1, \"c\": [1e+21, \"<&>\"]}"),
+        ),
+        (&["listen"], None),
+    ] {
+        let mut child = KillOnDrop(
+            Command::new(BIN)
+                .args(args)
+                .current_dir(dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let stdout = child.0.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut want =
+            vec!["[LISTEN] Listening to Agent Orchestra event bus (Ctrl+C to stop)...".to_owned()];
+        want.extend(first.map(str::to_owned));
+        assert_eq!(read_lines(&rx, want.len()), want, "{args:?}");
+        // Without --all it starts at the end of the log just after the first line.
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(
+            cli(
+                dir,
+                &[
+                    "emit",
+                    "TASK_PROGRESS",
+                    r#"{"n": [1, null]}"#,
+                    "--agent",
+                    "codex"
+                ]
+            )
+            .code,
+            0
+        );
+        assert_eq!(
+            read_lines(&rx, 1),
+            ["[TASK_PROGRESS] (codex) -> {\"n\": [1, null]}"],
+            "{args:?}"
+        );
+        drop(child);
+        reader.join().unwrap();
+    }
+}
+
+/// `main` stops the program's own stdin, stdout and stderr from being inherited, so a
+/// program that `orchestra-rs` starts doesn't hold them, as with Go (see
+/// `docs/rust/PORTING.md`). The started script asks PowerShell to look through its own
+/// handles for one that refers to the file `orchestra-rs` writes its stdout to.
+#[cfg(windows)]
+#[test]
+fn a_started_program_does_not_hold_the_programs_stdout() {
+    const PROBE: &str = r#"
+$source = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class HandleProbe {
+    [DllImport("kernel32.dll")]
+    static extern uint GetFileType(IntPtr handle);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern uint GetFinalPathNameByHandleW(IntPtr handle, StringBuilder path, uint size, uint flags);
+    public static string Find(string name) {
+        var path = new StringBuilder(1024);
+        for (long value = 4; value < 65536; value += 4) {
+            var handle = new IntPtr(value);
+            if (GetFileType(handle) != 1) { continue; } // FILE_TYPE_DISK only
+            path.Clear();
+            uint n = GetFinalPathNameByHandleW(handle, path, 1024, 0);
+            if (n > 0 && n < 1024 && path.ToString().EndsWith(name, StringComparison.OrdinalIgnoreCase)) {
+                return path.ToString();
+            }
+        }
+        return null;
+    }
+}
+'@
+Add-Type -TypeDefinition $source
+$found = [HandleProbe]::Find('orchestra-stdout-probe.txt')
+if ($found) { "holds $found" } else { 'holds nothing' }
+"#;
+    let temp = TempDir::new();
+    fs::write(temp.join("probe.ps1"), PROBE).unwrap();
+    fs::write(
+        temp.join("probe.cmd"),
+        "@powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%~dp0probe.ps1\"\r\n",
+    )
+    .unwrap();
+    let out_path = temp.join("orchestra-stdout-probe.txt");
+    let out = fs::File::create(&out_path).unwrap();
+    let status = Command::new(BIN)
+        .args(["run", "probe.cmd"])
+        .current_dir(temp.path())
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    let printed = fs::read_to_string(&out_path).unwrap();
+    assert_eq!(
+        printed,
+        "[RUN] Running script: probe.cmd...\nholds nothing\n",
+        "exit {:?}, stderr {}",
+        status.status,
+        String::from_utf8_lossy(&status.stderr)
+    );
+}
+
+/// How a raw Windows command line is split into arguments. Go's `os.Args` uses the
+/// rules from before 2008 (inside quotes, `""` is a quote and ends the quoted part);
+/// Rust's `args_os` uses the newer ones (the part stays quoted). They agree unless `""`
+/// appears inside a quoted argument, which programs that quote arguments themselves
+/// (Go, Rust, Python) never write. Each case gives Go's measured task, or, where the
+/// two differ, Rust's measured result with Go's next to it (PORTING.md, pending).
+#[cfg(windows)]
+#[test]
+fn windows_command_lines_split_like_go_except_doubled_quotes_inside_quotes() {
+    use std::os::windows::process::CommandExt as _;
+    let same = [
+        (r#""a\"b""#, r#"a"b"#),
+        (r#"a\\"b c""#, r"a\b c"),
+        (r#""a b\\""#, r"a b\"),
+        (r#""x"y"z""#, "xyz"),
+        (r#"a\\\"b"#, r#"a\"b"#),
+        (r#""a""b""#, r#"a"b"#),
+        ("é\u{65e5}", "é\u{65e5}"),
+    ];
+    for (raw, task) in same {
+        let temp = TempDir::new();
+        let out = Command::new(BIN)
+            .raw_arg(format!("claim {raw}"))
+            .current_dir(temp.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("[OK] Agent 'agent' claimed writer lock for task '{task}'.\n"),
+            "{raw}"
+        );
+    }
+    // Go: one task, `a"b c` and `" x`. Rust: two arguments, so a usage error.
+    for (raw, extra) in [(r#""a"""b c""#, "c"), (r#""""" x"#, "x")] {
+        let temp = TempDir::new();
+        let out = Command::new(BIN)
+            .raw_arg(format!("claim {raw}"))
+            .current_dir(temp.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{raw}");
+        assert!(
+            String::from_utf8(out.stderr)
+                .unwrap()
+                .ends_with(&format!("error: unrecognized arguments: {extra}\n")),
+            "{raw}"
+        );
+    }
+}

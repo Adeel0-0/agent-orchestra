@@ -23,7 +23,7 @@ const UNEXPECTED_END: &str = "unexpected end of JSON input";
 
 /// Checks the syntax as Go's `checkValid` does, and returns Go's message for the first
 /// error, such as `invalid character '}' looking for beginning of object key string`.
-pub(super) fn check_syntax(input: &[u8]) -> Result<(), String> {
+pub(crate) fn check_syntax(input: &[u8]) -> Result<(), String> {
     Scanner { b: input, pos: 0 }.run()
 }
 
@@ -533,7 +533,7 @@ enum Frame {
 /// Go's first read, into `any`: every number must fit in a `float64`. Returns Go's
 /// message for the first that doesn't, such as `json: cannot unmarshal number 1e400 into
 /// Go struct field .a of type float64`.
-pub(super) fn check_numbers(input: &[u8]) -> Result<(), String> {
+pub(crate) fn check_numbers(input: &[u8]) -> Result<(), String> {
     let mut lexer = Lexer::new(input);
     let mut stack: Vec<Frame> = Vec::new();
     while let Some(token) = lexer.next_token() {
