@@ -9,7 +9,7 @@
 //! for the debounce time, the callback gets them sorted, in one call.
 
 mod fnmatch;
-mod gorel;
+pub(crate) mod gorel;
 
 pub use fnmatch::{PatternError, PatternErrorKind, translate};
 
