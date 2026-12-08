@@ -912,8 +912,13 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - Next: owner answers on the pending rows; Rust review; commit/PR only when the owner asks. Writer released by the agent at report time.
 - **Follow-up (2026-12-07):** owner approved the 5 pending PORTING rows (marked "Approved by the owner on 2026-12-07"). Review fixes: recursive-watch row now notes that hitting the Linux inotify limit can leave a root unwatched, unreported (as Go's ignored errors); `every_change_restarts_the_debounce` uses a 2000 ms debounce over 4.5 s of writes; `watch_plan` skips a single file's folder when a recursive root already covers it (tests `a_file_under_a_recursive_root_adds_no_second_watch`, `a_root_and_a_file_below_it_both_work`); fnmatch `Star` is one forward sweep. Breaks re-run and caught: debounce not reset, covered folder registered again, star sweep missing. Checks: fmt OK, clippy (-D warnings, all targets/features, --locked) OK, `cargo test --workspace --locked` 135 + 59 pass, watcher suite 3x 24/24, `git diff --check` OK. Still uncommitted; writer released.
 
-## CI macOS runner label — 2026-12-09
+## CI: macOS builds only — 2026-12-09
 
-- **Why:** on PR #39 (2F) the `CI / Go (macos-latest)` and `CI / Rust (macos-latest)` jobs were cancelled twice after 15 minutes with no runner assigned and no steps run, while `rust-builds.yml` jobs on `macos-15` and `macos-15-intel` passed in the same push. The repository is public, so minutes are not the cause.
-- **Change (owner asked, branch `claude/ci-macos-15` from origin/main `817440a`):** `.github/workflows/ci.yml` uses `macos-15` instead of `macos-latest` in both matrices and in the two Go-version conditions. No code change. Bump the label by hand when a newer macOS should be tested.
-- **Checks:** none locally (workflow-only); the PR's own CI is the test.
+- **Why:** since about 17:40 UTC on 2026-12-08, every `CI / Go` and `CI / Rust` macOS job (`macos-latest`, then `macos-15`) was cancelled after 15 minutes with no runner and no steps. GitHub shows no incident, nothing else on the account uses macOS, and many other projects report the same (actions/runner#4833). Switching the label to `macos-15` did not help.
+- **Owner decision (2026-12-09):** "build for macos but drop the test from now on".
+- **Change (branch `claude/ci-macos-15`, PR #40, from origin/main `817440a`):**
+  - `ci.yml`: Go and Rust test matrices are Windows and Linux only; Go uses `go.mod` (1.22) everywhere. The Linux Go job builds and vets for `darwin/arm64` and `darwin/amd64` (also with `-tags paritytest`). The Linux Rust job runs `cargo clippy -p orchestra-platform --all-targets --features orchestra-platform/parity-tools` for `aarch64-apple-darwin` and `x86_64-apple-darwin` (the app crate needs a macOS C compiler, so it is not cross-checked).
+  - `rust-builds.yml`: each of the six targets also builds the whole workspace in release mode (on real Macs for macOS). The probe still runs there.
+  - Rules (`.claude/rules/agent-orchestra.md`), `README.md`, `docs/rust/README.md`, `docs/rust/PORTING.md`: say macOS is built, not tested.
+- **Checks (Windows, locally):** `GOOS=darwin` build + vet (both tags) for arm64 and amd64 OK; orchestra-platform clippy for `aarch64-apple-darwin` OK (`x86_64-apple-darwin` target not installed here; CI installs it); `git diff --check` OK.
+- **Not covered any more:** macOS-only behaviour (Keychain via `/usr/bin/security`, FSEvents, `flock` and process groups on Darwin, case-insensitive paths) until a Mac runs the tests.

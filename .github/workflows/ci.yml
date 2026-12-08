@@ -1,8 +1,8 @@
 name: CI
 
 # Runs the checks from .claude/rules/agent-orchestra.md on every pull request and on
-# main: Go and Rust on Windows, Linux and macOS; the UI unit tests and build; the
-# browser tests.
+# main: Go and Rust tests on Windows and Linux, macOS build checks from Linux; the UI
+# unit tests and build; the browser tests.
 on:
   pull_request:
   push:
@@ -21,18 +21,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          # Linux and Windows keep the `go 1.22` promise of go.mod honest. Current macOS
-          # refuses Go 1.22 binaries (dyld: "missing LC_UUID load command"), so macOS
-          # uses the current stable Go.
-          go-version-file: ${{ matrix.os != 'macos-15' && 'go.mod' || '' }}
-          go-version: ${{ matrix.os == 'macos-15' && 'stable' || '' }}
+          # Keeps the `go 1.22` promise of go.mod honest.
+          go-version-file: go.mod
       - name: Git identity for tests that create commits
         run: |
           git config --global user.name "Orchestra CI"
@@ -43,13 +40,24 @@ jobs:
         run: go vet -tags paritytest ./...
       - name: go test
         run: go test -count=1 -timeout 20m ./...
+      # macOS tests were dropped on 2026-12-09 (owner): GitHub's hosted macOS runners
+      # kept cancelling jobs before they started. macOS is still built and vetted here,
+      # from Linux, and rust-builds.yml builds on real Macs.
+      - name: Build and vet for macOS (Apple Silicon and Intel)
+        if: runner.os == 'Linux'
+        run: |
+          for arch in arm64 amd64; do
+            GOOS=darwin GOARCH=$arch go build ./...
+            GOOS=darwin GOARCH=$arch go vet ./...
+            GOOS=darwin GOARCH=$arch go vet -tags paritytest ./...
+          done
 
   rust:
     name: Rust (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -57,8 +65,7 @@ jobs:
       # Go builds the Go lock holder that the Rust one is compared with.
       - uses: actions/setup-go@v5
         with:
-          go-version-file: ${{ matrix.os != 'macos-15' && 'go.mod' || '' }}
-          go-version: ${{ matrix.os == 'macos-15' && 'stable' || '' }}
+          go-version-file: go.mod
       - name: Rust toolchain pinned by rust-toolchain.toml
         run: |
           rustup toolchain install
@@ -69,6 +76,15 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: cargo test
         run: cargo test --workspace --locked
+      # The macOS-only Rust code (keys, locks, processes) is checked from Linux. Only
+      # orchestra-platform: the app crate needs a macOS C compiler for SQLite and ring.
+      - name: cargo clippy for macOS (Apple Silicon and Intel)
+        if: runner.os == 'Linux'
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            rustup target add "$target"
+            cargo clippy -p orchestra-platform --all-targets --locked --target "$target" --features orchestra-platform/parity-tools -- -D warnings
+          done
       - name: cargo clippy and test with the parity-tools feature (the key test tool)
         run: |
           cargo clippy --workspace --all-targets --locked --features orchestra-platform/parity-tools -- -D warnings
