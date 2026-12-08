@@ -449,7 +449,14 @@ fn filesystem_change_emits_progress_and_checks_the_coordination_file() {
     let _serial = serial();
     let f = new_repo();
     let mut d = f.daemon(LOCK_HELD);
-    d.config.coordination_file = Some("docs\\coord.md".to_owned());
+    // Windows also checks that a `\` in the setting matches; on Unix `\` is part of a
+    // file name, so Go would read a file literally named `docs\coord.md` there.
+    let coord_setting = if cfg!(windows) {
+        "docs\\coord.md"
+    } else {
+        "docs/coord.md"
+    };
+    d.config.coordination_file = Some(coord_setting.to_owned());
     std::fs::create_dir_all(f.repo.join("docs")).unwrap();
     std::fs::write(
         f.repo.join("docs").join("coord.md"),
