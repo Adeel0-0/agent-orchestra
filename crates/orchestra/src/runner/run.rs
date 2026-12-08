@@ -268,8 +268,8 @@ impl Runner {
         }
         add_cleanup_note(res);
         drop(unwind_guard);
-        // Windows: closing the job ends anything still in it. On Linux and macOS the
-        // group has no `Drop` (clippy's `drop_non_drop`), so it just goes out of scope.
+        // Windows: closing the job ends anything still in it. On Unix `Group` has no
+        // `Drop`, so it simply goes out of scope here.
         #[cfg(windows)]
         drop(group);
     }
