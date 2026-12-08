@@ -5,6 +5,12 @@
 //! commands run in that folder, where cmd.exe looks first, so only the tests that need
 //! a program found through `PATH` change it (in a child process: see `test_child`).
 
+// Most tests here are Windows only; the helpers they share are unused elsewhere.
+#![cfg_attr(
+    not(windows),
+    allow(dead_code, unused_imports, reason = "the shim tests run on Windows")
+)]
+
 use super::super::test_support::{TempDir, env, helper, serial};
 use super::*;
 use crate::test_child::{in_child, path_with};
