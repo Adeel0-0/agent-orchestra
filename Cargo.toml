@@ -10,8 +10,8 @@ publish = false
 
 [workspace.lints.rust]
 # Our own unsafe code may only go in orchestra-platform's Windows modules (owner,
-# 2026-12-03): proctree/windows.rs, process/windows.rs, find/windows.rs and
-# keys/windows.rs allow it.
+# 2026-12-03): proctree/windows.rs, process/windows.rs, find/windows.rs,
+# keys/windows.rs, nofollow/windows.rs and interrupt/windows.rs (2026-12-08) allow it.
 # Every other crate and module denies it, and crates/orchestra forbids it outright.
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

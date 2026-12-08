@@ -19,7 +19,7 @@ fn main() {
     }
     let code = match cli::text_args(std::env::args_os().skip(1)) {
         Ok(args) => {
-            // Not locked for the whole run: other threads (a panic message, later the
+            // Not locked for the whole run: other threads (a panic message, the
             // daemon's) may need to write too.
             let (mut out, mut err) = (io::stdout(), io::stderr());
             let code = cli::run(
@@ -27,8 +27,10 @@ fn main() {
                 &mut Io {
                     out: &mut out,
                     err: &mut err,
-                    // Nothing gives it yet: Ctrl+C ends the program (see PORTING.md).
+                    // Given by Ctrl+C in `listen` and `start` (Windows only for now; on
+                    // Linux and macOS Ctrl+C ends the program, see PORTING.md).
                     stop: StopSignal::new(),
+                    catch_interrupt: true,
                 },
             );
             let _ = out.flush();

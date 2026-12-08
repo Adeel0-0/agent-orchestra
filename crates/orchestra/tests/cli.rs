@@ -293,16 +293,9 @@ fn a_lease_too_large_wraps_as_in_go() {
 }
 
 #[test]
-fn start_checks_the_config_then_waits_for_the_daemon() {
+fn start_checks_the_config_first() {
     let temp = TempDir::new();
     let dir = temp.path();
-    let r = cli(dir, &["start", "--interval", "0x1p-2"]);
-    assert_eq!(r.code, 1, "{r:?}");
-    assert_eq!(r.out, "");
-    assert_eq!(
-        r.err,
-        "orchestra-rs: \"start\" is not available yet; use the Go orchestra\n"
-    );
     fs::write(temp.join("orchestra.json"), r#"{"git": {"#).unwrap();
     let r = cli(dir, &["start"]);
     assert_eq!(r.code, 1);
@@ -450,6 +443,120 @@ fn listen_streams_events() {
         );
         drop(child);
         reader.join().unwrap();
+    }
+}
+
+/// `orchestra-rs` running with its stdout read line by line on another thread.
+struct Running {
+    child: KillOnDrop,
+    lines: mpsc::Receiver<String>,
+    reader: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Running {
+    /// Starts `args` in `dir`; on Windows in its own process group, so a test can send
+    /// it Ctrl+Break without reaching itself.
+    fn spawn(dir: &Path, args: &[&str]) -> Self {
+        let mut cmd = Command::new(BIN);
+        cmd.args(args)
+            .current_dir(dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+            cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
+        }
+        let mut child = KillOnDrop(cmd.spawn().unwrap());
+        let stdout = child.0.stdout.take().unwrap();
+        let (tx, lines) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            lines,
+            reader: Some(reader),
+        }
+    }
+
+    /// Waits up to 10 s for the program to end, then returns its exit code, the rest of
+    /// its stdout and its stderr.
+    fn finish(mut self) -> (Option<i32>, Vec<String>, String) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut status = None;
+        while Instant::now() < deadline {
+            status = self.child.0.try_wait().unwrap();
+            if status.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let Some(status) = status else {
+            return (None, Vec::new(), String::new());
+        };
+        if let Some(reader) = self.reader.take() {
+            reader.join().unwrap();
+        }
+        let rest = self.lines.try_iter().collect();
+        let mut err = String::new();
+        if let Some(mut stderr) = self.child.0.stderr.take() {
+            std::io::Read::read_to_string(&mut stderr, &mut err).unwrap();
+        }
+        (status.code(), rest, err)
+    }
+}
+
+const STARTED: &str = "[ORCHESTRA] Agent Orchestra Conductor started (watching ['.'])...";
+
+/// Go: `cmdStart` runs the daemon, which saves its cursor first, until Ctrl+C. On
+/// Windows, Ctrl+Break (which Go also reads as `os.Interrupt`) stops `start` and
+/// `listen` cleanly: `start` exits with 0 and prints nothing more, `listen` prints
+/// `Stopped.` and exits with 0. Linux and macOS have no handler yet, so there the test
+/// only checks that the daemon runs.
+#[test]
+fn start_and_listen_run_until_interrupted() {
+    let temp = TempDir::new();
+    let dir = temp.path();
+    let cursor = temp.join(".orchestra").join("daemon_cursor.json");
+    let mut start = Running::spawn(dir, &["start", "--interval", "0x1p-2"]);
+    assert_eq!(read_lines(&start.lines, 1), [STARTED]);
+    // The cursor is saved before the first tick.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !cursor.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(fs::read_to_string(&cursor).unwrap(), "{\"offset\": 0}");
+    assert_eq!(start.child.0.try_wait().unwrap(), None, "start ended early");
+    #[cfg(windows)]
+    {
+        let listen = Running::spawn(dir, &["listen"]);
+        assert_eq!(
+            read_lines(&listen.lines, 1),
+            ["[LISTEN] Listening to Agent Orchestra event bus (Ctrl+C to stop)..."]
+        );
+        // As in Go, the handler is installed just after that line; give it time.
+        std::thread::sleep(Duration::from_millis(500));
+        for (running, want) in [(start, &[][..]), (listen, &["", "Stopped."][..])] {
+            let group = running.child.0.id();
+            orchestra_platform::interrupt::send_ctrl_break(group).unwrap();
+            let (code, rest, err) = running.finish();
+            assert_eq!(code, Some(0), "{err}");
+            assert_eq!(rest, want);
+            assert_eq!(err, "");
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = start.child.0.kill();
+        let _ = start.finish();
     }
 }
 

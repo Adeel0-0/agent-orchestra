@@ -19,6 +19,7 @@ fn run_args(args: &[&str]) -> Outcome {
             out: &mut out,
             err: &mut err,
             stop: StopSignal::new(),
+            catch_interrupt: false,
         },
     );
     Outcome {

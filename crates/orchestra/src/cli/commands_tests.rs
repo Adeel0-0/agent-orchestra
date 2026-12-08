@@ -2,6 +2,7 @@
 //! on Windows (amd64). The commands are tested by running the binary (`tests/cli.rs`).
 
 use super::*;
+use crate::core::bus::StopSignal;
 
 /// Go: `time.Duration(f * float64(time.Second))`, measured, as `time.After` uses it.
 #[test]
@@ -85,4 +86,101 @@ fn exit_codes_keep_the_low_32_bits() {
     );
     assert_eq!(exit_code(4_294_967_295), -1);
     assert_eq!(exit_code(0x1_0000_0102), 0x102);
+}
+
+/// A fresh folder under the system's temporary folder, removed at the end.
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("orchestra-cli-unit-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn text(&self) -> String {
+        self.0.to_str().unwrap().to_owned()
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn start_in(cfg: &Config, stop: StopSignal) -> (i32, String, String) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = start_daemon(
+        cfg,
+        Duration::from_secs(60),
+        &mut Io {
+            out: &mut out,
+            err: &mut err,
+            stop,
+            catch_interrupt: false,
+        },
+    );
+    (
+        code,
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
+/// Go: `cmdStart` after the configuration: `daemon.New`, the started line, then
+/// `d.Start` until the context ends, then 0 with nothing more printed. A stop given
+/// before the call still lets the first tick happen, and `Start` saves the cursor.
+#[test]
+fn start_runs_the_daemon_until_stopped() {
+    let temp = TempDir::new("start");
+    let cfg = Config {
+        workspace_root: temp.text(),
+        watch_paths: Some(vec![".".to_owned(), "src's".to_owned()]),
+        ..Config::default()
+    };
+    let stop = StopSignal::new();
+    stop.stop();
+    let (code, out, err) = start_in(&cfg, stop);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        out,
+        "[ORCHESTRA] Agent Orchestra Conductor started (watching ['.', 'src\\'s'])...\n"
+    );
+    assert_eq!(err, "");
+    let cursor = fs::read_to_string(temp.0.join(".orchestra").join("daemon_cursor.json")).unwrap();
+    assert_eq!(cursor, "{\"offset\": 0}");
+
+    // Go's pyList(nil) is [].
+    let cfg = Config {
+        watch_paths: None,
+        ..cfg
+    };
+    let stop = StopSignal::new();
+    stop.stop();
+    let (code, out, _) = start_in(&cfg, stop);
+    assert_eq!(code, 0);
+    assert_eq!(
+        out,
+        "[ORCHESTRA] Agent Orchestra Conductor started (watching [])...\n"
+    );
+}
+
+/// Go: `[FAILED] <err>` and 1 when `daemon.New` fails, before the started line.
+#[test]
+fn start_reports_a_daemon_that_cannot_open() {
+    let temp = TempDir::new("start-fail");
+    fs::write(temp.0.join("file"), "").unwrap();
+    let cfg = Config {
+        workspace_root: temp.text(),
+        orchestra_dir: "file/sub".to_owned(),
+        ..Config::default()
+    };
+    let (code, out, err) = start_in(&cfg, StopSignal::new());
+    assert_eq!(code, 1);
+    assert_eq!(out, "");
+    assert!(err.starts_with("[FAILED] mkdir "), "{err}");
+    assert!(err.ends_with('\n'), "{err}");
 }

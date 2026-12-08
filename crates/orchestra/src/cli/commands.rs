@@ -8,13 +8,13 @@ use std::time::Duration;
 use orchestra_platform::gopath::{self, Style};
 
 use super::Io;
-use super::args::{Parsed, go_float_to_int};
-use super::coord;
+use super::args::{Parsed, go_float_to_int, py_list};
 use super::usage::{Action, Command};
 use crate::core::bus::{EventBus, LockManager};
 use crate::core::config::{self, Config, PathError, is_not_exist, json};
 use crate::core::model::{self, Map};
 use crate::core::pyjson;
+use crate::daemon::{self, Daemon};
 use crate::gojson;
 use crate::runner::{Options, Runner};
 
@@ -100,8 +100,8 @@ fn cmd_status(p: &Parsed, io: &mut Io<'_>) -> i32 {
     let Some(cfg) = load_config(io) else {
         return 1;
     };
-    let st = match coord::status(&cfg) {
-        Ok(st) => st,
+    let st = match Daemon::new(cfg) {
+        Ok(d) => d.get_status(),
         Err(err) => {
             sayln!(io.err, "[FAILED] {err}");
             return 1;
@@ -156,7 +156,7 @@ fn cmd_claim(p: &Parsed, io: &mut Io<'_>) -> i32 {
     let (task, agent) = (&p.positional[0], p.str("agent"));
     // Go: int(p.num("lease")), with Go's conversion of a float too large for an int.
     let lease = go_float_to_int(p.num("lease"));
-    match coord::claim(
+    match daemon::claim(
         &locks,
         &bus,
         task,
@@ -198,7 +198,7 @@ fn cmd_release(p: &Parsed, io: &mut Io<'_>) -> i32 {
         return 1;
     };
     let agent = p.str("agent");
-    let res = match coord::release(
+    let res = match daemon::release(
         &locks,
         &bus,
         agent,
@@ -298,6 +298,7 @@ fn cmd_listen(p: &Parsed, io: &mut Io<'_>) -> i32 {
         io.out,
         "[LISTEN] Listening to Agent Orchestra event bus (Ctrl+C to stop)..."
     );
+    stop_on_interrupt(io);
     let out = &mut *io.out;
     let streamed = bus.stream(&io.stop, LISTEN_POLL, p.flag("all"), |evt| {
         // Go ignores the encoder's error and then prints nothing for the payload.
@@ -370,13 +371,43 @@ fn cmd_start(p: &Parsed, io: &mut Io<'_>) -> i32 {
 /// `[FAILED] <err>` and 1 if that fails, then
 /// `[ORCHESTRA] Agent Orchestra Conductor started (watching <py_list(watch_paths)>)...`
 /// on `io.out`, then `d.Start(ctx, interval)`, with `[FAILED] <err>` and 1 if it fails,
-/// else 0).
-///
-/// Not wired yet: the daemon is being ported separately. Until then this says so and
-/// returns [`NOT_PORTED_EXIT`].
+/// else 0 with nothing more printed).
 pub fn start_daemon(cfg: &Config, interval: Duration, io: &mut Io<'_>) -> i32 {
-    let _ = (cfg, interval);
-    not_ported("start", io)
+    let mut d = match Daemon::new(cfg.clone()) {
+        Ok(d) => d,
+        Err(err) => {
+            sayln!(io.err, "[FAILED] {err}");
+            return 1;
+        }
+    };
+    sayln!(
+        io.out,
+        "[ORCHESTRA] Agent Orchestra Conductor started (watching {})...",
+        py_list(cfg.watch_paths.as_deref().unwrap_or_default())
+    );
+    stop_on_interrupt(io);
+    if let Err(err) = d.start(&io.stop, interval) {
+        sayln!(io.err, "[FAILED] {err}");
+        return 1;
+    }
+    0
+}
+
+/// Makes Ctrl+C and Ctrl+Break give `io.stop` from now on, when `io.catch_interrupt` is
+/// set (Go: `signal.NotifyContext(ctx, os.Interrupt)` in `listen` and `start`). Only
+/// Windows has a handler yet; see `docs/rust/PORTING.md`. If it can't be installed, a
+/// warning goes to `io.err` and Ctrl+C ends the program as before.
+fn stop_on_interrupt(io: &mut Io<'_>) {
+    if !io.catch_interrupt {
+        return;
+    }
+    let stop = io.stop.clone();
+    if let Err(err) = orchestra_platform::interrupt::on_interrupt(move || stop.stop()) {
+        sayln!(
+            io.err,
+            "orchestra-rs: warning: Ctrl+C will end the program at once: {err}"
+        );
+    }
 }
 
 fn cmd_init(p: &Parsed, io: &mut Io<'_>) -> i32 {
