@@ -3,7 +3,8 @@
 //! On Windows, [`on_interrupt`] installs a console control handler, so Ctrl+C and
 //! Ctrl+Break run a callback instead of ending the program, as Go's `os.Interrupt`
 //! covers both. Linux and macOS have no handler yet (owner: later); there the
-//! callback is never called and Ctrl+C ends the program.
+//! callback is never called and Ctrl+C ends the program, which is why `orchestra-rs
+//! start` is turned off there for now.
 
 #[cfg(windows)]
 mod windows;
@@ -11,6 +12,7 @@ mod windows;
 use std::io;
 
 #[cfg(windows)]
+#[doc(hidden)]
 pub use windows::send_ctrl_break;
 
 /// Calls `f` on each Ctrl+C or Ctrl+Break from now on, instead of ending the program

@@ -360,7 +360,15 @@ pub fn interval(seconds: f64) -> Duration {
     u64::try_from(nanos).map_or(Duration::ZERO, Duration::from_nanos)
 }
 
+/// Whether `start` runs here. Off on Linux and macOS until they have a Ctrl+C handler:
+/// without one, Ctrl+C would end the daemon at once and leave its writer lock held until
+/// the lease ends (owner, 2026-12-08; see `docs/rust/PORTING.md`).
+const START_AVAILABLE: bool = cfg!(windows);
+
 fn cmd_start(p: &Parsed, io: &mut Io<'_>) -> i32 {
+    if !START_AVAILABLE {
+        return not_ported("start", io);
+    }
     let Some(cfg) = load_config(io) else {
         return 1;
     };

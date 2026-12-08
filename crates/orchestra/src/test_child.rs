@@ -36,7 +36,8 @@ pub(crate) fn in_child(test: &str, dir: &Path, path: OsString) -> Option<PathBuf
     None
 }
 
-/// `dir` in front of this process's `PATH`.
+/// `dir` in front of this process's `PATH` (only Windows tests use it).
+#[cfg(windows)]
 pub(crate) fn path_with(dir: &Path) -> OsString {
     let mut dirs = vec![dir.to_path_buf()];
     if let Some(path) = std::env::var_os("PATH") {

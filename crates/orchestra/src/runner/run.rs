@@ -268,7 +268,10 @@ impl Runner {
         }
         add_cleanup_note(res);
         drop(unwind_guard);
-        drop(group); // Windows: closing the job ends anything still in it
+        // Windows: closing the job ends anything still in it. On Linux and macOS the
+        // group has no `Drop` (clippy's `drop_non_drop`), so it just goes out of scope.
+        #[cfg(windows)]
+        drop(group);
     }
 
     /// Fills in the result of a command that exited (the end of Go's `Run`).

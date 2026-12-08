@@ -38,6 +38,10 @@ unsafe extern "system" fn handler(ctrl_type: u32) -> BOOL {
 }
 
 pub(super) fn on_interrupt(f: Callback) -> io::Result<()> {
+    // The callback is stored before the handler is installed, so the handler never
+    // sees it unset. The cost: if `SetConsoleCtrlHandler` fails below, `CALLBACK` stays
+    // set, so the install can't be retried; a second call reports "already installed".
+    // The program installs it once per run and only warns on failure, so that is fine.
     CALLBACK
         .set(f)
         .map_err(|_| io::Error::other("an interrupt handler is already installed"))?;
@@ -53,14 +57,25 @@ pub(super) fn on_interrupt(f: Callback) -> io::Result<()> {
 
 /// Sends Ctrl+Break to the process group `group` (a process started with
 /// `CREATE_NEW_PROCESS_GROUP`; its id is the group id) on this process's console, as
-/// pressing Ctrl+Break would. Used by tests to stop `orchestra-rs` the way a user does.
+/// pressing Ctrl+Break would. Only for tests, to stop `orchestra-rs` the way a user
+/// does. Group 0 means every process on the console, the caller and its test runner
+/// included, so it is refused.
 ///
 /// # Errors
 ///
-/// The system's error, for example when this process has no console.
+/// `InvalidInput` for group 0, else the system's error, for example when this process
+/// has no console.
+#[doc(hidden)]
 pub fn send_ctrl_break(group: u32) -> io::Result<()> {
+    if group == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "group 0 would reach every process on the console",
+        ));
+    }
     // SAFETY: the call takes two integers and no pointers, so it can't touch memory.
-    // An unknown group fails or reaches no process.
+    // `group` is not 0 (which would mean every process on the console, refused above);
+    // an unknown group fails or reaches no process.
     if unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, group) } == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -80,5 +95,12 @@ mod tests {
             // CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT
             assert_eq!(handle(other), 0, "{other}");
         }
+    }
+
+    /// Group 0 is every process on the console, this test runner included.
+    #[test]
+    fn ctrl_break_to_group_0_is_refused() {
+        let err = send_ctrl_break(0).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     }
 }

@@ -10,6 +10,7 @@
 //! read fails. Other members are skipped unchecked. An error or no offset means "start
 //! at the end of the log".
 
+use crate::core::model::go_float_to_int;
 use crate::gojson::{self, Value};
 
 /// The offset saved in `path`, or `None` when the file is missing or unusable.
@@ -60,7 +61,7 @@ pub(super) fn parse(data: &[u8]) -> Option<i64> {
     if failed {
         return None;
     }
-    offset.map(go_int64)
+    offset.map(go_float_to_int)
 }
 
 /// Walks text that already passed [`gojson::check_syntax`].
@@ -144,16 +145,4 @@ fn equal_fold(name: &str, field: &str) -> bool {
                 || (f == 's' && c == '\u{17f}')
                 || (f == 'k' && c == '\u{212a}')
         })
-}
-
-/// Go's `int64(f)`. Out of range, the result depends on the processor, as in Go: on
-/// x86 (`CVTTSD2SQ`) it is the minimum `int64`; on ARM (`FCVTZS`) it saturates, as
-/// Rust's `as` does.
-fn go_int64(f: f64) -> i64 {
-    /// 2^63.
-    const LIMIT: f64 = 9_223_372_036_854_775_808.0;
-    if cfg!(any(target_arch = "x86_64", target_arch = "x86")) && !(-LIMIT..LIMIT).contains(&f) {
-        return i64::MIN;
-    }
-    f as i64
 }

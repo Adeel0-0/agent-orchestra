@@ -3,8 +3,9 @@
 //! The parser, the dispatch, the usage text and the messages are Go's, quirks included;
 //! see [`args`]. The coordination commands (`init`, `status`, `claim`, `release`,
 //! `emit`, `listen`, `run`, `start`, `version`) are ported; `status`, `claim`,
-//! `release` and `start` call [`crate::daemon`]. Every other Go command parses exactly
-//! as in Go, then reports that it isn't available yet.
+//! `release` and `start` call [`crate::daemon`] (`start` on Windows only for now).
+//! Every other Go command parses exactly as in Go, then reports that it isn't available
+//! yet.
 //!
 //! Exit codes are Go's: 0 success, 1 refused or failed, 2 usage error.
 

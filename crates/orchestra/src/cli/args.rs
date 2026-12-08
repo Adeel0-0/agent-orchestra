@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+pub use crate::core::model::go_float_to_int;
 use crate::core::model::{ParseFloatError, parse_go_float};
 
 /// What a flag holds (Go: `flagSpec.Kind`).
@@ -237,20 +238,6 @@ pub fn atoi(text: &str) -> Option<i64> {
     // Rust's `i64::from_str` accepts exactly this, measured against Go 1.27.2 in the
     // tests.
     text.parse().ok()
-}
-
-/// Go's `int(f)` for a `float64` on this processor, which Go leaves to the hardware
-/// when `f` doesn't fit: x86-64 (`CVTTSD2SQ`) gives `i64::MIN` for NaN and anything
-/// outside the range, ARM64 (`FCVTZS`) saturates and gives 0 for NaN, as Rust's `as`
-/// does. In range, both drop the fraction.
-pub fn go_float_to_int(f: f64) -> i64 {
-    /// 2^63, the first `f64` past `i64::MAX`.
-    const LIMIT: f64 = 9_223_372_036_854_775_808.0;
-    if cfg!(target_arch = "x86_64") && !(-LIMIT..LIMIT).contains(&f) {
-        return i64::MIN;
-    }
-    // In range on x86-64, or ARM64's saturating conversion.
-    f as i64
 }
 
 /// Formats a list like Python's repr without brackets: `'a', 'b'` (Go: `quotedList`).

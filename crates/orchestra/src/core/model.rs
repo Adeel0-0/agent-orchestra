@@ -16,6 +16,24 @@ use crate::gojson::{self, DecodeError, Value};
 mod gofloat;
 pub use gofloat::{ParseFloatError, parse_go_float};
 
+/// Go's `int64(f)` (and `int(f)` on 64-bit systems), which Go leaves to the hardware
+/// when `f` doesn't fit. Measured with Go 1.27.2: on x86-64 (`CVTTSD2SQ`) NaN and
+/// anything outside the range give `i64::MIN`; on ARM64 (`FCVTZS`) the result
+/// saturates and NaN gives 0, as Rust's `as` does. In range, both drop the fraction.
+///
+/// 32-bit x86 (GOARCH=386) differs again: Go converts in software there, so `int64(1e300)`
+/// is 0 and `int64(9.3e18)` wraps to -9146744073709551616 (measured). Neither Go
+/// nor this port is built for it, so this follows the `as` rule there.
+pub fn go_float_to_int(f: f64) -> i64 {
+    /// 2^63, the first `f64` past `i64::MAX`.
+    const LIMIT: f64 = 9_223_372_036_854_775_808.0;
+    if cfg!(target_arch = "x86_64") && !(-LIMIT..LIMIT).contains(&f) {
+        return i64::MIN;
+    }
+    // In range on x86-64, or ARM64's saturating conversion.
+    f as i64
+}
+
 /// A JSON object, as Go's `map[string]any`: keys sorted, numbers `f64`.
 pub type Map = BTreeMap<String, Value>;
 

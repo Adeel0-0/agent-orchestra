@@ -5,11 +5,16 @@
 //! commands run in that folder, where cmd.exe looks first, so only the tests that need
 //! a program found through `PATH` change it (in a child process: see `test_child`).
 
-use super::super::test_support::{TempDir, env, helper, serial};
+#[cfg(windows)]
+use super::super::test_support::TempDir;
+use super::super::test_support::{env, helper, serial};
 use super::*;
+#[cfg(windows)]
 use crate::test_child::{in_child, path_with};
+#[cfg(windows)]
 use std::path::Path;
 
+#[cfg(windows)]
 /// Go: `shimDir`. tool.cmd and tool.bat record that they ran and echo their arguments;
 /// mk.cmd creates a marker. An injected "&mk" in an argument to tool.cmd would run it.
 fn shim_dir(dir: &Path) {
@@ -23,6 +28,7 @@ fn shim_dir(dir: &Path) {
     }
 }
 
+#[cfg(windows)]
 /// Go: `assertRefusedWithoutStarting`.
 fn assert_refused_without_starting(dir: &Path, name: &str, res: &RunResult) {
     assert!(
@@ -44,6 +50,7 @@ fn assert_refused_without_starting(dir: &Path, name: &str, res: &RunResult) {
     }
 }
 
+#[cfg(windows)]
 fn text(path: &Path) -> String {
     path.to_str().unwrap().to_owned()
 }
