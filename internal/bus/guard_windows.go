@@ -41,6 +41,22 @@ func lockGuardFile(f *os.File) (func() error, error) {
 	}
 }
 
+// TryLockFile takes an exclusive lock on byte 0 (length 1) of f without
+// waiting, held until f is closed. It returns ErrFileLocked if another handle
+// holds it. Windows drops the lock if the holder dies.
+func TryLockFile(f *os.File) error {
+	err := windows.LockFileEx(windows.Handle(f.Fd()),
+		windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, new(windows.Overlapped))
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, windows.ERROR_LOCK_VIOLATION) || errors.Is(err, windows.ERROR_IO_PENDING):
+		return ErrFileLocked
+	default:
+		return fmt.Errorf("locking %s: %w", f.Name(), err)
+	}
+}
+
 // isSharingViolation reports whether err is the brief refusal Windows gives
 // when another process has the file open while we rename or delete it.
 func isSharingViolation(err error) bool {

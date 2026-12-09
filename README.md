@@ -141,9 +141,11 @@ orchestra listen
 ```bash
 orchestra start --interval 2.0
 ```
+Only one daemon runs per workspace: it holds an OS lock on `.orchestra/daemon.lock` while it runs (freed when it stops or dies), and a second `orchestra start` on the same workspace fails at once with `[FAILED] Another Orchestra daemon is already running in this workspace.` The lock needs a filesystem with working file locks; on one without them (some network shares), two daemons may not be kept apart.
+
 The daemon:
 1. Watches the configured paths for changes.
-2. Reads new `HANDOFF_REQUEST` events, resuming from `.orchestra/daemon_cursor.json` after a restart. On its first start it skips existing history.
+2. Reads new `HANDOFF_REQUEST` events, resuming from `.orchestra/daemon_cursor.json` after a restart. On its first start it skips existing history. A cursor that is unreadable, not a regular file, larger than 64 KiB, negative or past the end of the log counts as missing. If the log shrinks while the daemon runs (truncated or rotated), it resumes at the new end instead of replaying old handoffs.
 3. Runs the pipeline once per approved handoff, holding the writer lock as `orchestra` so no agent starts editing mid-pipeline. A dirty tree with no handoff is only reported.
 4. Commits on `main_branch` when verification passes. With `auto_push` it then fetches, rebases, pushes and moves each `sync_branches` entry forward on the remote (`git push origin main:<branch>`, no checkout). The first failing step stops the sync: a failed rebase is aborted, `GIT_SYNC_FAILED` names the step, and the state goes to `ERROR` until the next writer claims. With `auto_push`, a `remote`, `main_branch` or `sync_branches` value that is empty or starts with `-`, `+` or `:` (git would read it as an option, a force-push or a delete) stops the sync before anything is committed, with `GIT_SYNC_FAILED` step `config`.
 

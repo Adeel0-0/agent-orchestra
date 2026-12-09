@@ -4,7 +4,8 @@ Generated from `main` at `4a3bdd7`. The 3 Go tests added by the Job Object fix (
 the 1 added by the `.cmd` guard fix (#24) and the 10 added by the transcript and keyring
 hardening (#29) were added by hand; the Go reference is now `e7498f6`. The 16 added by the
 `Run` cmd guard and git option-name fix (runner, gitsync, app and daemon, 2026-12-07) were also added
-by hand and are not in the counts below. Each Go test needs a Rust test
+by hand and are not in the counts below. So were the 13 added by the daemon lock, cursor and temp-file fix
+(daemon and bus, 2026-12-08). Each Go test needs a Rust test
 that checks the same behavior, or a reason, approved by the owner, why it doesn't.
 Write the Rust test before the Rust code, and put its name in the **Rust test** column.
 
@@ -168,6 +169,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestReadFromLeavesHalfWrittenLineForNextRead` |  | pass | `core::bus::tests::read_from_leaves_half_written_line_for_next_read` |
 | `TestSameAgentRefreshesLeaseAndForceOverrides` |  | pass | `core::bus::lock::tests::same_agent_refreshes_lease_and_force_overrides` |
 | `TestSingleWriterRules` |  | pass | `core::bus::lock::tests::single_writer_rules` |
+| `TestTryLockFileRefusesASecondHolderUntilTheFirstCloses` |  | pass | |
 
 ## `internal/chat`
 
@@ -233,6 +235,18 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestShippableHandoffRunsPipelineOnceUnderDaemonLock` |  | pass | `daemon::tests::shippable_handoff_runs_pipeline_once_under_daemon_lock` (helpers `helper_verify_lock_held` and `helper_verify_fails` play Go's `TestMain` modes; extras for `Start`, which has no Go test: `start_reports_watched_changes_until_stopped`, `start_waits_for_the_configured_debounce`, `detail_tests::debounce_converts_like_go`) |
 | `TestSuccessfulHandoffPushesMainAndFastForwardsSyncBranch` |  | pass | `daemon::tests::gitsync_tests::successful_handoff_pushes_main_and_fast_forwards_sync_branch` |
 | `TestWrongBranchCheckedOutCommitsNothing` |  | pass | `daemon::tests::gitsync_tests::wrong_branch_checked_out_commits_nothing` |
+| `TestLogThatShrinksWhileRunningDoesNotReplayOldHandoffs` |  | pass | |
+| `TestBadCursorStartsAtTheEndOfTheLog` | 12 | pass | |
+| `TestCursorSymlinkStartsAtTheEnd` |  | skip (symlink privilege) | |
+| `TestCursorThatIsNotASmallRegularFileStartsAtTheEnd` |  | pass | |
+| `TestCursorTempFileDoesNotFollowADanglingSymlink` |  | skip (symlink privilege) | |
+| `TestCursorTempFileDoesNotFollowASymlink` |  | skip (symlink privilege) | |
+| `TestCursorTempFileDoesNotWriteThroughAHardLink` |  | pass | |
+| `TestDaemonBuiltWhileAnotherRanReloadsTheCursor` |  | pass | |
+| `TestDaemonLockIsFreedWhenTheHolderDies` |  | pass | |
+| `TestGoodCursorQuirksAreKept` |  | pass | |
+| `TestSecondDaemonOnTheSameWorkspaceIsRefused` |  | pass | |
+| `TestTickDoesNotTakeTheDaemonLock` |  | pass | |
 
 ## `internal/gitsync`
 
