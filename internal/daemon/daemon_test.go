@@ -29,6 +29,8 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	case "verify-fails":
 		os.Exit(1)
+	case "hold-daemon-lock":
+		holdDaemonLockHelper()
 	}
 	os.Exit(m.Run())
 }

@@ -18,6 +18,9 @@ const (
 	sharingRetryInterval = 50 * time.Millisecond
 )
 
+// ErrFileLocked is TryLockFile's answer when another holder has the lock.
+var ErrFileLocked = errors.New("file is locked by another process")
+
 // LockManager is the lease-based single-writer lock in <orchestra_dir>/writer.lock.
 // Every read-decide-write happens while holding an OS lock on writer.lock.guard,
 // so two agents (in Go or Python) can never both see "unlocked" and both claim it.
@@ -167,6 +170,9 @@ func (m *LockManager) write(v any) (bool, error) {
 	}
 	return true, nil
 }
+
+// RetrySharing is retrySharing for other packages (the daemon's cursor file).
+func RetrySharing(op func() error) error { return retrySharing(op) }
 
 // retrySharing retries an operation that Windows can briefly refuse while another
 // process has the file open. Other errors, and every error elsewhere, return at once.

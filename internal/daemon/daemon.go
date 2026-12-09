@@ -6,7 +6,10 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,6 +26,9 @@ import (
 )
 
 const orchestraAgent = "orchestra"
+
+// ErrDaemonRunning means another daemon holds .orchestra/daemon.lock.
+var ErrDaemonRunning = errors.New("Another Orchestra daemon is already running in this workspace.")
 
 // Daemon holds one workspace's state machine.
 type Daemon struct {
@@ -68,26 +74,90 @@ func New(cfg config.Config) (*Daemon, error) {
 
 // loadCursor resumes where the last daemon stopped. A first run starts at the
 // end of the log, so old handoffs are never replayed.
+// A cursor that is not a regular file, is larger than maxCursorBytes, or does
+// not hold a usable offset counts as missing.
 func (d *Daemon) loadCursor() int64 {
-	data, err := os.ReadFile(d.cursorFile)
-	if err == nil {
+	data, ok := readCursorFile(d.cursorFile)
+	if ok {
 		var c struct {
 			Offset *float64 `json:"offset"`
 		}
 		if json.Unmarshal(data, &c) == nil && c.Offset != nil {
-			return int64(*c.Offset)
+			if off, ok := cursorOffset(*c.Offset, d.Bus.EndOffset()); ok {
+				return off
+			}
 		}
 	}
 	return d.Bus.EndOffset()
 }
 
-// SaveCursor writes daemon_cursor.json through a temp file.
+// maxCursorBytes caps the cursor read; the daemon writes about 20 bytes.
+const maxCursorBytes = 64 << 10
+
+// readCursorFile reads path only if it is a regular file (not a link, folder or
+// device) of at most maxCursorBytes.
+func readCursorFile(path string) ([]byte, bool) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxCursorBytes+1))
+	if err != nil || len(data) > maxCursorBytes {
+		return nil, false
+	}
+	return data, true
+}
+
+// cursorOffset turns a saved offset into a byte offset, truncating a fraction as
+// before. A negative offset, or one past the end of the log, is not usable: the
+// first fails every read (or tries to allocate the whole gap), and the second
+// makes ReadFrom restart at 0 and replay every old handoff. The float is checked
+// before the conversion, whose result is undefined out of range.
+func cursorOffset(f float64, end int64) (int64, bool) {
+	if !(f > -1<<63 && f < 1<<63) {
+		return 0, false
+	}
+	off := int64(f)
+	if off < 0 || off > end {
+		return 0, false
+	}
+	return off, true
+}
+
+// SaveCursor writes daemon_cursor.json through a temp file. Windows sharing
+// refusals are retried briefly; any other failure is returned (and stops Start).
 func (d *Daemon) SaveCursor() error {
 	tmp := strings.TrimSuffix(d.cursorFile, ".json") + ".tmp"
-	if err := os.WriteFile(tmp, []byte(fmt.Sprintf(`{"offset": %d}`, d.cursor)), 0o644); err != nil {
+	if err := writeNewFile(tmp, []byte(fmt.Sprintf(`{"offset": %d}`, d.cursor))); err != nil {
 		return err
 	}
-	return os.Rename(tmp, d.cursorFile)
+	return bus.RetrySharing(func() error { return os.Rename(tmp, d.cursorFile) })
+}
+
+// writeNewFile writes data to a file created fresh at path. Whatever is at path
+// is removed first (a planted symlink, junction or hard link goes, not its
+// target), and the exclusive create refuses anything planted again in between
+// instead of following it.
+func writeNewFile(path string, data []byte) error {
+	err := bus.RetrySharing(func() error { return os.Remove(path) })
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, writeErr := f.Write(data)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
 }
 
 // GitInfo is the "git" block of the status report.
@@ -119,6 +189,14 @@ func (d *Daemon) GetStatus() Status {
 
 // Tick consumes new events (a handoff may run the pipeline), then refreshes the state.
 func (d *Daemon) Tick() (Status, error) {
+	// A log that shrank (truncated or rotated) would make ReadFrom restart at 0
+	// and replay every old handoff; resume at its new end instead.
+	if end := d.Bus.EndOffset(); d.cursor > end {
+		d.cursor = end
+		if err := d.SaveCursor(); err != nil {
+			return Status{}, err
+		}
+	}
 	events, next, err := d.Bus.ReadFrom(d.cursor)
 	if err != nil {
 		return Status{}, err
@@ -390,7 +468,19 @@ func lockOrNil(lock map[string]any) any {
 
 // Start saves the cursor (so handoffs sent while the daemon is down run on
 // restart), starts the watcher, and ticks every interval until ctx is done.
+//
+// Only one daemon runs per workspace: Start holds an OS lock on
+// .orchestra/daemon.lock while it runs, and a second Start fails with
+// ErrDaemonRunning before any tick. The OS frees the lock if the process dies.
+// Tick on its own does not take it. Once locked, Start reloads the cursor.
 func (d *Daemon) Start(ctx context.Context, interval time.Duration) error {
+	lockFile, err := d.lockDaemon()
+	if err != nil {
+		return err
+	}
+	defer lockFile.Close() // closing the file releases the lock; the file stays
+	// Another daemon may have moved the cursor since New read it.
+	d.cursor = d.loadCursor()
 	if err := d.SaveCursor(); err != nil {
 		return err
 	}
@@ -410,6 +500,22 @@ func (d *Daemon) Start(ctx context.Context, interval time.Duration) error {
 		case <-time.After(interval):
 		}
 	}
+}
+
+// lockDaemon opens .orchestra/daemon.lock and takes its OS lock without waiting.
+func (d *Daemon) lockDaemon() (*os.File, error) {
+	f, err := os.OpenFile(filepath.Join(d.Dir, "daemon.lock"), os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := bus.TryLockFile(f); err != nil {
+		f.Close()
+		if errors.Is(err, bus.ErrFileLocked) {
+			return nil, ErrDaemonRunning
+		}
+		return nil, err
+	}
+	return f, nil
 }
 
 // Claim acquires the writer lock for an agent and emits AGENT_CLAIM (what `orchestra claim` does).
