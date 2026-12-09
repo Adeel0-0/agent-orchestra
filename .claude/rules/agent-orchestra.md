@@ -88,7 +88,10 @@ repository; `CHECKPOINT.md` records its decisions and the current step.
   holder for the lock tests, and `PARITY_REFERENCE`/`PARITY_CANDIDATE` once a Rust
   program exists. Report skipped tests by name. Checking that code
   compiles for another OS isn't enough: lock, process, key and path tests must run on
-  the real OS (CI covers Windows, Linux and macOS).
+  the real OS (CI covers Windows and Linux). macOS tests were dropped from CI by the
+  owner on 2026-12-09 because GitHub's hosted macOS runners kept cancelling jobs before
+  they started: CI only builds and checks macOS (cross-checks from Linux, and real-Mac
+  builds in `rust-builds.yml`). macOS-only behaviour is untested until a Mac runs it.
 - **Tests:** write each test before its Rust code, linked to the Go test it matches.
   Never weaken a test or a comparison scenario to make Rust pass. Add a deliberately
   broken build for each new kind of mistake, and make sure the tests catch it.

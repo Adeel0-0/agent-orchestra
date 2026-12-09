@@ -52,6 +52,10 @@ jobs:
           rustc -vV
       - name: Build the probe
         run: cargo build --locked --release --example build_probe --target "${{ matrix.target }}"
+      # The whole workspace too (the libraries and the orchestra-rs program), so every
+      # target, macOS included, is known to build. No tests run here.
+      - name: Build the workspace
+        run: cargo build --locked --release --workspace --target "${{ matrix.target }}"
       - name: Run the probe (SQLite, then one HTTPS request)
         run: |
           probe="target/${{ matrix.target }}/release/examples/build_probe"

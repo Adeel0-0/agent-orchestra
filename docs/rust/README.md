@@ -26,7 +26,7 @@ had none, 3 tests from the Job Object fix, 1 from the `.cmd` guard fix and 10 fr
 transcript and keyring hardening. It also lists **40 table cases** run with `t.Run`.
 
 - **Before Rust code:** fill in the **Rust test** column for that code's Go tests.
-- **Platform-specific tests:** 7 only run on Linux or macOS, and CI runs them there. 6
+- **Platform-specific tests:** 7 only run on Linux or macOS. CI runs them on Linux; macOS tests left CI on 2026-12-09. 6
   were skipped on Windows: the five symlink tests need a permission Windows doesn't give
   by default. `TestSamePathTreatsShortAndLongWindowsNamesAsOne` is Windows-only and skips
   itself when short (8.3) names are off, so check that CI's Windows job really runs it.
@@ -46,7 +46,7 @@ The Rust workspace is at the repository root: `Cargo.toml`, `Cargo.lock`,
 `rust-toolchain.toml` (Rust 1.100.1), `crates/orchestra` and `crates/orchestra-platform`.
 The two OS locks are in `crates/orchestra-platform/src/lock.rs`. They use the standard
 library with no new crates and no `unsafe` code. [PORTING.md](PORTING.md) lists the
-approved differences. CI runs the Rust checks on Windows, Linux and macOS, compares the Go
+approved differences. CI runs the Rust checks on Windows and Linux (macOS until 2026-12-09), compares the Go
 and Rust lock holders on each system, and fails if any of the 4 lock tests didn't run.
 
 ## PR 1B: processes
