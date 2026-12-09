@@ -6,7 +6,9 @@
 
 #![forbid(unsafe_code)]
 
+pub mod cli;
 pub mod core;
+pub mod daemon;
 pub mod gitsync;
 pub mod gojson;
 pub mod runner;

@@ -12,13 +12,15 @@ workspace = true
 # Crates approved by the owner on 2026-12-03 for PR 1B (processes); the
 # Win32_Storage_FileSystem and `fs` features on 2026-12-04, for the program finder; the
 # Win32_Security_Credentials feature and `secret-service` on 2026-12-04, for saved keys
-# (PR 1D). Only the features that are used are turned on.
+# (PR 1D); the Win32_System_Console feature on 2026-12-08, for Ctrl+C (PR 2F). Only the
+# features that are used are turned on.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.101.0", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
+    "Win32_System_Console",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
     "Win32_System_SystemInformation",

@@ -263,7 +263,7 @@ impl StopSignal {
     }
 
     /// Waits up to `timeout` for the signal and reports whether it was given.
-    fn wait(&self, timeout: Duration) -> bool {
+    pub(crate) fn wait(&self, timeout: Duration) -> bool {
         let (stopped, changed) = &*self.0;
         let deadline = Instant::now().checked_add(timeout);
         let mut given = stopped.lock().unwrap_or_else(PoisonError::into_inner);
@@ -286,7 +286,7 @@ impl StopSignal {
 
 /// The event as Go's encoder sees `model.AgentEvent`: its fields in order, the payload
 /// a map with sorted keys.
-fn event_value(evt: &AgentEvent) -> pyjson::Value {
+pub(crate) fn event_value(evt: &AgentEvent) -> pyjson::Value {
     let payload = evt
         .payload
         .iter()

@@ -7,6 +7,7 @@
 
 pub mod find;
 pub mod gopath;
+pub mod interrupt;
 pub mod keys;
 pub mod lock;
 pub mod nofollow;

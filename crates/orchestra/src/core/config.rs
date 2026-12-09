@@ -21,7 +21,7 @@ use orchestra_platform::os_message;
 use super::pyjson::{self, MarshalError, Value};
 
 #[path = "config_json.rs"]
-mod json;
+pub(crate) mod json;
 
 use json::{Lexer, Token};
 

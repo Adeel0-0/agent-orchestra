@@ -19,12 +19,12 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestCLIMessagesAndExitCodes` |  | pass | |
-| `TestFlagsMayFollowPositionalsAndRunPassesArgsThrough` |  | pass | |
-| `TestInitAndConfigErrors` |  | pass | |
-| `TestLauncherFilesQuoteTheExecutablePath` |  | pass | |
-| `TestShortcutCreatesAndRemovesTheLauncher` |  | pass | |
-| `TestVersionCommand` |  | pass | |
+| `TestCLIMessagesAndExitCodes` |  | pass | `tests/cli.rs::cli_messages_and_exit_codes` (runs `orchestra-rs`; extras with Go-measured texts: `emit_payload_errors_match_go`, `a_lease_too_large_wraps_as_in_go` (x86-64), `listen_streams_events`, `run_prints_trimmed_output_and_returns_the_exit_code`, `start_checks_the_config_first` (Windows), `start_and_listen_run_until_interrupted` (Windows, Ctrl+Break), `start_is_not_available_on_linux_and_macos` (Linux, macOS), `a_started_program_does_not_hold_the_programs_stdout` (Windows), `windows_command_lines_split_like_go_except_doubled_quotes_inside_quotes` (Windows, approved PORTING row); `cli::tests::an_unknown_command_is_a_usage_error`, `help_prints_the_usage_on_stdout`, `command_help_is_found_anywhere_before_a_double_dash`, `usage_errors_match_go`, `commands_not_ported_parse_like_go_then_say_so` (approved PORTING row), `windows_arguments_turn_unpaired_surrogates_into_replacement_characters` (Windows), `unix_arguments_that_are_not_utf8_are_refused` (Linux, macOS; approved PORTING row); `cli::commands::tests::payloads_are_read_like_go_json_unmarshal`, `exit_codes_keep_the_low_32_bits`, `start_runs_the_daemon_until_stopped`, `start_reports_a_daemon_that_cannot_open`) |
+| `TestFlagsMayFollowPositionalsAndRunPassesArgsThrough` |  | pass | `cli::args::tests::flags_may_follow_positionals_and_run_passes_args_through` (extras with Go-measured results: `defaults_apply_and_bools_start_off`, `only_an_exact_one_letter_alias_is_a_flag`, `there_is_no_abbreviation_matching`, `values_may_start_with_a_dash`, `a_double_dash_ends_the_flags`, `run_passes_everything_after_its_first_positional`, `usage_error_texts_match_go`, `ints_follow_go_atoi`, `floats_follow_go_parse_float`, `float_to_int_copies_go_on_this_processor`, `lists_are_quoted_like_python`; `cli::commands::tests::intervals_convert_like_go_and_never_panic`) |
+| `TestInitAndConfigErrors` |  | pass | `tests/cli.rs::init_and_config_errors` (extra: `init_messages_match_go`) |
+| `TestLauncherFilesQuoteTheExecutablePath` |  | pass | Not yet: `shortcut` isn't ported in PR 2F-B (pending PORTING row) |
+| `TestShortcutCreatesAndRemovesTheLauncher` |  | pass | Not yet: `shortcut` isn't ported in PR 2F-B (pending PORTING row) |
+| `TestVersionCommand` |  | pass | `cli::tests::version_command` (the version text differs: pending PORTING row) |
 
 ## `internal/app`
 
@@ -218,21 +218,21 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestCoordinationFileReleaseIsNeverShipped` |  | pass | |
-| `TestDirtyTreeWithoutHandoffRunsNothing` |  | pass | |
-| `TestFailedVerificationIsNotRetriedEveryTick` |  | pass | |
-| `TestGitNameThatGitWouldMisreadCommitsNothing` | 3 | pass | |
-| `TestFirstStartDoesNotReplayOldHandoffs` |  | pass | |
-| `TestHandoffSentWhileDaemonDownRunsOnRestart` |  | pass | |
-| `TestHandoffSkippedWhenAnotherWriterClaimedFirst` |  | pass | |
-| `TestOnErrorCommandRunsOnce` |  | pass | |
-| `TestPausedHandoffIsNeverCommitted` |  | pass | |
-| `TestPostSyncCommandIsSkippedAfterASyncFailure` |  | pass | |
-| `TestRebaseConflictIsAbortedAndNothingIsPushed` |  | pass | |
-| `TestReleasePayloadCarriesTheReleasedLock` |  | pass | |
-| `TestShippableHandoffRunsPipelineOnceUnderDaemonLock` |  | pass | |
-| `TestSuccessfulHandoffPushesMainAndFastForwardsSyncBranch` |  | pass | |
-| `TestWrongBranchCheckedOutCommitsNothing` |  | pass | |
+| `TestCoordinationFileReleaseIsNeverShipped` |  | pass | `daemon::tests::coordination_file_release_is_never_shipped` (extras with Go-measured results: `detail_tests::active_writer_line_matches_gos_regexp`, `detail_tests::writer_text_is_split_like_go`, `filesystem_change_emits_progress_and_checks_the_coordination_file`) |
+| `TestDirtyTreeWithoutHandoffRunsNothing` |  | pass | `daemon::tests::dirty_tree_without_handoff_runs_nothing` (extra: `detail_tests::get_status_reads_lock_and_git`, `detail_tests::status_value_has_gos_shape`) |
+| `TestFailedVerificationIsNotRetriedEveryTick` |  | pass | `daemon::tests::failed_verification_is_not_retried_every_tick` |
+| `TestGitNameThatGitWouldMisreadCommitsNothing` | 3 | pass | `daemon::tests::gitsync_tests::git_name_that_git_would_misread_commits_nothing` (the 3 cases in one loop; extra: `names_are_not_checked_without_auto_push`) |
+| `TestFirstStartDoesNotReplayOldHandoffs` |  | pass | `daemon::tests::first_start_does_not_replay_old_handoffs` (extras: `detail_tests::cursor_file_is_read_like_go`, `detail_tests::save_cursor_writes_gos_text`) |
+| `TestHandoffSentWhileDaemonDownRunsOnRestart` |  | pass | `daemon::tests::handoff_sent_while_daemon_down_runs_on_restart` (extra: `a_handled_handoff_is_not_replayed_after_restart`) |
+| `TestHandoffSkippedWhenAnotherWriterClaimedFirst` |  | pass | `daemon::tests::handoff_skipped_when_another_writer_claimed_first` |
+| `TestOnErrorCommandRunsOnce` |  | pass | `daemon::tests::on_error_command_runs_once` |
+| `TestPausedHandoffIsNeverCommitted` |  | pass | `daemon::tests::paused_handoff_is_never_committed` |
+| `TestPostSyncCommandIsSkippedAfterASyncFailure` |  | pass | `daemon::tests::gitsync_tests::post_sync_command_is_skipped_after_a_sync_failure` (extra: `post_sync_command_runs_after_a_successful_sync`) |
+| `TestRebaseConflictIsAbortedAndNothingIsPushed` |  | pass | `daemon::tests::gitsync_tests::rebase_conflict_is_aborted_and_nothing_is_pushed` |
+| `TestReleasePayloadCarriesTheReleasedLock` |  | pass | `daemon::tests::release_payload_carries_the_released_lock` |
+| `TestShippableHandoffRunsPipelineOnceUnderDaemonLock` |  | pass | `daemon::tests::shippable_handoff_runs_pipeline_once_under_daemon_lock` (helpers `helper_verify_lock_held` and `helper_verify_fails` play Go's `TestMain` modes; extras for `Start`, which has no Go test: `start_reports_watched_changes_until_stopped`, `start_waits_for_the_configured_debounce`, `detail_tests::debounce_converts_like_go`) |
+| `TestSuccessfulHandoffPushesMainAndFastForwardsSyncBranch` |  | pass | `daemon::tests::gitsync_tests::successful_handoff_pushes_main_and_fast_forwards_sync_branch` |
+| `TestWrongBranchCheckedOutCommitsNothing` |  | pass | `daemon::tests::gitsync_tests::wrong_branch_checked_out_commits_nothing` |
 
 ## `internal/gitsync`
 

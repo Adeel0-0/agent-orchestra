@@ -43,7 +43,8 @@ repository; `CHECKPOINT.md` records its decisions and the current step.
 - **Crates:** each crate needs the owner's approval before it is added. Approved:
   `serde` (with `derive`), `serde_json` and `getrandom`; for `orchestra-platform`
   only, `windows-sys` (Windows) and `rustix` (Linux and macOS), with the features
-  listed in its `Cargo.toml` (including `Win32_Security_Credentials`, 2026-12-04);
+  listed in its `Cargo.toml` (including `Win32_Security_Credentials`, 2026-12-04, and
+  `Win32_System_Console` for the Ctrl+C handler, owner, 2026-12-08, PR 2F);
   `secret-service` `=6.0.0` (Linux only, `default-features = false`, feature
   `crypto-rust` because the crate needs one to compile, and `rt-default`, zbus's own
   runtime, without which it can't connect; plain session, blocking API; 2026-12-04);
