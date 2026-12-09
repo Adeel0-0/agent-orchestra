@@ -322,10 +322,24 @@ var brokenLockers = []broken{
 		"if err := lockServerFile(f); err != nil {", "if err := error(nil); err != nil {"},
 	{"server.lock gets the wrong first byte", "internal/app/store.go",
 		`f.WriteAt([]byte("0"), 0)`, `f.WriteAt([]byte("1"), 0)`},
+	sharedDaemonLock(),
+}
+
+// sharedDaemonLock is a daemon lock taken as shared instead of exclusive: it still
+// shuts out an exclusive holder of the other language, so only two copies of the
+// candidate catch it.
+func sharedDaemonLock() broken {
+	if runtime.GOOS == "windows" {
+		return broken{"the daemon lock is shared", "internal/bus/guard_windows.go",
+			"windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, new(windows.Overlapped))",
+			"windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, new(windows.Overlapped))"}
+	}
+	return broken{"the daemon lock is shared", "internal/bus/guard_unix.go",
+		"unix.LOCK_EX|unix.LOCK_NB", "unix.LOCK_SH|unix.LOCK_NB"}
 }
 
 // lockTests are the tests that compare two lock holders.
-const lockTests = "^(TestOnlyOneProgramHoldsTheGuardLock|TestOnlyOneProgramHoldsTheServerLock|TestALockIsFreedWhenItsHolderCrashes|TestServerLockFileContents)$"
+const lockTests = "^(TestOnlyOneProgramHoldsTheGuardLock|TestOnlyOneProgramHoldsTheServerLock|TestOnlyOneProgramHoldsTheDaemonLock|TestALockIsFreedWhenItsHolderCrashes|TestServerLockFileContents)$"
 
 // The lock tests must notice a lock holder with each of these mistakes. They run in a
 // separate `go test`, because a test cannot expect another test in its own run to fail.

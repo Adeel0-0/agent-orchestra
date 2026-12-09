@@ -168,6 +168,44 @@ fn start_runs_the_daemon_until_stopped() {
     );
 }
 
+/// Go: when another daemon runs on the workspace, `cmdStart` prints the started line,
+/// then `[FAILED] Another Orchestra daemon is already running in this workspace.` from
+/// `d.Start`, and returns 1 at once (Go PR #41).
+#[test]
+fn start_reports_a_daemon_already_running() {
+    let temp = TempDir::new("start-running");
+    let cfg = Config {
+        workspace_root: temp.text(),
+        watch_paths: Some(vec![".".to_owned()]),
+        ..Config::default()
+    };
+    let dir = temp.0.join(".orchestra");
+    fs::create_dir_all(&dir).unwrap();
+    let held = orchestra_platform::lock::DaemonLock::take(&dir).unwrap();
+    // Stopped only after 5 s, so a daemon that ignores the lock ends the test too.
+    let stop = StopSignal::new();
+    let later = stop.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(5));
+        later.stop();
+    });
+    let (code, out, err) = start_in(&cfg, stop);
+    drop(held);
+    assert_eq!(code, 1);
+    assert_eq!(
+        out,
+        "[ORCHESTRA] Agent Orchestra Conductor started (watching ['.'])...\n"
+    );
+    assert_eq!(
+        err,
+        "[FAILED] Another Orchestra daemon is already running in this workspace.\n"
+    );
+    assert!(
+        !dir.join("daemon_cursor.json").exists(),
+        "the cursor was saved before the lock"
+    );
+}
+
 /// Go: `[FAILED] <err>` and 1 when `daemon.New` fails, before the started line.
 #[test]
 fn start_reports_a_daemon_that_cannot_open() {

@@ -14,12 +14,17 @@ pub use status::{GitInfo, Status};
 
 use std::fmt;
 use std::fs;
+use std::io::Write as _;
+use std::path::Path;
 use std::time::Duration;
 
 use orchestra_platform::gopath::{self, Style};
+use orchestra_platform::lock::{DaemonLock, DaemonLockError};
 
-use crate::core::bus::{EmitError, EventBus, LockError, LockManager, StopSignal};
-use crate::core::config::{self, Config, PathError, go_abs};
+use crate::core::bus::{
+    EmitError, EventBus, LockError, LockManager, StopSignal, go_remove, retry_sharing,
+};
+use crate::core::config::{self, Config, PathError, go_abs, is_not_exist};
 use crate::core::model::{self, AgentEvent, EventType, HandoffPayload, Map, State};
 use crate::core::policy;
 use crate::gitsync;
@@ -32,6 +37,9 @@ use coordination::Workspace;
 /// The agent name the daemon claims the lock and emits events as (Go:
 /// `orchestraAgent`).
 const ORCHESTRA_AGENT: &str = "orchestra";
+
+/// Go's `ErrDaemonRunning` text, word for word: the CLI prints it after `[FAILED] `.
+const DAEMON_RUNNING: &str = "Another Orchestra daemon is already running in this workspace.";
 
 /// The shipping policy (Go: the `ShouldShip` field): the handoff and the lock it
 /// released. Go passes a `nil` map when the event carries no lock object; that is an
@@ -89,6 +97,10 @@ pub enum DaemonError {
     Pattern(watcher::PatternError),
     /// The watcher couldn't start.
     Watch(watcher::StartError),
+    /// Another daemon holds `.orchestra/daemon.lock` (Go: `ErrDaemonRunning`).
+    Running,
+    /// `.orchestra/daemon.lock` couldn't be opened or locked for another reason.
+    DaemonLock(DaemonLockError),
 }
 
 impl fmt::Display for DaemonError {
@@ -99,6 +111,8 @@ impl fmt::Display for DaemonError {
             Self::Lock(err) => err.fmt(f),
             Self::Pattern(err) => err.fmt(f),
             Self::Watch(err) => err.fmt(f),
+            Self::Running => f.write_str(DAEMON_RUNNING),
+            Self::DaemonLock(err) => err.fmt(f),
         }
     }
 }
@@ -111,6 +125,8 @@ impl std::error::Error for DaemonError {
             Self::Lock(err) => Some(err),
             Self::Pattern(err) => Some(err),
             Self::Watch(err) => Some(err),
+            Self::Running => None,
+            Self::DaemonLock(err) => Some(err),
         }
     }
 }
@@ -146,7 +162,7 @@ impl Daemon {
         let bus = EventBus::new(&dir)?;
         let locks = LockManager::new(&dir)?;
         let cursor_file = gopath::join(Style::NATIVE, &dir, "daemon_cursor.json");
-        let cursor = cursor::load(&cursor_file).unwrap_or_else(|| bus.end_offset());
+        let cursor = load_cursor(&cursor_file, &bus);
         Ok(Self {
             runner: Runner::new(&root),
             git: gitsync::Engine::new(&root),
@@ -162,24 +178,35 @@ impl Daemon {
         })
     }
 
-    /// Writes `daemon_cursor.json` through a temporary file (Go: `SaveCursor`).
+    /// Writes `daemon_cursor.json` through a temporary file created fresh, so a link
+    /// planted there is never followed (Go: `SaveCursor`). Windows sharing refusals on
+    /// the temporary file's removal and on the rename are retried briefly, as in Go.
     ///
     /// # Errors
     ///
-    /// [`DaemonError::Path`] with Go's text: `open <tmp>: …`, `write <tmp>: …` or
-    /// `rename <tmp> <file>: …`.
+    /// [`DaemonError::Path`] with Go's text: `remove <tmp>: …`, `open <tmp>: …`,
+    /// `write <tmp>: …` or `rename <tmp> <file>: …`. It stops `start` and `tick`.
     pub fn save_cursor(&self) -> Result<(), DaemonError> {
         let stem = self
             .cursor_file
             .strip_suffix(".json")
             .unwrap_or(&self.cursor_file);
         let tmp = format!("{stem}.tmp");
-        config::write_file(&tmp, format!("{{\"offset\": {}}}", self.cursor).as_bytes())?;
-        fs::rename(&tmp, &self.cursor_file).map_err(|err| {
+        write_new_file(&tmp, format!("{{\"offset\": {}}}", self.cursor).as_bytes())?;
+        retry_sharing(|| fs::rename(&tmp, &self.cursor_file)).map_err(|err| {
             // Go's `LinkError` text: `rename <old> <new>: <message>`.
             PathError::new("rename", &format!("{tmp} {}", self.cursor_file), err)
         })?;
         Ok(())
+    }
+
+    /// Opens `.orchestra/daemon.lock` and takes its OS lock without waiting (Go:
+    /// `lockDaemon`). The lock is held until the returned value is dropped.
+    fn lock_daemon(&self) -> Result<DaemonLock, DaemonError> {
+        DaemonLock::take(Path::new(&self.dir)).map_err(|err| match err {
+            DaemonLockError::Held => DaemonError::Running,
+            other => DaemonError::DaemonLock(other),
+        })
     }
 
     /// Reports the current state (Go: `GetStatus`).
@@ -212,6 +239,13 @@ impl Daemon {
     /// or the lock's guard fails. Events after the one that failed are not handled; the
     /// cursor has already moved past them, as in Go.
     pub fn tick(&mut self) -> Result<Status, DaemonError> {
+        // A log that shrank (truncated or rotated) would make `read_from` restart at 0
+        // and replay every old handoff; resume at its new end instead.
+        let end = self.bus.end_offset();
+        if self.cursor > end {
+            self.cursor = end;
+            self.save_cursor()?;
+        }
         let (events, next) = self.bus.read_from(self.cursor)?;
         if next != self.cursor {
             // Advance before handling, so a crash mid-pipeline never re-ships the same
@@ -462,11 +496,21 @@ impl Daemon {
     /// `Start`). A stop given before the call still lets the first tick happen, as a
     /// cancelled context does in Go.
     ///
+    /// Only one daemon runs per workspace: `start` holds an OS lock on
+    /// `.orchestra/daemon.lock` while it runs, and a second `start` fails with
+    /// [`DaemonError::Running`] before any tick. The OS frees the lock if the process
+    /// dies. [`Daemon::tick`] on its own does not take it. Once locked, `start` reloads
+    /// the cursor, which another daemon may have moved since [`Daemon::new`] read it.
+    ///
     /// # Errors
     ///
-    /// The cursor can't be saved, an ignore pattern can't be compiled (Go panics), the
-    /// watcher can't start, or a tick fails.
+    /// Another daemon runs here, the lock file can't be opened or locked, the cursor
+    /// can't be saved, an ignore pattern can't be compiled (Go panics), the watcher
+    /// can't start, or a tick fails.
     pub fn start(&mut self, stop: &StopSignal, interval: Duration) -> Result<(), DaemonError> {
+        // Dropping it closes the file, which releases the lock; the file stays.
+        let _lock = self.lock_daemon()?;
+        self.cursor = load_cursor(&self.cursor_file, &self.bus);
         self.save_cursor()?;
         let watch_paths = self.config.watch_paths.clone().unwrap_or_default();
         let ignore = self.config.ignore_patterns.clone().unwrap_or_default();
@@ -503,6 +547,38 @@ impl Daemon {
         running.stop();
         result
     }
+}
+
+/// Where to resume reading `bus` (Go: `loadCursor`): the saved offset when it is usable,
+/// otherwise the end of the log, so old handoffs are never replayed. In Go's order: the
+/// file is read first, the log's size is asked for only once an offset was found, and
+/// read again for the fallback.
+fn load_cursor(cursor_file: &str, bus: &EventBus) -> i64 {
+    cursor::saved(cursor_file)
+        .and_then(|f| cursor::offset(f, bus.end_offset()))
+        .unwrap_or_else(|| bus.end_offset())
+}
+
+/// Go's `writeNewFile`: writes `data` to a file created fresh at `path`. Whatever is at
+/// `path` is removed first (a planted symbolic link, junction or hard link goes, not its
+/// target), and the exclusive create refuses anything planted again in between instead of
+/// following it. The removal retries Windows sharing refusals.
+fn write_new_file(path: &str, data: &[u8]) -> Result<(), PathError> {
+    match retry_sharing(|| go_remove(path)) {
+        Ok(()) => {}
+        Err(err) if is_not_exist(&err) => {}
+        Err(err) => return Err(PathError::new("remove", path, err)),
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
+    let mut file = options
+        .open(path)
+        .map_err(|err| PathError::new("open", path, err))?;
+    // Rust's `File` can't report an error from closing it (see PORTING.md).
+    file.write_all(data)
+        .map_err(|err| PathError::new("write", path, err))
 }
 
 /// Releases the daemon's lock when dropped.

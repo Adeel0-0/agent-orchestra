@@ -1,11 +1,13 @@
-//! The two operating system file locks that Orchestra shares with the Go version.
+//! The three operating system file locks that Orchestra shares with the Go version.
 //!
 //! - The **guard lock** on `writer.lock.guard` is held while the project's writer lock
 //!   is read and changed (Go: `internal/bus`, `LockManager.withGuard`).
 //! - The **server lock** on `server.lock` stops two app servers from using the same data
 //!   folder (Go: `internal/app`, `Store.takeServerLock`).
+//! - The **daemon lock** on `daemon.lock` stops two daemons from running on the same
+//!   workspace (Go: `internal/daemon`, `lockDaemon` with `bus.TryLockFile`).
 //!
-//! Both use the standard library's file locks: `LockFileEx` on Windows and `flock`
+//! All three use the standard library's file locks: `LockFileEx` on Windows and `flock`
 //! elsewhere, the same calls as Go. On Windows the standard library locks the whole file
 //! while Go locks only its first byte. The two ranges overlap, so each language still
 //! waits for the other; the comparison suite (`tests/parity/locks_test.go`) proves it in
@@ -26,6 +28,9 @@ pub const GUARD_FILE: &str = "writer.lock.guard";
 
 /// The server lock's file in the app's data folder.
 pub const SERVER_LOCK_FILE: &str = "server.lock";
+
+/// The daemon lock's file in the project's `.orchestra` folder.
+pub const DAEMON_LOCK_FILE: &str = "daemon.lock";
 
 /// How long Go waits between tries for the guard lock on Windows.
 #[cfg(windows)]
@@ -100,8 +105,9 @@ impl GuardLock {
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(Self { file, path }),
-                // Go also retries ERROR_IO_PENDING, which these synchronous handles can't
-                // return (see PORTING.md).
+                // Go also retries ERROR_IO_PENDING; Windows documents it only for
+                // asynchronous handles, and these are synchronous. Not measured (see
+                // PORTING.md).
                 Err(fs::TryLockError::WouldBlock) => {}
                 Err(fs::TryLockError::Error(source)) => {
                     return Err(GuardLockError::Lock { path, source });
@@ -325,6 +331,98 @@ impl Error for ServerLockError {
     }
 }
 
+/// An exclusive hold on a workspace's `.orchestra/daemon.lock`, kept until the value is
+/// dropped (when the daemon stops or its process ends). Only one daemon runs per
+/// workspace (Go: `internal/daemon`, `lockDaemon`, with `bus.TryLockFile`).
+#[derive(Debug)]
+pub struct DaemonLock {
+    _file: File,
+}
+
+impl DaemonLock {
+    /// Takes the daemon lock in `orchestra_dir`, which must already exist, without
+    /// waiting: Go's `OpenFile(<dir>/daemon.lock, O_RDWR|O_CREATE, 0o644)`, then a
+    /// non-blocking exclusive lock. The file is never deleted.
+    ///
+    /// # Errors
+    ///
+    /// [`DaemonLockError::Held`] if another holder has the lock,
+    /// [`DaemonLockError::Open`] if the file can't be opened or created, and
+    /// [`DaemonLockError::Lock`] if the operating system refuses the lock for another
+    /// reason.
+    pub fn take(orchestra_dir: &Path) -> Result<Self, DaemonLockError> {
+        // Mirrors Go's `lockDaemon` (internal/daemon/daemon.go) and the `daemon` mode of
+        // tests/parity/lockholder/main.go: change all three together.
+        let path = orchestra_dir.join(DAEMON_LOCK_FILE);
+        let file = match open_read_write(&path, 0o644) {
+            Ok(file) => file,
+            Err(source) => return Err(DaemonLockError::Open { path, source }),
+        };
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { _file: file }),
+                // `ERROR_LOCK_VIOLATION` on Windows, `EWOULDBLOCK` elsewhere. Go also
+                // counts `ERROR_IO_PENDING` as held; Windows documents it only for
+                // asynchronous handles, and these are synchronous. Not measured (see
+                // PORTING.md).
+                Err(fs::TryLockError::WouldBlock) => return Err(DaemonLockError::Held),
+                // Go's TryLockFile tries again when a signal interrupts `flock`.
+                Err(fs::TryLockError::Error(e)) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(fs::TryLockError::Error(source)) => {
+                    return Err(DaemonLockError::Lock { path, source });
+                }
+            }
+        }
+    }
+}
+
+/// Why [`DaemonLock::take`] failed.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum DaemonLockError {
+    /// `daemon.lock` couldn't be opened or created.
+    Open {
+        /// The lock file.
+        path: PathBuf,
+        /// The operating system's error.
+        source: io::Error,
+    },
+    /// Another daemon holds the lock on this workspace.
+    Held,
+    /// The operating system refused the lock for a reason other than another holder.
+    Lock {
+        /// The lock file.
+        path: PathBuf,
+        /// The operating system's error.
+        source: io::Error,
+    },
+}
+
+impl fmt::Display for DaemonLockError {
+    // Go's wording: "open <file>: …", `bus.ErrFileLocked` and "locking <file>: …". The
+    // daemon turns `Held` into its own `ErrDaemonRunning` text.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Open { path, source } => {
+                write!(f, "open {}: {}", path.display(), os_message(source))
+            }
+            Self::Held => f.write_str("file is locked by another process"),
+            Self::Lock { path, source } => {
+                write!(f, "locking {}: {}", path.display(), os_message(source))
+            }
+        }
+    }
+}
+
+impl Error for DaemonLockError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Open { source, .. } | Self::Lock { source, .. } => Some(source),
+            Self::Held => None,
+        }
+    }
+}
+
 /// Creates `dir` and its parents. On Linux and macOS a new folder gets `mode`.
 fn create_dir(dir: &Path, mode: u32) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
@@ -337,7 +435,10 @@ fn create_dir(dir: &Path, mode: u32) -> io::Result<()> {
 }
 
 /// Opens `path` for reading and writing, creating it if needed. On Linux and macOS a new
-/// file gets `mode`.
+/// file gets `mode`. On Windows the file is shared for reading and writing but not for
+/// deleting, as Go's `os.OpenFile` shares it, so nobody can delete or rename a held
+/// lock file and lock a new one in its place (the standard library would also allow
+/// deleting).
 fn open_read_write(path: &Path, mode: u32) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
@@ -345,6 +446,14 @@ fn open_read_write(path: &Path, mode: u32) -> io::Result<File> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode);
     #[cfg(not(unix))]
     let _ = mode;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        std::os::windows::fs::OpenOptionsExt::share_mode(
+            &mut options,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+        );
+    }
     options.open(path)
 }
 
@@ -519,10 +628,73 @@ mod tests {
         let guard_dir = temp.0.join(".orchestra");
         GuardLock::acquire(&guard_dir).unwrap().release().unwrap();
         drop(ServerLock::take(&temp.0).unwrap());
+        drop(DaemonLock::take(&guard_dir).unwrap());
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         // The process umask can only remove bits, never add them.
         assert_eq!(mode(&guard_dir) & !0o755, 0);
         assert_eq!(mode(&guard_dir.join(GUARD_FILE)) & !0o644, 0);
         assert_eq!(mode(&temp.0.join(SERVER_LOCK_FILE)) & !0o600, 0);
+        assert_eq!(mode(&guard_dir.join(DAEMON_LOCK_FILE)) & !0o644, 0);
+    }
+
+    /// Go: `internal/bus` `TestTryLockFileRefusesASecondHolderUntilTheFirstCloses`, with
+    /// the file Go's `lockDaemon` opens. Two holders in one process still exclude each
+    /// other, as two open files do in Go.
+    #[test]
+    fn daemon_lock_refuses_a_second_holder_until_the_first_closes() {
+        let temp = TempDir::new("daemon");
+        let first = DaemonLock::take(&temp.0).unwrap();
+        let err = DaemonLock::take(&temp.0).unwrap_err();
+        assert!(matches!(err, DaemonLockError::Held), "{err:?}");
+        assert_eq!(err.to_string(), "file is locked by another process");
+        drop(first); // closing the holder frees the lock
+        drop(DaemonLock::take(&temp.0).unwrap());
+        // The file stays, as in Go.
+        assert!(temp.0.join(DAEMON_LOCK_FILE).is_file());
+    }
+
+    /// Go's `os.OpenFile` on Windows shares a file for reading and writing only, so
+    /// while Go holds a lock file nobody can delete it (measured with Go 1.27.2:
+    /// `os.Remove` of a held `daemon.lock` fails with "being used by another
+    /// process"). Deleting it would let a second holder create a new file and lock
+    /// that one. All three locks open their file the same way, in both languages.
+    #[cfg(windows)]
+    #[test]
+    fn held_lock_files_cannot_be_deleted_on_windows() {
+        let temp = TempDir::new("no-delete");
+        let dir = temp.0.join(".orchestra");
+        fs::create_dir_all(&dir).unwrap();
+        let daemon = DaemonLock::take(&dir).unwrap();
+        let guard = GuardLock::acquire(&dir).unwrap();
+        let server = ServerLock::take(&temp.0).unwrap();
+        for file in [
+            dir.join(DAEMON_LOCK_FILE),
+            dir.join(GUARD_FILE),
+            temp.0.join(SERVER_LOCK_FILE),
+        ] {
+            let err = fs::remove_file(&file).expect_err("a held lock file was deleted");
+            // ERROR_SHARING_VIOLATION, as Go gets.
+            assert_eq!(err.raw_os_error(), Some(32), "{}: {err}", file.display());
+        }
+        drop(daemon);
+        guard.release().unwrap();
+        drop(server);
+        fs::remove_file(dir.join(DAEMON_LOCK_FILE)).unwrap();
+    }
+
+    /// Go's `lockDaemon` opens the file without creating its folder; the error names it.
+    #[test]
+    fn daemon_lock_needs_its_folder() {
+        let temp = TempDir::new("daemon-missing");
+        let dir = temp.0.join(".orchestra");
+        let err = DaemonLock::take(&dir).unwrap_err();
+        assert!(matches!(err, DaemonLockError::Open { .. }), "{err:?}");
+        let file = dir.join(DAEMON_LOCK_FILE);
+        assert!(
+            err.to_string()
+                .starts_with(&format!("open {}: ", file.display())),
+            "{err}"
+        );
+        assert!(!dir.exists());
     }
 }

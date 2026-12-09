@@ -401,7 +401,7 @@ fn last_char(s: &[u8]) -> Option<(char, usize)> {
 /// Go's `retrySharing`: tries `op` again while Windows briefly refuses it because another
 /// process has the file open. Other errors, and every error elsewhere, return at once.
 /// Like Go, it also waits after the last refused try.
-fn retry_sharing(mut op: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+pub(crate) fn retry_sharing(mut op: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     let mut result = Ok(());
     for _ in 0..SHARING_RETRIES {
         result = op();
@@ -421,7 +421,7 @@ fn is_sharing_violation(err: &io::Error) -> bool {
 
 /// Go's `os.Remove`: a file, or else an empty folder. On Windows a read-only file is
 /// made writable and deleted, as Go does.
-fn go_remove(path: &str) -> io::Result<()> {
+pub(crate) fn go_remove(path: &str) -> io::Result<()> {
     let err = match fs::remove_file(path) {
         Ok(()) => return Ok(()),
         Err(err) => err,
@@ -431,8 +431,11 @@ fn go_remove(path: &str) -> io::Result<()> {
         Err(dir_err) => dir_err,
     };
     if cfg!(windows) {
-        if let Ok(info) = fs::metadata(path)
-            && !info.is_dir()
+        // Go's `GetFileAttributes`, which reads a link's own attributes, never its
+        // target's: so `symlink_metadata`, and the directory bit as Windows stores it
+        // (a link to a folder has it too).
+        if let Ok(info) = fs::symlink_metadata(path)
+            && !has_directory_attribute(&info)
             && info.permissions().readonly()
         {
             let mut writable = info.permissions();
@@ -450,6 +453,20 @@ fn go_remove(path: &str) -> io::Result<()> {
     } else {
         Err(dir_err)
     }
+}
+
+/// Whether Windows marks the entry itself as a folder (`FILE_ATTRIBUTE_DIRECTORY`).
+#[cfg(windows)]
+fn has_directory_attribute(info: &fs::Metadata) -> bool {
+    /// `FILE_ATTRIBUTE_DIRECTORY`.
+    const DIRECTORY: u32 = 0x10;
+    std::os::windows::fs::MetadataExt::file_attributes(info) & DIRECTORY != 0
+}
+
+/// Only used on Windows.
+#[cfg(not(windows))]
+fn has_directory_attribute(info: &fs::Metadata) -> bool {
+    info.is_dir()
 }
 
 #[cfg(test)]

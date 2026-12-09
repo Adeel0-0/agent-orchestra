@@ -1,4 +1,4 @@
-// Command lockholder takes one of Orchestra's two OS locks with the real Go code and
+// Command lockholder takes one of Orchestra's three OS locks with the real Go code and
 // holds it until its stdin closes. The comparison suite starts one of these and a
 // matching Rust program, to prove that the two languages exclude each other. It is a
 // test tool: it is never built into a release.
@@ -7,6 +7,8 @@
 //	                                     then prints "locked"
 //	lockholder server <data-folder>      prints "locked", or "owned" if another server
 //	                                     holds server.lock (then it exits at once)
+//	lockholder daemon <orchestra-folder> prints "locked", or "running" if another daemon
+//	                                     holds daemon.lock (then it exits at once)
 //
 // After printing "locked" it keeps the lock until stdin closes, then releases it and
 // exits 0. Errors go to stderr with exit code 1, and wrong arguments, including an
@@ -18,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/Adeel0-0/agent-orchestra/internal/app"
 	"github.com/Adeel0-0/agent-orchestra/internal/bus"
@@ -26,7 +29,7 @@ import (
 func main() {
 	// An empty folder would make OpenStore use the user's real data folder.
 	if len(os.Args) != 3 || os.Args[2] == "" {
-		fmt.Fprintln(os.Stderr, "usage: lockholder guard|server <folder>")
+		fmt.Fprintln(os.Stderr, "usage: lockholder guard|server|daemon <folder>")
 		os.Exit(2)
 	}
 	if err := run(os.Args[1], os.Args[2]); err != nil {
@@ -54,6 +57,24 @@ func run(kind, folder string) error {
 			return err
 		}
 		defer store.Close()
+		return holdUntilStdinCloses()
+	case "daemon":
+		// A copy of lockDaemon in internal/daemon/daemon.go (unexported): daemon.New
+		// has made the folder; open, then bus.TryLockFile. Keep the two in step.
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(filepath.Join(folder, "daemon.lock"), os.O_RDWR|os.O_CREATE, 0o644)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		if err := bus.TryLockFile(f); errors.Is(err, bus.ErrFileLocked) {
+			fmt.Println("running")
+			return nil
+		} else if err != nil {
+			return err
+		}
 		return holdUntilStdinCloses()
 	}
 	return fmt.Errorf("unknown lock %q", kind)

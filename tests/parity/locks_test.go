@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Lock holders are small test programs that take one of Orchestra's two OS locks and
+// Lock holders are small test programs that take one of Orchestra's three OS locks and
 // hold it until their stdin closes (see lockholder/main.go). Set these to the full
 // paths of two holders to compare them. Without them, the Go holder is compared with
 // itself.
@@ -234,6 +234,46 @@ func TestOnlyOneProgramHoldsTheServerLock(t *testing.T) {
 	}
 }
 
+// takeDaemon starts a daemon-lock holder and waits until it holds the lock. Windows may
+// release a lock some time after its holder's process ends, so "running" is retried
+// until takeLimit.
+func takeDaemon(t *testing.T, program, folder, name string) *holder {
+	t.Helper()
+	deadline := time.Now().Add(takeLimit)
+	for {
+		h := startHolder(t, program, "daemon", folder, name)
+		select {
+		case line := <-h.lines:
+			switch {
+			case line == "locked":
+				return h
+			case line == "running" && time.Now().Before(deadline):
+				<-h.done
+				time.Sleep(100 * time.Millisecond)
+				continue
+			}
+			t.Fatalf("%s printed %q, want %q", name, line, "locked")
+		case <-time.After(takeLimit):
+			t.Fatalf("%s did not print %q within %s", name, "locked", takeLimit)
+		}
+	}
+}
+
+// Only one daemon runs per workspace (Go PR #41): a second daemon, in either language,
+// sees the lock as held and gives up at once.
+func TestOnlyOneProgramHoldsTheDaemonLock(t *testing.T) {
+	for _, p := range pairs(t) {
+		t.Run(p.name, func(t *testing.T) {
+			folder := filepath.Join(t.TempDir(), ".orchestra")
+			first := takeDaemon(t, p.first, folder, "first holder")
+			second := startHolder(t, p.second, "daemon", folder, "second holder")
+			second.expect("running", takeLimit)
+			first.release()
+			takeDaemon(t, p.second, folder, "second holder, again").release()
+		})
+	}
+}
+
 // A lock must be free again as soon as its holder dies, without anyone cleaning up.
 func TestALockIsFreedWhenItsHolderCrashes(t *testing.T) {
 	for _, p := range pairs(t) {
@@ -252,6 +292,11 @@ func TestALockIsFreedWhenItsHolderCrashes(t *testing.T) {
 			s := takeServer(t, p.first, data, "server holder")
 			s.crash()
 			takeServer(t, p.second, data, "next server holder").release()
+
+			workspace := filepath.Join(t.TempDir(), ".orchestra")
+			d := takeDaemon(t, p.first, workspace, "daemon holder")
+			d.crash()
+			takeDaemon(t, p.second, workspace, "next daemon holder").release()
 		})
 	}
 }

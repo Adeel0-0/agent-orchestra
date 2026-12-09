@@ -598,3 +598,6 @@ mod detail_tests;
 
 #[path = "daemon_gitsync_tests.rs"]
 mod gitsync_tests;
+
+#[path = "daemon_hardening_tests.rs"]
+mod hardening_tests;
