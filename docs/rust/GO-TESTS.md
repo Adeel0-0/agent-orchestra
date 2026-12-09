@@ -32,15 +32,15 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
 | `TestAPIDiffAgainstSavedBaseListsUntracked` |  | pass | |
-| `TestAPIHostOriginTokenAndForwardingRestrictions` |  | pass | |
+| `TestAPIHostOriginTokenAndForwardingRestrictions` | `app::tests::host_origin_token_and_forwarding_restrictions`, `app::tests::token_must_match_exactly_and_be_ascii`; parity `TestAppServerMatches` (PR 3A) | pass | |
 | `TestAPIIsolatedSessionReviewRoutes` |  | pass | |
 | `TestAPIMessagesCancelAndPermissionRoutes` |  | pass | |
 | `TestAPIMessagesWithImages` |  | pass | |
-| `TestAPIPlayersCombinesHealthAndCatalog` |  | pass | |
-| `TestAPIProjectSessionSettingsAndDiffEndpoints` |  | pass | |
+| `TestAPIPlayersCombinesHealthAndCatalog` | partly: `app::tests::settings_round_trip_and_report_the_key` (`openrouter_key_present`); players in PR 3C | pass | |
+| `TestAPIProjectSessionSettingsAndDiffEndpoints` | partly: `app::tests::settings_round_trip_and_report_the_key`, `store::settings::tests::*`; projects/sessions in 3C, diff in 3D | pass | |
 | `TestAPIRunRoutes` |  | pass | |
-| `TestAPIUnexpectedHandlerErrorIsServerError` |  | pass | |
-| `TestAPIValidationErrorsAreCleanAndSecretsAreNotSettings` |  | pass | |
+| `TestAPIUnexpectedHandlerErrorIsServerError` | `app::tests::unexpected_handler_error_is_server_error` (closed store; the player factory arrives in 3C) | pass | |
+| `TestAPIValidationErrorsAreCleanAndSecretsAreNotSettings` | `app::tests::validation_errors_are_clean_and_secrets_are_not_settings` (settings, 405, 404 and API-only parts; projects in 3C) | pass | |
 | `TestAgentConfigChangesAreDetected` |  | pass | |
 | `TestAnIdleTurnIsStoppedAndFailsTheRun` |  | pass | |
 | `TestAttachmentsAreCheckedStoredAndServedByName` |  | pass | |
@@ -72,8 +72,8 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestKeepClosesEverySessionOnTheLosingWorktreeAndCannotRunTwice` |  | pass | |
 | `TestLauncherRunUIOpensBrowserWithBootstrapURL` |  | pass | |
 | `TestLauncherRuntimeOwnsServerAndNonceNeverContainsAPIToken` |  | pass | |
-| `TestLauncherServePrintsURLAndTokenAndServesAPIOnly` |  | pass | |
-| `TestLauncherSocketIsRandomPortAndIPv4Loopback` |  | pass | |
+| `TestLauncherServePrintsURLAndTokenAndServesAPIOnly` | partly: `app::server::tests::serves_requests_over_http_and_stops`; printing in PR 3E | pass | |
+| `TestLauncherSocketIsRandomPortAndIPv4Loopback` | `app::server::tests::socket_is_random_port_and_ipv4_loopback`; parity `TestAppServerListensOnlyOnIPv4Loopback` | pass | |
 | `TestLiveDisconnectReplayRestartAndFollowupOverRealSockets` |  | pass | |
 | `TestLiveShutdownClosesSubscribersWithTryAgainLater` |  | pass | |
 | `TestLiveWebSocketBoundary` |  | pass | |
@@ -132,19 +132,19 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestStoreRepairReplacesSymlinkEvenWhenTargetSizeMatches` |  | skip | `store::tests::repair_replaces_symlink_even_when_target_size_matches` |
 | `TestStoreRestartMarksRunningSessionInterruptedOnce` |  | pass | `store::tests::restart_marks_running_session_interrupted_once` |
 | `TestStoreSecondServerOnSameDataDirIsRefused` |  | pass | `store::tests::second_server_on_same_data_dir_is_refused` |
-| `TestStoreSettingsRejectUnknownKeysAndNeverAcceptSecrets` |  | pass | |
+| `TestStoreSettingsRejectUnknownKeysAndNeverAcceptSecrets` | `store::settings::tests::settings_reject_unknown_keys_and_never_accept_secrets` | pass | |
 | `TestStoreStartupKeepsCompleteTranscriptFileUntouched` |  | pass | `store::tests::startup_keeps_complete_transcript_file_untouched` |
 | `TestStoreStartupSkipsSessionIDThatLeavesTranscriptFolder` |  | pass | `store::tests::startup_skips_session_id_that_leaves_transcript_folder` |
 | `TestStoreTerminalEventAndStatusAreAtomicAcrossRestart` |  | pass | `store::tests::terminal_event_and_status_are_atomic_across_restart` |
 | `TestTranscriptSessionIDMustBeAPlainName` |  | pass | `store::tests::transcript_session_id_must_be_a_plain_name` |
-| `TestUIBootstrapNoncesAreBoundedAndOldestIsEvicted` |  | pass | |
-| `TestUIConcurrentNonceExchangeHasExactlyOneWinner` |  | pass | |
-| `TestUIExpiredNonceAndQueryTokenCannotAuthenticate` |  | pass | |
-| `TestUIForeignOriginAndOversizedExchangeCannotConsumeNonce` |  | pass | |
-| `TestUIMissingAssetsAreRefused` |  | pass | |
-| `TestUINativePickerRequiresAPIAuth` |  | pass | |
-| `TestUINonceIsSingleUseAndRequiresExactOrigin` |  | pass | |
-| `TestUIStaticShellIsPublicButNeverContainsLaunchToken` |  | pass | |
+| `TestUIBootstrapNoncesAreBoundedAndOldestIsEvicted` | `app::ui::tests::bootstrap_nonces_are_bounded_and_oldest_is_evicted` | pass | |
+| `TestUIConcurrentNonceExchangeHasExactlyOneWinner` | `app::tests::ui_concurrent_nonce_exchange_has_exactly_one_winner` | pass | |
+| `TestUIExpiredNonceAndQueryTokenCannotAuthenticate` | `app::tests::ui_expired_nonce_and_query_token_cannot_authenticate` | pass | |
+| `TestUIForeignOriginAndOversizedExchangeCannotConsumeNonce` | `app::tests::ui_foreign_origin_and_oversized_exchange_cannot_consume_nonce` | pass | |
+| `TestUIMissingAssetsAreRefused` | `app::tests::ui_missing_assets_are_refused`, `app::ui::tests::check_needs_index_and_assets` | pass | |
+| `TestUINativePickerRequiresAPIAuth` | `app::tests::ui_native_picker_requires_api_auth` | pass | |
+| `TestUINonceIsSingleUseAndRequiresExactOrigin` | `app::tests::ui_nonce_is_single_use_and_requires_exact_origin` | pass | |
+| `TestUIStaticShellIsPublicButNeverContainsLaunchToken` | `app::tests::ui_static_shell_is_public_but_never_contains_launch_token`; parity `TestAppServerMatches/ui` | pass | |
 | `TestUnsavedCleanupFailureStillBlocksAndCanBeConfirmed` | 2 | pass | |
 | `TestVerdictMustBeTheLastLineOutsideCode` |  | pass | |
 | `TestVerifyCleanupFailureKeepsTheWriterLock` |  | pass | |
@@ -153,7 +153,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestVerifyStopsWhatItsCommandLeftRunning` |  | not run (!windows) | |
 | `TestVerifyThatCannotConfirmCleanupBlocksTheSession` |  | pass | |
 | `TestVerifyThatCannotSaveItsCleanupRecordDoesNotRun` |  | pass | |
-| `TestWebSocketUnauthenticatedOrCrossOriginIsRejectedBeforeAccept` |  | pass | |
+| `TestWebSocketUnauthenticatedOrCrossOriginIsRejectedBeforeAccept` | `app::tests::websocket_unauthenticated_or_cross_origin_is_rejected`, `app::security::tests::is_websocket_follows_go` | pass | |
 
 ## `internal/bus`
 

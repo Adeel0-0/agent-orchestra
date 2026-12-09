@@ -10,6 +10,7 @@ pub mod gopath;
 pub mod interrupt;
 pub mod keys;
 pub mod lock;
+pub mod net;
 pub mod nofollow;
 pub mod process;
 pub mod proctree;

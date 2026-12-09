@@ -220,6 +220,28 @@ that drops non-ASCII text, one that ignores cleanup_pending, one whose new turn 
 no record, one that skips recovery, one without the server lock, and one that doesn't
 write the transcript mirror.
 
+## App server
+
+`TestAppServerMatches` starts the Go app tool (`tests/parity/apptool`) and the
+candidate named by `PARITY_CANDIDATE_APP` (the Rust `app_tool` example; a full path),
+each on its own data folder and random port, with the same made-up launch token on
+stdin. It sends both the same raw HTTP requests, over about 150 scenarios in "api" and
+"ui" mode: token, Host, Origin and forwarding checks, every route's 404 and 405,
+escapes, `Expect`, `OPTIONS *`, WebSocket upgrades, settings, the folder picker, the
+UI shell and assets with `Range` and `If-*` headers, and the bootstrap exchange. It
+compares the status line, headers (the port and `Date` are hidden), framing, body and
+whether the connection closed. `TestAppServerStopsSlowHeaders` checks that both cut off
+an unfinished request head after about 10 seconds without a reply, and
+`TestAppServerListensOnlyOnIPv4Loopback` that both listen on 127.0.0.1 only. Without
+`PARITY_CANDIDATE_APP`, Go is compared with itself.
+
+```powershell
+cargo build -p orchestra --example app_tool --locked
+$env:PARITY_CANDIDATE_APP = (Resolve-Path target\debug\examples\app_tool.exe).Path
+go test -count=1 -run "TestApp" ./tests/parity
+Remove-Item Env:PARITY_CANDIDATE_APP
+```
+
 ## What it checks
 
 - **Each scenario:** exit codes, output and every file, except inside `.git`. It checks

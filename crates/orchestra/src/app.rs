@@ -1,0 +1,564 @@
+//! The local app server, being ported from Go's `internal/app` (Go reference: see
+//! `CHECKPOINT.md`).
+//!
+//! PR 3A has the core: the checks Go's `net/http` server makes before a handler runs,
+//! the loopback and launch-token checks (`security.go`), routing with Go's 404 and 405
+//! answers, the security headers and CSP, the embedded UI (`ui.go`), and the endpoints
+//! that need no sessions, runs or players: `GET /api/capabilities`,
+//! `GET`/`PUT /api/settings`, `POST /api/folders/pick` and `POST /api/bootstrap`.
+//! [`server`] has the listener and Go's server timeouts.
+//!
+//! Every other route is matched and method-checked like Go, then answers
+//! `501 {"error":"Not available in the Rust server yet"}` until its PR: event streams
+//! (3B), players, projects, sessions, attachments and search (3C), runs, review and
+//! diff (3D).
+//!
+//! The store and the other ported modules stay blocking: handlers call them through
+//! `tokio::task::spawn_blocking`, never on the async runtime.
+
+mod body;
+mod errors;
+mod gohttp;
+mod routes;
+mod security;
+mod serve_content;
+pub mod server;
+#[cfg(test)]
+mod test_dir;
+mod ui;
+
+use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use axum::body::Bytes;
+
+use crate::gojson::{self, Value};
+use crate::store::{Store, StoreError};
+
+pub use errors::ApiError;
+pub use gohttp::{Headers, Request, Response};
+pub use ui::{
+    BOOTSTRAP_TTL, BootstrapTokens, MAX_BOOTSTRAP_NONCES, RandomError, UiAssetsMissing, Web,
+    content_type, token_urlsafe,
+};
+
+use body::read_body;
+use routes::{Route, match_route, method_allowed};
+use security::{Head, Security, is_websocket};
+
+/// The largest JSON body most endpoints take (Go's `maxBodyBytes`).
+pub const MAX_BODY_BYTES: usize = 1024 * 1024;
+
+/// The largest bootstrap exchange body (Go's `maxBootstrapBytes`).
+pub const MAX_BOOTSTRAP_BYTES: usize = 1024;
+
+/// The body of routes that are matched but not ported yet.
+const NOT_PORTED: &str = r#"{"error":"Not available in the Rust server yet"}"#;
+
+/// A blocking error from a callback, shown only in the log.
+pub type CallbackError = Box<dyn std::error::Error + Send + Sync>;
+
+/// Opens a native folder dialog; `Ok("")` means the user cancelled. It blocks, so the
+/// server runs it on a blocking thread.
+pub type FolderPicker = Arc<dyn Fn() -> Result<String, CallbackError> + Send + Sync>;
+
+/// Says whether an OpenRouter key is in the OS keyring. It blocks, and must never
+/// return or log the key.
+pub type KeyPresent = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Receives the log lines Go prints with `log.Printf` (handler failures). They never
+/// hold the launch token.
+pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Everything the server needs (Go's `Config`, for the parts ported so far).
+pub struct AppConfig {
+    /// The data folder's store. The app closes it.
+    pub store: Store,
+    /// The bound 127.0.0.1 port.
+    pub port: u16,
+    /// The launch token; empty makes a new one.
+    pub token: String,
+    /// Checks the keyring for `GET /api/settings`; `None` means no key.
+    pub key_present: Option<KeyPresent>,
+    /// The native folder picker; `None` in browser mode.
+    pub folder_picker: Option<FolderPicker>,
+    /// The UI; `None` serves the API only.
+    pub web: Option<Web>,
+    /// Where handler failures are logged; `None` drops them.
+    pub log: Option<Log>,
+}
+
+/// Why [`App::new`] refused its configuration.
+#[derive(Debug)]
+pub enum NewAppError {
+    /// Go's `RequestError`: a port of 0, or a token that is short or not ASCII.
+    Config(&'static str),
+    /// Go's `ErrUIAssetsMissing`.
+    UiAssetsMissing(UiAssetsMissing),
+    /// The random generator failed while making a token.
+    Random(RandomError),
+}
+
+impl fmt::Display for NewAppError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Config(msg) => f.write_str(msg),
+            Self::UiAssetsMissing(err) => err.fmt(f),
+            Self::Random(err) => err.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for NewAppError {}
+
+/// The local API: the request handler and the store it owns (Go's `App`). Cloning it
+/// is cheap; every clone serves the same app.
+#[derive(Clone)]
+pub struct App {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    /// `None` once closed. A std mutex: it is only locked on blocking threads.
+    store: Arc<Mutex<Option<Store>>>,
+    token: String,
+    port: u16,
+    bootstrap: BootstrapTokens,
+    security: Security,
+    key_present: Option<KeyPresent>,
+    folder_picker: Option<FolderPicker>,
+    /// Held while a folder dialog is open.
+    picking: Arc<tokio::sync::Mutex<()>>,
+    web: Option<Web>,
+    log: Option<Log>,
+}
+
+impl App {
+    /// Builds the app (Go's `New`).
+    ///
+    /// # Errors
+    ///
+    /// [`NewAppError`] for a port of 0 ("Expected a bound loopback port"), a token
+    /// shorter than 24 characters or not ASCII, a UI without `index.html` or `assets`,
+    /// or a random generator failure.
+    pub fn new(cfg: AppConfig) -> Result<Self, NewAppError> {
+        if cfg.port == 0 {
+            return Err(NewAppError::Config("Expected a bound loopback port"));
+        }
+        let token = if cfg.token.is_empty() {
+            token_urlsafe(32).map_err(NewAppError::Random)?
+        } else {
+            cfg.token
+        };
+        if !token.is_ascii() || token.len() < 24 {
+            return Err(NewAppError::Config(
+                "Launch token must contain at least 24 ASCII characters",
+            ));
+        }
+        if let Some(web) = &cfg.web {
+            web.check().map_err(NewAppError::UiAssetsMissing)?;
+        }
+        Ok(Self {
+            inner: Arc::new(Inner {
+                store: Arc::new(Mutex::new(Some(cfg.store))),
+                security: Security::new(cfg.port, &token, cfg.web.is_some()),
+                token,
+                port: cfg.port,
+                bootstrap: BootstrapTokens::new(),
+                key_present: cfg.key_present,
+                folder_picker: cfg.folder_picker,
+                picking: Arc::new(tokio::sync::Mutex::new(())),
+                web: cfg.web,
+                log: cfg.log,
+            }),
+        })
+    }
+
+    /// The launch token. Never log it or put it in a URL.
+    pub fn token(&self) -> &str {
+        &self.inner.token
+    }
+
+    /// The port the app was built for.
+    pub fn port(&self) -> u16 {
+        self.inner.port
+    }
+
+    /// The bootstrap nonces.
+    pub fn bootstrap(&self) -> &BootstrapTokens {
+        &self.inner.bootstrap
+    }
+
+    /// Closes the store (Go's `Close`, for the parts ported so far). Later requests
+    /// that need the store fail with a 500. It blocks: call it off the async runtime.
+    ///
+    /// # Errors
+    ///
+    /// The store's close error. Closing twice is fine.
+    pub fn close(&self) -> Result<(), StoreError> {
+        let store = self
+            .inner
+            .store
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        store.map_or(Ok(()), Store::close)
+    }
+
+    /// Answers one request: Go's `net/http` checks, then the security check, then the
+    /// route.
+    pub async fn handle(&self, req: Request) -> Response {
+        let Request {
+            method,
+            target,
+            http10,
+            headers,
+            body,
+        } = req;
+        let (path, host) = match server_checks(&method, &target, http10, &headers) {
+            Ok(parts) => parts,
+            Err(resp) => return resp,
+        };
+        if target == "*" && method == "OPTIONS" {
+            // Go's globalOptionsHandler runs instead of the app's handler.
+            let mut resp = Response::default();
+            resp.set_header("Content-Length", "0");
+            return resp;
+        }
+        let head = Head {
+            method: &method,
+            path: &path,
+            host: &host,
+            headers: &headers,
+        };
+        let mut resp = Response::default();
+        if let Err(rejected) = self.inner.security.check(&head, &mut resp) {
+            return rejected;
+        }
+        let websocket = is_websocket(&headers);
+        let route = match_route(&path, websocket, self.inner.web.is_some());
+        let call = Call {
+            method: &method,
+            path: &path,
+            headers: &headers,
+        };
+        self.route(route, call, body, &mut resp).await;
+        resp
+    }
+
+    async fn route(
+        &self,
+        route: Route<'_>,
+        call: Call<'_>,
+        body: axum::body::Body,
+        resp: &mut Response,
+    ) {
+        match route {
+            Route::Events(_) | Route::WebSocketElsewhere => reject_websocket(resp),
+            Route::NotFound => resp.not_found(),
+            route => {
+                if !method_allowed(call.method, route.methods(), resp) {
+                    return;
+                }
+                let result = match &route {
+                    Route::Capabilities => {
+                        let picker = self.inner.folder_picker.is_some();
+                        write_json(resp, 200, format!("{{\"native_folder_picker\":{picker}}}"));
+                        Ok(())
+                    }
+                    Route::FoldersPick => self.pick_folder(&call, body, resp).await,
+                    Route::Settings => self.settings(&call, body, resp).await,
+                    Route::Bootstrap => self.exchange(&call, body, resp).await,
+                    Route::Shell => {
+                        resp.set_header("Content-Type", "text/html; charset=utf-8");
+                        self.serve_file(&call, b"index.html", resp);
+                        Ok(())
+                    }
+                    Route::Asset(name) => {
+                        self.serve_file(&call, name, resp);
+                        Ok(())
+                    }
+                    _ => {
+                        resp.set_header("Content-Type", "application/json");
+                        resp.status = 501;
+                        resp.body = Bytes::from_static(NOT_PORTED.as_bytes());
+                        Ok(())
+                    }
+                };
+                if let Err(err) = result {
+                    self.fail(&call, &err, resp);
+                }
+            }
+        }
+    }
+
+    /// Go's `serve`: an explicit error becomes `{"error": ...}` with its status;
+    /// anything else is logged and answered with a bare 500.
+    fn fail(&self, call: &Call<'_>, err: &ApiError, resp: &mut Response) {
+        let (status, explicit) = err.status();
+        if !explicit {
+            if let Some(log) = &self.inner.log {
+                log(&format!(
+                    "orchestra app: {} {} failed: {err}",
+                    call.method,
+                    String::from_utf8_lossy(call.path)
+                ));
+            }
+            resp.error("Internal Server Error", 500);
+            return;
+        }
+        write_json(resp, status, error_json(&err.to_string()));
+    }
+
+    /// Runs `f` with the store on a blocking thread.
+    async fn with_store<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Store) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, ApiError> {
+        let store = Arc::clone(&self.inner.store);
+        blocking(move || {
+            let mut guard = store.lock().unwrap_or_else(PoisonError::into_inner);
+            match guard.as_mut() {
+                Some(store) => f(store).map_err(ApiError::from),
+                // Go: "store is closed", an internal error.
+                None => Err(ApiError::Internal("store is closed".to_owned())),
+            }
+        })
+        .await?
+    }
+
+    /// Go's `settings`: `PUT` saves, then both methods answer with the settings and
+    /// `openrouter_key_present`.
+    async fn settings(
+        &self,
+        call: &Call<'_>,
+        body: axum::body::Body,
+        resp: &mut Response,
+    ) -> Result<(), ApiError> {
+        let update = if call.method == "PUT" {
+            Some(
+                read_body(
+                    call.headers,
+                    body,
+                    &["default_player", "permission"],
+                    MAX_BODY_BYTES,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        let values = self
+            .with_store(move |store| {
+                if let Some(update) = update {
+                    store.set_settings(&update)?;
+                }
+                store.settings()
+            })
+            .await?;
+        let present = match &self.inner.key_present {
+            Some(check) => {
+                let check = Arc::clone(check);
+                blocking(move || check()).await?
+            }
+            None => false,
+        };
+        let mut members = values;
+        members.push(("openrouter_key_present".to_owned(), Value::Bool(present)));
+        write_json(resp, 200, ordered_object(&members)?);
+        Ok(())
+    }
+
+    /// Go's `pickFolder`.
+    async fn pick_folder(
+        &self,
+        call: &Call<'_>,
+        body: axum::body::Body,
+        resp: &mut Response,
+    ) -> Result<(), ApiError> {
+        read_body(call.headers, body, &[], MAX_BODY_BYTES).await?;
+        let Some(picker) = &self.inner.folder_picker else {
+            return Err(ApiError::Request(
+                "Native folder picker is unavailable; enter the folder path.".to_owned(),
+            ));
+        };
+        let picker = Arc::clone(picker);
+        // One dialog at a time: a second pick waits for the first dialog to close. The
+        // guard moves into the blocking task, so it is held exactly as long as the
+        // dialog is open, even if this request is dropped while it waits; no lock is
+        // held across an await in this handler. Go has no such limit (PORTING.md).
+        let open = Arc::clone(&self.inner.picking).lock_owned().await;
+        let path = blocking(move || {
+            let _open = open;
+            picker()
+        })
+        .await?
+        .map_err(|err| ApiError::Internal(err.to_string()))?;
+        let value = if path.is_empty() {
+            Value::Null
+        } else {
+            Value::String(path)
+        };
+        let mut text = String::from("{\"path\":");
+        gojson::encode_compact(&value, false, &mut text)
+            .map_err(|err| ApiError::Internal(err.to_string()))?;
+        text.push('}');
+        write_json(resp, 200, text);
+        Ok(())
+    }
+
+    /// Go's `exchange`: trades a live nonce for the launch token, for the page served
+    /// from this exact origin only.
+    async fn exchange(
+        &self,
+        call: &Call<'_>,
+        body: axum::body::Body,
+        resp: &mut Response,
+    ) -> Result<(), ApiError> {
+        if call.headers.get("origin") != self.inner.security.origin().as_bytes() {
+            write_json(resp, 403, error_json("Local browser Origin required"));
+            return Ok(());
+        }
+        let data = read_body(call.headers, body, &["nonce"], MAX_BOOTSTRAP_BYTES).await?;
+        if !self.inner.bootstrap.consume(data.get("nonce")) {
+            write_json(
+                resp,
+                401,
+                error_json(
+                    "Bootstrap expired or already used. Reopen Orchestra from the launcher.",
+                ),
+            );
+            return Ok(());
+        }
+        let mut text = String::from("{\"token\":");
+        gojson::encode_string_compact(&self.inner.token, false, &mut text);
+        text.push('}');
+        write_json(resp, 200, text);
+        Ok(())
+    }
+
+    /// Go's `serveFile`: one regular UI file, or 404.
+    fn serve_file(&self, call: &Call<'_>, name: &[u8], resp: &mut Response) {
+        let Some(content) = self.inner.web.as_ref().and_then(|web| web.file(name)) else {
+            resp.not_found();
+            return;
+        };
+        resp.set_header("Content-Type", content_type(name));
+        serve_content::serve_content(resp, call.method, call.headers, &content);
+    }
+}
+
+/// What a handler needs from the request besides its body.
+struct Call<'a> {
+    method: &'a str,
+    path: &'a [u8],
+    headers: &'a Headers,
+}
+
+/// Runs blocking work on tokio's blocking threads.
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|err| ApiError::Internal(format!("blocking task failed: {err}")))
+}
+
+/// Go's `writeJSON` with a body already encoded.
+fn write_json(resp: &mut Response, status: u16, json: String) {
+    resp.set_header("Content-Type", "application/json");
+    resp.status = status;
+    resp.body = Bytes::from(json);
+}
+
+/// `{"error": msg}` as Go's `writeJSON` writes a `map[string]string` (no HTML escaping).
+fn error_json(msg: &str) -> String {
+    let mut text = String::from("{\"error\":");
+    gojson::encode_string_compact(msg, false, &mut text);
+    text.push('}');
+    text
+}
+
+/// Go's `orderedObject.MarshalJSON`: each key and value goes through `json.Marshal`,
+/// so `<`, `>` and `&` are escaped even though `writeJSON` turns HTML escaping off.
+fn ordered_object(members: &[(String, Value)]) -> Result<String, ApiError> {
+    let mut text = String::from("{");
+    for (i, (key, value)) in members.iter().enumerate() {
+        if i > 0 {
+            text.push(',');
+        }
+        gojson::encode_string_compact(key, true, &mut text);
+        text.push(':');
+        gojson::encode_compact(value, true, &mut text)
+            .map_err(|err| ApiError::Internal(err.to_string()))?;
+    }
+    text.push('}');
+    Ok(text)
+}
+
+/// Go's `reject`: a WebSocket that may not be accepted.
+fn reject_websocket(resp: &mut Response) {
+    resp.set_header("Content-Type", "application/json");
+    resp.status = 403;
+    resp.body = Bytes::from_static(br#"{"error":"WebSocket rejected"}"#);
+}
+
+/// Go's bare error answers from its connection code: no `Date`, `Connection: close`.
+/// `reason` is Go's status text after the code, as also written in the body.
+fn connection_error(reason: &str) -> Response {
+    let mut resp = Response::default();
+    resp.status = 400;
+    resp.set_header("Content-Type", "text/plain; charset=utf-8");
+    resp.set_header("Connection", "close");
+    resp.body = Bytes::from(format!("400 {reason}"));
+    resp
+}
+
+/// The checks Go's server makes before any handler runs, in Go's order: the request
+/// target parses, one `Host` at most, `Host` present on HTTP/1.1 (except `CONNECT`) and
+/// well formed, header values without control bytes, and no `Expect` but
+/// `100-continue`. `Ok` gives Go's `r.URL.Path` and `r.Host`.
+fn server_checks(
+    method: &str,
+    target: &str,
+    http10: bool,
+    headers: &Headers,
+) -> Result<(Vec<u8>, Vec<u8>), Response> {
+    let Some(parsed) = gohttp::parse_request_target(method, target) else {
+        return Err(connection_error("Bad Request"));
+    };
+    let hosts = headers.count("host");
+    if hosts > 1 {
+        return Err(connection_error("Bad Request"));
+    }
+    if !http10 && hosts == 0 && method != "CONNECT" {
+        return Err(connection_error(
+            "Bad Request: missing required Host header",
+        ));
+    }
+    if hosts == 1
+        && !headers
+            .get("host")
+            .iter()
+            .all(|&b| gohttp::valid_host_byte(b))
+    {
+        return Err(connection_error("Bad Request: malformed Host header"));
+    }
+    // Header values with control bytes never get here: hyper refuses them first.
+    let expect = headers.get("expect");
+    if !gohttp::has_token(expect, "100-continue") && !expect.is_empty() {
+        let mut resp = Response::default();
+        resp.status = 417;
+        resp.set_header("Connection", "close");
+        return Err(resp);
+    }
+    let host = match parsed.host {
+        Some(host) if !host.is_empty() => host.into_bytes(),
+        _ => headers.get("host").to_vec(),
+    };
+    Ok((parsed.path, host))
+}
+
+#[cfg(test)]
+#[path = "app/app_tests.rs"]
+mod tests;
