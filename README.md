@@ -190,7 +190,7 @@ npx playwright test      # browser test against the Go fixture server (internal/
 
 **CI** (`.github/workflows/ci.yml`) runs all of this on every pull request and on `main`:
 
-- `go vet` and `go test` on Windows and Linux with the Go version from `go.mod` (1.22), and on macOS with the current stable Go: current macOS refuses binaries built by Go 1.22, so on a Mac build with a recent Go
+- `go vet` and `go test` on Windows and Linux with the Go version from `go.mod` (1.22). macOS is built and vetted from Linux, but its tests no longer run in CI (GitHub's macOS runners kept cancelling jobs). Current macOS refuses binaries built by Go 1.22, so on a Mac build with a recent Go
 - the UI unit tests and build on Linux, and a check that the committed `internal/webui/dist` matches the source (rebuild and commit it when the UI changes)
 - the browser tests on Windows with Microsoft Edge; failure screenshots are uploaded as an artifact
 
