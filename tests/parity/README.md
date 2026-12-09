@@ -41,9 +41,9 @@ small test-only **lock holders**, not the full programs:
 - **Go:** `lockholder/`, using Go's real `bus` and `app` code.
 - **Rust:** `crates/orchestra-platform/examples/lock_holder.rs`.
 
-Each holder takes the guard lock (`guard <orchestra-folder>`) or the server lock
-(`server <data-folder>`), prints `locked` (or `owned`), and holds it until its stdin
-closes. With no settings, the Go holder is compared with itself. To compare Go with
+Each holder takes the guard lock (`guard <orchestra-folder>`), the server lock
+(`server <data-folder>`) or the daemon lock (`daemon <orchestra-folder>`), prints
+`locked` (or `owned`, or `running`), and holds it until its stdin closes. With no settings, the Go holder is compared with itself. To compare Go with
 Rust, build the Rust holder, then give its **full path**:
 
 ```powershell
@@ -54,9 +54,10 @@ Remove-Item Env:PARITY_CANDIDATE_LOCKER
 ```
 
 The tests run in both directions. They check that a second holder waits, or sees the
-server lock as owned, that a lock is free again after its holder crashes, and that both
-leave the same `server.lock` contents. `TestLockTestsCatchBrokenHolders` makes sure they
-catch 3 broken Go holders.
+server or daemon lock as held, that a lock is free again after its holder crashes, and
+that both leave the same `server.lock` contents. `TestLockTestsCatchBrokenHolders` makes
+sure they catch 4 broken Go holders (one takes the daemon lock as shared, which only two
+copies of the same holder reveal).
 
 ## Process tests
 

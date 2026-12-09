@@ -503,6 +503,8 @@ func (d *Daemon) Start(ctx context.Context, interval time.Duration) error {
 }
 
 // lockDaemon opens .orchestra/daemon.lock and takes its OS lock without waiting.
+// tests/parity/lockholder (mode "daemon") copies this open and lock, and the Rust
+// port (orchestra_platform::lock::DaemonLock) matches it: change them together.
 func (d *Daemon) lockDaemon() (*os.File, error) {
 	f, err := os.OpenFile(filepath.Join(d.Dir, "daemon.lock"), os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {

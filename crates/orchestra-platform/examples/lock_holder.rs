@@ -1,4 +1,4 @@
-//! A test tool that takes one of Orchestra's two OS locks with the Rust code and holds
+//! A test tool that takes one of Orchestra's three OS locks with the Rust code and holds
 //! it until stdin closes. It is the Rust match for `tests/parity/lockholder` (Go): the
 //! comparison suite starts one of each to prove that the two languages exclude each
 //! other. As an example, it is never built into a release.
@@ -8,6 +8,8 @@
 //!                                        then prints "locked"
 //! lock_holder server <data-folder>       prints "locked", or "owned" if another server
 //!                                        holds server.lock (then it exits at once)
+//! lock_holder daemon <orchestra-folder>  prints "locked", or "running" if another daemon
+//!                                        holds daemon.lock (then it exits at once)
 //! ```
 //!
 //! After printing "locked" it keeps the lock until stdin closes, then releases it and
@@ -18,17 +20,19 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use orchestra_platform::lock::{GuardLock, ServerLock, ServerLockError};
+use orchestra_platform::lock::{
+    DaemonLock, DaemonLockError, GuardLock, ServerLock, ServerLockError,
+};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [kind, folder] = args.as_slice() else {
-        eprintln!("usage: lock_holder guard|server <folder>");
+        eprintln!("usage: lock_holder guard|server|daemon <folder>");
         return ExitCode::from(2);
     };
     if folder.is_empty() {
         // Never fall back to a default folder: that could be the user's real data.
-        eprintln!("usage: lock_holder guard|server <folder>");
+        eprintln!("usage: lock_holder guard|server|daemon <folder>");
         return ExitCode::from(2);
     }
     match run(kind, Path::new(folder)) {
@@ -59,6 +63,19 @@ fn run(kind: &str, folder: &Path) -> Result<(), Box<dyn std::error::Error>> {
                     Ok(())
                 }
                 Err(ServerLockError::Owned) => Ok(say("owned")?),
+                Err(err) => Err(err.into()),
+            }
+        }
+        "daemon" => {
+            // Go's daemon.New creates the folder before Start takes the lock.
+            std::fs::create_dir_all(folder)?;
+            match DaemonLock::take(folder) {
+                Ok(lock) => {
+                    hold_until_stdin_closes()?;
+                    drop(lock);
+                    Ok(())
+                }
+                Err(DaemonLockError::Held) => Ok(say("running")?),
                 Err(err) => Err(err.into()),
             }
         }

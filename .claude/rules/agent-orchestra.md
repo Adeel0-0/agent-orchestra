@@ -36,7 +36,7 @@ shipping program until the owner approves the switch. The plan is kept outside t
 repository; `CHECKPOINT.md` records its decisions and the current step.
 
 - **Go reference:** compare Rust with the Go commit named in `CHECKPOINT.md`
-  (`e7498f6` as of 2026-12-07). A Go bug or security fix goes into Go first, as its
+  (`1cfc8b4` as of 2026-12-09). A Go bug or security fix goes into Go first, as its
   own change, then into Rust, and the reference is updated.
 - **Copy Go's behavior exactly**, including its quirks. Never guess what Go does:
   test it. Any difference must be listed in `PORTING.md` and approved by the owner.

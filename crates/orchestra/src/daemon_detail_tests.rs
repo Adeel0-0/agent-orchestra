@@ -74,21 +74,18 @@ fn get_status_reads_lock_and_git() {
 }
 
 /// No Go test: `daemon_cursor.json` is read the way Go's `json.Unmarshal` into
-/// `struct{ Offset *float64 }` reads it, then converted with Go's `int64(...)`. Every
-/// expected value was printed by Go 1.27.2 on Windows (amd64); `None` is "start at the
-/// end of the log".
+/// `struct{ Offset *float64 }` reads it, then turned into an offset by Go's
+/// `cursorOffset` (PR #41) with the log's end at `i64::MAX`, so only the offset's own
+/// rules apply. Every expected value was printed by Go 1.27.2 on Windows (amd64); `None`
+/// is "start at the end of the log".
 #[test]
 fn cursor_file_is_read_like_go() {
-    let min = i64::MIN;
-    let huge = if cfg!(target_arch = "x86_64") {
-        min
-    } else {
-        i64::MAX
-    };
+    let read = |data: &[u8]| cursor::parse(data).and_then(|f| cursor::offset(f, i64::MAX));
     let cases: &[(&str, Option<i64>)] = &[
         (r#"{"offset": 12}"#, Some(12)),
         (r#"{"offset": 12.9}"#, Some(12)),
-        (r#"{"offset": -3.5}"#, Some(-3)),
+        (r#"{"offset": -3.5}"#, None),
+        (r#"{"offset": -0.5}"#, Some(0)),
         (r#"{"OFFSET": 7}"#, Some(7)),
         ("{\"off\u{17f}et\": 7}", Some(7)),
         (r#"{"OffSet": 3}"#, Some(3)),
@@ -107,15 +104,17 @@ fn cursor_file_is_read_like_go() {
         (r#"{"offset": 5, "a": 1, "a": "x"}"#, Some(5)),
         (r#"{"offset": 1e400}"#, None),
         (r#"{"offset": 5, "other": 1e400}"#, Some(5)),
-        (r#"{"offset": 1e300}"#, Some(huge)),
-        (r#"{"offset": -1e300}"#, Some(min)),
-        (r#"{"offset": 9223372036854775807}"#, Some(huge)),
+        (r#"{"offset": 1e300}"#, None),
+        (r#"{"offset": -1e300}"#, None),
+        (r#"{"offset": 9223372036854775807}"#, None),
         (
             r#"{"offset": 9.2233720368547748e18}"#,
             Some(9_223_372_036_854_774_784),
         ),
-        (r#"{"offset": -9.3e18}"#, Some(min)),
-        (r#"{"offset": 1e19}"#, Some(huge)),
+        (r#"{"offset": -9.3e18}"#, None),
+        (r#"{"offset": -9223372036854775808}"#, None),
+        (r#"{"offset": -9.2233720368547748e18}"#, None),
+        (r#"{"offset": 1e19}"#, None),
         (
             r#"{"offset": 9007199254740993}"#,
             Some(9_007_199_254_740_992),
@@ -133,14 +132,35 @@ fn cursor_file_is_read_like_go() {
         ("\u{feff}{\"offset\": 3}", None),
     ];
     for (input, want) in cases {
-        assert_eq!(cursor::parse(input.as_bytes()), *want, "{input:?}");
+        assert_eq!(read(input.as_bytes()), *want, "{input:?}");
     }
     let raw: &[(&[u8], Option<i64>)] = &[
         (b"{\"offset\": 3, \"a\": \"\xff\"}", Some(3)),
         (b"{\"offset\": 3, \"\xff\": 1}", Some(3)),
     ];
     for (input, want) in raw {
-        assert_eq!(cursor::parse(input), *want, "{input:?}");
+        assert_eq!(read(input), *want, "{input:?}");
+    }
+}
+
+/// No Go test: Go's `cursorOffset` against a log that ends at byte 12: an offset up to
+/// the end is kept, one past it is not. The values for 12.9, the two large numbers,
+/// -0.5 and -0 were printed by Go 1.27.2; the others follow directly from its code.
+#[test]
+fn cursor_offset_stays_within_the_log() {
+    let cases: &[(f64, Option<i64>)] = &[
+        (0.0, Some(0)),
+        (12.0, Some(12)),
+        (12.9, Some(12)),
+        (13.0, None),
+        (9_223_372_036_854_774_784.0, None),
+        (9_007_199_254_740_993.0, None),
+        (-0.5, Some(0)),
+        (-0.0, Some(0)),
+        (-1.0, None),
+    ];
+    for (f, want) in cases {
+        assert_eq!(cursor::offset(*f, 12), *want, "{f}");
     }
 }
 

@@ -334,3 +334,40 @@ fn stream_returns_read_errors() {
         "{err}"
     );
 }
+
+/// Go's `os.Remove` on Windows reads the attributes of a link itself
+/// (`GetFileAttributes` doesn't follow links), so a read-only link to a writable file is
+/// made writable and deleted, and its target stays. Skipped without the symlink
+/// privilege.
+#[cfg(windows)]
+#[test]
+fn go_remove_deletes_a_read_only_link_itself() {
+    let temp = TempDir::new();
+    let target = temp.join("target.txt");
+    let link = temp.join("link.txt");
+    fs::write(&target, "keep").unwrap();
+    if let Err(err) = std::os::windows::fs::symlink_file(&target, &link) {
+        eprintln!("skipped: symlinks need a privilege here: {err}");
+        return;
+    }
+    // `attrib /L` marks the link itself, not its target.
+    let status = std::process::Command::new("attrib")
+        .args(["+R", "/L", &link])
+        .status()
+        .unwrap();
+    assert!(status.success(), "attrib failed");
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
+    assert!(!fs::metadata(&target).unwrap().permissions().readonly());
+
+    go_remove(&link).unwrap();
+    assert!(
+        fs::symlink_metadata(&link).is_err(),
+        "the link is still there"
+    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+}
