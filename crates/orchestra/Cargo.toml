@@ -20,6 +20,11 @@ getrandom = { version = "=0.4.3", default-features = false }
 # Approved by the owner on 2026-12-05 for PR 2E (the watcher): default features only,
 # which are `macos_fsevent` (FSEvents on macOS). No debouncer crates.
 notify = { version = "=9.0.0" }
+# Approved by the owner on 2026-12-09 for Phase 3 (the app server), for this crate only.
+# Blocking code (store, runner, watcher, daemon, gitsync) stays blocking and runs in
+# `spawn_blocking`; the runtime is built with `tokio::runtime::Builder`.
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "ws"] }
+tokio = { version = "=1.54.1", default-features = false, features = ["rt-multi-thread", "net", "time", "sync", "signal", "io-util"] }
 
 # Approved by the owner on 2026-12-04 for PR 1E (builds). A dev-dependency: only the
 # `build_probe` example uses it, so the app library does not link it yet.

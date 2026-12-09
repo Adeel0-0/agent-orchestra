@@ -194,3 +194,35 @@ fn an_object_is_written_from_its_members() {
     encode_object(&members, &mut out).unwrap();
     assert_eq!(out, r#"{"a": [null], "b": 1}"#);
 }
+
+/// Go 1.27.2's `json.Marshal` (HTML escaped) and an `Encoder` after
+/// `SetEscapeHTML(false)`, on values read with `json.Unmarshal`: the app server's
+/// `writeJSON` and `orderedObject`.
+#[test]
+fn compact_output_matches_go() {
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            r#"{"b":[1,2.5,null,true],"a":"<&> \u2028 é \"q\" \\ \n"}"#,
+            r#"{"a":"\u003c\u0026\u003e \u2028 é \"q\" \\ \n","b":[1,2.5,null,true]}"#,
+            r#"{"a":"<&> \u2028 é \"q\" \\ \n","b":[1,2.5,null,true]}"#,
+        ),
+        (
+            r#"{"<k>":{"x":1e21,"y":-0.000001}}"#,
+            r#"{"\u003ck\u003e":{"x":1e+21,"y":-0.000001}}"#,
+            r#"{"<k>":{"x":1e+21,"y":-0.000001}}"#,
+        ),
+        (r#""\u0001""#, r#""\u0001""#, r#""\u0001""#),
+    ];
+    for (input, marshal, encoder) in cases {
+        let value = decode(input.as_bytes()).unwrap();
+        let mut out = String::new();
+        encode_compact(&value, true, &mut out).unwrap();
+        assert_eq!(out, *marshal, "json.Marshal of {input}");
+        out.clear();
+        encode_compact(&value, false, &mut out).unwrap();
+        assert_eq!(out, *encoder, "Encoder without HTML escaping of {input}");
+    }
+    let mut out = String::new();
+    encode_string_compact("<a&b>", true, &mut out);
+    assert_eq!(out, r#""\u003ca\u0026b\u003e""#);
+}

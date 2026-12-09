@@ -44,7 +44,8 @@ repository; `CHECKPOINT.md` records its decisions and the current step.
   `serde` (with `derive`), `serde_json` and `getrandom`; for `orchestra-platform`
   only, `windows-sys` (Windows) and `rustix` (Linux and macOS), with the features
   listed in its `Cargo.toml` (including `Win32_Security_Credentials`, 2026-12-04, and
-  `Win32_System_Console` for the Ctrl+C handler, owner, 2026-12-08, PR 2F);
+  `Win32_System_Console` for the Ctrl+C handler, owner, 2026-12-08, PR 2F, and
+  `Win32_Networking_WinSock` for the app listener, owner, 2026-12-09, PR 3A);
   `secret-service` `=6.0.0` (Linux only, `default-features = false`, feature
   `crypto-rust` because the crate needs one to compile, and `rt-default`, zbus's own
   runtime, without which it can't connect; plain session, blocking API; 2026-12-04);
@@ -60,6 +61,22 @@ repository; `CHECKPOINT.md` records its decisions and the current step.
   `notify = { version = "=9.0.0" }` with its default features, which are only
   `macos_fsevent` (FSEvents on macOS); license CC0-1.0. No debouncer crates and no other
   features.
+  Approved on 2026-12-09 (Phase 3), as normal dependencies of `crates/orchestra` only,
+  for the app server: `axum = { version = "=0.8.9", default-features = false,
+  features = ["http1", "tokio", "ws"] }` and `tokio = { version = "=1.54.1",
+  default-features = false, features = ["rt-multi-thread", "net", "time", "sync",
+  "signal", "io-util"] }`. Existing blocking modules stay blocking and are called through
+  `spawn_blocking`; the runtime is built with `tokio::runtime::Builder`, not
+  `#[tokio::main]`. Any other crate or feature (`tower-http`, `serde_urlencoded`,
+  tokio `macros`, ...) needs the owner's OK.
+  Disclosed with that approval (2026-12-09, PR 3A): the two bring 69 crates in all
+  (counting themselves), 39 of them new to `Cargo.lock`. Among them: `hyper`,
+  `hyper-util`, `axum-core`, `tower`, `matchit`, `mime`, `tokio-macros` (tokio's
+  `macros` feature is switched on by axum's `tokio` feature and by `hyper-util`, not by
+  us), `tungstenite` and `tokio-tungstenite` with `sha1`, `base64`, `data-encoding` and
+  `rand` 0.9 (`rand_chacha`, `rand_core`, `ppv-lite86`, `zerocopy`, `zerocopy-derive`)
+  for `ws`, `socket2`, `mio` and `signal-hook-registry`. This is a disclosure, not a new
+  approval: the list is `cargo tree -p axum -p tokio -e normal --target all`.
 - **Toolchain:** `rust-toolchain.toml` pins the Rust version. Don't change it without
   the owner's OK.
 - **Layout:** a workspace at the repository root, with `crates/orchestra` (the app)

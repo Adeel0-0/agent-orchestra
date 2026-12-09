@@ -158,3 +158,28 @@ sorted, Go's escapes and Python's spacing. It uses one approved crate, `rusqlite
 The comparison suite runs a Go and a Rust **database tool** (`tests/parity/dbtool` and
 the `db_tool` example) on the same folders, and CI requires `TestDatabaseParity` and all
 5 of its parts to pass on each system.
+
+## App server (Phase 3, PR 3A)
+
+`crates/orchestra/src/app.rs` and `app/` hold the core of the local app server (Go's
+`internal/app`), on the approved `axum` and `tokio` crates. PR 3A has the checks Go's
+`net/http` makes before a handler runs (`app/gohttp.rs`), the loopback, `Origin`,
+forwarding and launch-token checks with the security headers and CSP
+(`app/security.rs`), routing with Go's 404 and 405 answers (`app/routes.rs`), JSON
+bodies (`app/body.rs`), the UI files built in by `build.rs` from `internal/webui/dist`
+and the one-use bootstrap nonces (`app/ui.rs`, `app/serve_content.rs`), and the
+endpoints that need no sessions, runs or players: `/api/capabilities`, `/api/settings`,
+`/api/folders/pick` and `/api/bootstrap`. `app/server.rs` has the 127.0.0.1 listener
+and Go's header and idle timeouts. The other routes answer 501 until PRs 3B–3D (see
+`PORTING.md`). The store stays blocking: handlers call it through `spawn_blocking`, and
+no lock is held across `.await`.
+
+The comparison suite runs a Go and a Rust **app tool** (`tests/parity/apptool` and the
+`app_tool` example) and sends both the same raw HTTP requests:
+
+```powershell
+cargo build -p orchestra --example app_tool --locked
+$env:PARITY_CANDIDATE_APP = (Resolve-Path target\debug\examples\app_tool.exe).Path
+go test -count=1 -run "TestApp" ./tests/parity
+Remove-Item Env:PARITY_CANDIDATE_APP
+```

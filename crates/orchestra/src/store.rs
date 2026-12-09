@@ -21,6 +21,9 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::gojson::{self, UnsupportedNumber, Value};
 
+mod settings;
+pub use settings::{DEFAULT_PLAYERS, PERMISSION_MODES, Settings};
+
 /// The database file in the data folder.
 pub const DATABASE_FILE: &str = "orchestra.db";
 

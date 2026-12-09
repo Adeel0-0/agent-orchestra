@@ -6,10 +6,12 @@
 
 #![forbid(unsafe_code)]
 
+pub mod app;
 pub mod cli;
 pub mod core;
 pub mod daemon;
 pub mod gitsync;
+mod gobytes;
 pub mod gojson;
 pub mod runner;
 pub mod store;

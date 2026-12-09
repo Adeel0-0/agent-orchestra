@@ -13,10 +13,12 @@ workspace = true
 # Win32_Storage_FileSystem and `fs` features on 2026-12-04, for the program finder; the
 # Win32_Security_Credentials feature and `secret-service` on 2026-12-04, for saved keys
 # (PR 1D); the Win32_System_Console feature on 2026-12-08, for Ctrl+C (PR 2F). Only the
-# features that are used are turned on.
+# features that are used are turned on. Win32_Networking_WinSock on 2026-12-09, for the
+# app listener's SO_EXCLUSIVEADDRUSE (PR 3A).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.101.0", features = [
     "Win32_Foundation",
+    "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",

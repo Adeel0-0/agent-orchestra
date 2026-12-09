@@ -475,8 +475,44 @@ impl<'a> Decoder<'a> {
 ///
 /// [`UnsupportedNumber`] for NaN or an infinity, which Go's encoder refuses too.
 pub fn encode(value: &Value, out: &mut String) -> Result<(), UnsupportedNumber> {
-    encode_work(vec![Work::Value(value)], out)
+    encode_work(vec![Work::Value(value)], PY_DUMPS, out)
 }
+
+/// Writes `value` as Go's encoder does, with no extra spaces (`,` and `:`). With
+/// `escape_html` it is `json.Marshal` (`<`, `>` and `&` become `<`, `>` and
+/// `&`); without it, an `Encoder` after `SetEscapeHTML(false)`. The app server
+/// writes its responses this way (Go's `writeJSON`).
+///
+/// # Errors
+///
+/// [`UnsupportedNumber`] for NaN or an infinity, which Go's encoder refuses too.
+pub fn encode_compact(
+    value: &Value,
+    escape_html: bool,
+    out: &mut String,
+) -> Result<(), UnsupportedNumber> {
+    let style = Style {
+        comma: ",",
+        colon: ":",
+        escape_html,
+    };
+    encode_work(vec![Work::Value(value)], style, out)
+}
+
+/// Separators and escaping for one way of writing JSON.
+#[derive(Clone, Copy)]
+struct Style {
+    comma: &'static str,
+    colon: &'static str,
+    escape_html: bool,
+}
+
+/// Go's `pyDumps`: Python's separators, no HTML escaping.
+const PY_DUMPS: Style = Style {
+    comma: ", ",
+    colon: ": ",
+    escape_html: false,
+};
 
 /// [`encode`] for an object's members, without copying them into a [`Value`].
 ///
@@ -489,8 +525,8 @@ pub fn encode_object(
 ) -> Result<(), UnsupportedNumber> {
     out.push('{');
     let mut work = vec![Work::Text("}")];
-    push_members(members, &mut work);
-    encode_work(work, out)
+    push_members(members, PY_DUMPS, &mut work);
+    encode_work(work, PY_DUMPS, out)
 }
 
 /// What is still to be written, last first.
@@ -501,43 +537,47 @@ enum Work<'a> {
 }
 
 /// Queues an object's members, after its `{` and before its `}`.
-fn push_members<'a>(members: &'a BTreeMap<String, Value>, work: &mut Vec<Work<'a>>) {
+fn push_members<'a>(members: &'a BTreeMap<String, Value>, style: Style, work: &mut Vec<Work<'a>>) {
     for (i, (key, item)) in members.iter().enumerate().rev() {
         work.push(Work::Value(item));
         work.push(Work::Key(key));
         if i > 0 {
-            work.push(Work::Text(", "));
+            work.push(Work::Text(style.comma));
         }
     }
 }
 
-fn encode_work(mut work: Vec<Work<'_>>, out: &mut String) -> Result<(), UnsupportedNumber> {
+fn encode_work(
+    mut work: Vec<Work<'_>>,
+    style: Style,
+    out: &mut String,
+) -> Result<(), UnsupportedNumber> {
     while let Some(next) = work.pop() {
         match next {
             Work::Text(text) => out.push_str(text),
             Work::Key(key) => {
-                encode_string(key, out);
-                out.push_str(": ");
+                write_string(key, style.escape_html, out);
+                out.push_str(style.colon);
             }
             Work::Value(Value::Null) => out.push_str("null"),
             Work::Value(Value::Bool(true)) => out.push_str("true"),
             Work::Value(Value::Bool(false)) => out.push_str("false"),
             Work::Value(Value::Number(n)) => encode_number(*n, out)?,
-            Work::Value(Value::String(s)) => encode_string(s, out),
+            Work::Value(Value::String(s)) => write_string(s, style.escape_html, out),
             Work::Value(Value::Array(items)) => {
                 out.push('[');
                 work.push(Work::Text("]"));
                 for (i, item) in items.iter().enumerate().rev() {
                     work.push(Work::Value(item));
                     if i > 0 {
-                        work.push(Work::Text(", "));
+                        work.push(Work::Text(style.comma));
                     }
                 }
             }
             Work::Value(Value::Object(members)) => {
                 out.push('{');
                 work.push(Work::Text("}"));
-                push_members(members, &mut work);
+                push_members(members, style, &mut work);
             }
         }
     }
@@ -546,9 +586,22 @@ fn encode_work(mut work: Vec<Work<'_>>, out: &mut String) -> Result<(), Unsuppor
 
 /// A string as Go's encoder writes it with HTML escaping off.
 pub fn encode_string(text: &str, out: &mut String) {
+    write_string(text, false, out);
+}
+
+/// A string as Go's encoder writes it; `escape_html` also escapes `<`, `>` and `&`
+/// (`json.Marshal`).
+pub fn encode_string_compact(text: &str, escape_html: bool, out: &mut String) {
+    write_string(text, escape_html, out);
+}
+
+fn write_string(text: &str, escape_html: bool, out: &mut String) {
     out.push('"');
     for c in text.chars() {
         match c {
+            '<' if escape_html => out.push_str("\\u003c"),
+            '>' if escape_html => out.push_str("\\u003e"),
+            '&' if escape_html => out.push_str("\\u0026"),
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
             '\u{8}' => out.push_str("\\b"),
