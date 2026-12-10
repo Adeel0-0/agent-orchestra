@@ -82,6 +82,9 @@ pub struct Request {
     pub headers: Headers,
     /// The body.
     pub body: Body,
+    /// hyper's request extensions; a WebSocket upgrade needs the connection's
+    /// upgrade handle from them. Empty for a request built with [`Request::new`].
+    pub extensions: http::Extensions,
 }
 
 impl Request {
@@ -93,6 +96,7 @@ impl Request {
             http10: false,
             headers: Headers::default(),
             body: Body::empty(),
+            extensions: http::Extensions::new(),
         }
     }
 
@@ -118,6 +122,7 @@ impl Request {
             http10: parts.version == Version::HTTP_10,
             headers,
             body,
+            extensions: parts.extensions,
         }
     }
 }

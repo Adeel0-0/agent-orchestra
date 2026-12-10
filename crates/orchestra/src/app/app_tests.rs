@@ -377,7 +377,7 @@ fn websocket_unauthenticated_or_cross_origin_is_rejected() {
         &[("Authorization", ""), ("Sec-WebSocket-Protocol", &good)],
     );
     assert_eq!(r.code, 401);
-    // An accepted credential on the events route waits for PR 3B: rejected for now.
+    // An accepted credential on the events route of an unknown session is rejected.
     let all: Vec<_> = upgrade
         .iter()
         .copied()

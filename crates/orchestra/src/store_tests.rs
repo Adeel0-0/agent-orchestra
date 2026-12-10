@@ -167,6 +167,31 @@ fn events_state_and_replay_offset_are_durable() {
     );
 }
 
+/// Go's `LastSeq` (used by `Manager.Subscribe`, PR 3B): 0 for an empty journal, the
+/// highest seq after appends, kept after a restart, and "Unknown session" first.
+#[test]
+fn last_seq_follows_the_journal_and_survives_reopen() {
+    let mut f = Fixture::new("last-seq");
+    let sid = f.session();
+    assert_eq!(f.store().last_seq(&sid).unwrap(), 0);
+    for text in ["a", "b", "c"] {
+        f.store()
+            .append(
+                &sid,
+                &event(&[("type", "text.delta"), ("text", text)]),
+                None,
+            )
+            .unwrap();
+    }
+    assert_eq!(f.store().last_seq(&sid).unwrap(), 3);
+    f.reopen();
+    assert_eq!(f.store().last_seq(&sid).unwrap(), 3);
+    match f.store().last_seq("missing") {
+        Err(StoreError::NotFound(msg)) => assert_eq!(msg, "Unknown session"),
+        other => panic!("{other:?}"),
+    }
+}
+
 /// Go: `TestStorePartialTranscriptMirrorIsRepairedFromJournal`.
 #[test]
 fn partial_transcript_mirror_is_repaired_from_journal() {

@@ -586,6 +586,20 @@ impl Store {
         Ok(out)
     }
 
+    /// The session's highest seq, or 0 when its journal is empty (Go's `LastSeq`).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::NotFound`] for an unknown session, or [`StoreError::Sql`].
+    pub fn last_seq(&self, sid: &str) -> Result<i64, StoreError> {
+        self.session(sid)?;
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(MAX(seq),0) FROM events WHERE session_id=?",
+            [sid],
+            |r| r.get(0),
+        )?)
+    }
+
     /// The saved player snapshot, or `None`.
     ///
     /// # Errors

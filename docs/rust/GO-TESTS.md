@@ -74,9 +74,9 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestLauncherRuntimeOwnsServerAndNonceNeverContainsAPIToken` |  | pass | |
 | `TestLauncherServePrintsURLAndTokenAndServesAPIOnly` | partly: `app::server::tests::serves_requests_over_http_and_stops`; printing in PR 3E | pass | |
 | `TestLauncherSocketIsRandomPortAndIPv4Loopback` | `app::server::tests::socket_is_random_port_and_ipv4_loopback`; parity `TestAppServerListensOnlyOnIPv4Loopback` | pass | |
-| `TestLiveDisconnectReplayRestartAndFollowupOverRealSockets` |  | pass | |
-| `TestLiveShutdownClosesSubscribersWithTryAgainLater` |  | pass | |
-| `TestLiveWebSocketBoundary` |  | pass | |
+| `TestLiveDisconnectReplayRestartAndFollowupOverRealSockets` |  | pass | partly (PR 3B, the socket parts): `app::events::tests::disconnect_replay_and_restart`, `app::events::tests::replay_then_live_and_client_close_is_echoed`; parity `TestAppEventsReplayAndLiveMatch`, `TestAppEventsReplayCrossesPages`. Turns, players and the backend id in PR 3C |
+| `TestLiveShutdownClosesSubscribersWithTryAgainLater` |  | pass | `app::events::tests::shutdown_closes_subscribers_with_try_again_later`, `app::hub::tests::close_drops_subscribers`; parity `TestAppEventsShutdownClosesWithTryAgainLater` (PR 3B; the running turn in PR 3C) |
+| `TestLiveWebSocketBoundary` |  | pass | `app::events::tests::websocket_boundary_refusals`, `app::events::tests::websocket_boundary_accepts`, `app::events::tests::websocket_boundary_protocol_checks`, `app::events::tests::handshake_checks_match_coder_websocket`, `app::events::tests::after_is_the_first_query_value_parsed_as_go_does`, `app::events::tests::subprotocol_is_the_first_orchestra_token_as_sent`; parity `TestAppEventsHandshakeMatches` (PR 3B) |
 | `TestMergeRefusesAWorktreeSwitchedToAnotherBranch` |  | pass | |
 | `TestMergeRefusesUncommittedWorkDirtyProjectAndConflicts` |  | pass | |
 | `TestOnlyOneRunAtATimePerProject` |  | pass | |
@@ -106,7 +106,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestSessionCloseCancelsRunningTurnsAndRefusesNewOnes` |  | pass | |
 | `TestSessionCompletedPlayerIsEvictedAndReconstructedForNextTurn` |  | pass | |
 | `TestSessionConcurrentTurnsAndSameProjectSessionsAreBlocked` |  | pass | |
-| `TestSessionDisconnectReconnectReplaysAndTurnContinues` |  | pass | |
+| `TestSessionDisconnectReconnectReplaysAndTurnContinues` |  | pass | partly (PR 3B, the replay): `app::hub::tests::reconnect_replays_after_the_last_seq`, `app::hub::tests::records_published_during_replay_are_sent_once`; the turn in PR 3C |
 | `TestSessionErrorWithoutTerminalEventMarksSessionError` |  | pass | |
 | `TestSessionHeartbeatExceptionCancelsTurnEvenIfReportingFails` |  | pass | |
 | `TestSessionImmediateCancelCleanupFailureIsDurableAndBlocked` |  | pass | |
@@ -117,14 +117,14 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestSessionPromptValidation` |  | pass | |
 | `TestSessionRestartRestoresPlayerStateAndBackendID` |  | pass | |
 | `TestSessionSendErrorAndPanicBecomeTurnFailures` | 2 | pass | |
-| `TestSessionSlowSubscriberCannotStallTurnAndCanReplay` |  | pass | |
-| `TestSessionSubscribeRejectsOffsetsBeyondJournal` |  | pass | |
+| `TestSessionSlowSubscriberCannotStallTurnAndCanReplay` |  | pass | `app::hub::tests::slow_subscriber_cannot_stall_publishing_and_can_replay`, `app::hub::tests::the_queue_holds_128_records`, `app::events::tests::slow_subscriber_is_closed_and_can_replay`; parity `TestAppEventsSlowSubscriberIsClosed` (PR 3B; with a running turn in PR 3C) |
+| `TestSessionSubscribeRejectsOffsetsBeyondJournal` |  | pass | `app::hub::tests::subscribe_rejects_offsets_beyond_journal` (PR 3B) |
 | `TestSessionUnchangedHistoryDoesNotSnapshotEachTextDelta` |  | pass | |
 | `TestStoreAppendDoesNotBlockOnPlantedTranscriptFIFO` |  | not run (!windows) | `store::tests::append_does_not_block_on_planted_transcript_fifo` |
 | `TestStoreAppendDoesNotFollowHardlinkedTranscript` |  | pass | `store::tests::append_does_not_follow_hardlinked_transcript` |
 | `TestStoreAppendDoesNotFollowPlantedTranscriptSymlink` |  | skip | `store::tests::append_does_not_follow_planted_transcript_symlink` |
 | `TestStoreAppendDoesNotMirrorOutsideTranscriptFolder` |  | pass | `store::tests::append_does_not_mirror_outside_transcript_folder` |
-| `TestStoreEventsStateAndReplayOffsetAreDurable` |  | pass | `store::tests::events_state_and_replay_offset_are_durable` |
+| `TestStoreEventsStateAndReplayOffsetAreDurable` |  | pass | `store::tests::events_state_and_replay_offset_are_durable`, `store::tests::last_seq_follows_the_journal_and_survives_reopen` (PR 3B) |
 | `TestStoreInvalidPathsIDsAndAgentsAreRejected` |  | pass | |
 | `TestStorePartialTranscriptMirrorIsRepairedFromJournal` |  | pass | `store::tests::partial_transcript_mirror_is_repaired_from_journal` |
 | `TestStoreProjectDedupAndSessionSurviveReopen` |  | pass | |
@@ -153,7 +153,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestVerifyStopsWhatItsCommandLeftRunning` |  | not run (!windows) | |
 | `TestVerifyThatCannotConfirmCleanupBlocksTheSession` |  | pass | |
 | `TestVerifyThatCannotSaveItsCleanupRecordDoesNotRun` |  | pass | |
-| `TestWebSocketUnauthenticatedOrCrossOriginIsRejectedBeforeAccept` | `app::tests::websocket_unauthenticated_or_cross_origin_is_rejected`, `app::security::tests::is_websocket_follows_go` | pass | |
+| `TestWebSocketUnauthenticatedOrCrossOriginIsRejectedBeforeAccept` | `app::tests::websocket_unauthenticated_or_cross_origin_is_rejected`, `app::security::tests::is_websocket_follows_go` | pass | over real sockets (PR 3B): `app::events::tests::websocket_boundary_refusals` |
 
 ## `internal/bus`
 

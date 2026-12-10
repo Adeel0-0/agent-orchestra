@@ -124,3 +124,13 @@ fn dropping_inside_a_runtime_does_not_panic() {
         second.running.stop().unwrap();
     });
 }
+
+/// The server's read deadlines are Go's `http.Server` settings in
+/// `internal/app/launcher.go`: `ReadHeaderTimeout` (`readHeaderLimit`, 10 s) and
+/// `IdleTimeout` (2 min). Tests that wait past them use shorter [`Timeouts`]; the
+/// comparison suite (`TestAppEventsStayOpenWhenIdle`) waits past the real ones.
+#[test]
+fn go_timeouts_are_gos_values() {
+    assert_eq!(GO_TIMEOUTS.header, Duration::from_secs(10));
+    assert_eq!(GO_TIMEOUTS.idle, Duration::from_secs(120));
+}

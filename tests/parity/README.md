@@ -236,6 +236,20 @@ an unfinished request head after about 10 seconds without a reply, and
 `TestAppServerListensOnlyOnIPv4Loopback` that both listen on 127.0.0.1 only. Without
 `PARITY_CANDIDATE_APP`, Go is compared with itself.
 
+The `TestAppEvents*` tests (`appws_test.go`) cover the session event stream over
+WebSocket. Both tools start on a copy of one data folder made by the Go `dbtool`, and
+take stdin commands after the token (`publish <sid> <json>`, `flood <sid> <n> <bytes>`,
+each answered with one line). They compare the handshake answers (bad `after`, unknown
+session, methods, versions, keys, subprotocols, and the `101` headers), replayed and
+live frames (also across replay pages), answers to client frames (ping, pong, text,
+binary, fragments, the 32768-byte read limit, closes), a stream that stays open past
+the 10 s header timeout, the 1013 close at shutdown, a slow subscriber closed with
+1013 that can replay the rest, and a client that sends pings without reading the pongs
+(the server must stop reading, then drop the connection without a close frame). `TestAppEventsClientProtocolErrorsMatch` sends frames
+that break RFC 6455; the Rust answers that differ are listed in `pendingProtocolErrors`
+(see `docs/rust/PORTING.md`) and must match exactly. `PARITY_SHOW_TEXT=1` logs each
+answer.
+
 ```powershell
 cargo build -p orchestra --example app_tool --locked
 $env:PARITY_CANDIDATE_APP = (Resolve-Path target\debug\examples\app_tool.exe).Path

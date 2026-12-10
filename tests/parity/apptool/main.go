@@ -14,17 +14,30 @@
 // fail to start: this tool only covers what needs no agent.
 //
 // It prints "ready <port>", then "nonce <n>" lines with four one-use bootstrap nonces,
-// and serves until stdin closes. Errors go to stderr with exit code 1; wrong arguments
-// exit with 2.
+// and serves until stdin closes. Each further stdin line is a command, answered with
+// one line:
+//
+//	publish <session-id> <json-object>
+//	    journals the event and sends it to the session's subscribers (Manager.Publish,
+//	    no player), prints "published <seq>" or "error <text>"
+//	flood <session-id> <count> <bytes>
+//	    publishes <count> events {"type":"text.delta","text":"xx..."} with <bytes>
+//	    letters each, as fast as it can, prints "flooded <last-seq>" or "error <text>"
+//
+// When stdin closes it stops the server as `orchestra ui` does (Runtime.Stop), which
+// closes event streams with TryAgainLater. Errors go to stderr with exit code 1; wrong
+// arguments exit with 2.
 package main
 
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/Adeel0-0/agent-orchestra/internal/app"
@@ -75,9 +88,63 @@ func run(data string, ui, picker bool) error {
 	for i := 0; i < nonces; i++ {
 		fmt.Printf("nonce %s\n", rt.App.Bootstrap.Issue(60e9))
 	}
-	_, err = io.Copy(io.Discard, stdin)
+	err = commands(stdin, rt.App)
 	if stopErr := rt.Stop(); err == nil {
 		err = stopErr
 	}
 	return err
+}
+
+// commands answers stdin commands until stdin closes.
+func commands(stdin *bufio.Reader, a *app.App) error {
+	for {
+		line, err := stdin.ReadString('\n')
+		if line = strings.TrimRight(line, "\r\n"); line != "" {
+			fmt.Println(command(a, line))
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func command(a *app.App, line string) string {
+	name, rest, _ := strings.Cut(line, " ")
+	switch name {
+	case "publish":
+		sid, raw, _ := strings.Cut(rest, " ")
+		var event map[string]any
+		if err := json.Unmarshal([]byte(raw), &event); err != nil || event == nil {
+			return "error the event must be a JSON object"
+		}
+		rec, err := a.Manager.Publish(sid, event)
+		if err != nil {
+			return "error " + err.Error()
+		}
+		return fmt.Sprintf("published %d", rec.Seq)
+	case "flood":
+		fields := strings.Fields(rest)
+		if len(fields) != 3 {
+			return "error usage: flood <session-id> <count> <bytes>"
+		}
+		count, err1 := strconv.Atoi(fields[1])
+		size, err2 := strconv.Atoi(fields[2])
+		if err1 != nil || err2 != nil || count < 1 || size < 0 {
+			return "error usage: flood <session-id> <count> <bytes>"
+		}
+		text := strings.Repeat("x", size)
+		var last int64
+		for i := 0; i < count; i++ {
+			rec, err := a.Manager.Publish(fields[0], map[string]any{"type": "text.delta", "text": text})
+			if err != nil {
+				return "error " + err.Error()
+			}
+			last = rec.Seq
+		}
+		return fmt.Sprintf("flooded %d", last)
+	}
+	return "error unknown command"
 }

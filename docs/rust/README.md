@@ -170,8 +170,11 @@ bodies (`app/body.rs`), the UI files built in by `build.rs` from `internal/webui
 and the one-use bootstrap nonces (`app/ui.rs`, `app/serve_content.rs`), and the
 endpoints that need no sessions, runs or players: `/api/capabilities`, `/api/settings`,
 `/api/folders/pick` and `/api/bootstrap`. `app/server.rs` has the 127.0.0.1 listener
-and Go's header and idle timeouts. The other routes answer 501 until PRs 3B–3D (see
-`PORTING.md`). The store stays blocking: handlers call it through `spawn_blocking`, and
+and Go's header and idle timeouts; an upgraded WebSocket has no read deadline.
+`app/events.rs` and `app/hub.rs` (PR 3B) serve `/api/sessions/<sid>/events`: Go's
+handshake answers, journal replay after `?after=`, live records from a bounded queue of
+128, and close 1013 for a slow subscriber and at shutdown. The other routes answer 501
+until PRs 3C–3D (see `PORTING.md`). The store stays blocking: handlers call it through `spawn_blocking`, and
 no lock is held across `.await`.
 
 The comparison suite runs a Go and a Rust **app tool** (`tests/parity/apptool` and the
