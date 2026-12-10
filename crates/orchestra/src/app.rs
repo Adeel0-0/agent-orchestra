@@ -8,17 +8,22 @@
 //! `GET`/`PUT /api/settings`, `POST /api/folders/pick` and `POST /api/bootstrap`.
 //! [`server`] has the listener and Go's server timeouts.
 //!
+//! PR 3B adds the session event stream over WebSocket (`events.rs`, `hub.rs`):
+//! `/api/sessions/<sid>/events?after=<seq>` replays the journal, then sends live
+//! records, and closes a slow subscriber (and every stream at shutdown) with 1013.
+//!
 //! Every other route is matched and method-checked like Go, then answers
-//! `501 {"error":"Not available in the Rust server yet"}` until its PR: event streams
-//! (3B), players, projects, sessions, attachments and search (3C), runs, review and
-//! diff (3D).
+//! `501 {"error":"Not available in the Rust server yet"}` until its PR: players,
+//! projects, sessions, attachments and search (3C), runs, review and diff (3D).
 //!
 //! The store and the other ported modules stay blocking: handlers call them through
 //! `tokio::task::spawn_blocking`, never on the async runtime.
 
 mod body;
 mod errors;
+mod events;
 mod gohttp;
+mod hub;
 mod routes;
 mod security;
 mod serve_content;
@@ -43,6 +48,8 @@ pub use ui::{
 };
 
 use body::read_body;
+use events::{Streams, Upgrade};
+use hub::Hub;
 use routes::{Route, match_route, method_allowed};
 use security::{Head, Security, is_websocket};
 
@@ -121,6 +128,10 @@ pub struct App {
 struct Inner {
     /// `None` once closed. A std mutex: it is only locked on blocking threads.
     store: Arc<Mutex<Option<Store>>>,
+    /// The session event subscribers.
+    hub: Arc<Hub>,
+    /// The open event streams.
+    streams: Streams,
     token: String,
     port: u16,
     bootstrap: BootstrapTokens,
@@ -161,6 +172,8 @@ impl App {
         Ok(Self {
             inner: Arc::new(Inner {
                 store: Arc::new(Mutex::new(Some(cfg.store))),
+                hub: Arc::new(Hub::new()),
+                streams: Streams::new(),
                 security: Security::new(cfg.port, &token, cfg.web.is_some()),
                 token,
                 port: cfg.port,
@@ -189,13 +202,16 @@ impl App {
         &self.inner.bootstrap
     }
 
-    /// Closes the store (Go's `Close`, for the parts ported so far). Later requests
-    /// that need the store fail with a 500. It blocks: call it off the async runtime.
+    /// Closes the store (Go's `Close`, for the parts ported so far): subscribers are
+    /// dropped and new event streams refused first, without waiting for open ones
+    /// ([`App::close_streams`] waits). Later requests that need the store fail with a
+    /// 500. It blocks: call it off the async runtime.
     ///
     /// # Errors
     ///
     /// The store's close error. Closing twice is fine.
     pub fn close(&self) -> Result<(), StoreError> {
+        self.close_hub();
         let store = self
             .inner
             .store
@@ -214,8 +230,9 @@ impl App {
             http10,
             headers,
             body,
+            extensions,
         } = req;
-        let (path, host) = match server_checks(&method, &target, http10, &headers) {
+        let (path, host, raw_query) = match server_checks(&method, &target, http10, &headers) {
             Ok(parts) => parts,
             Err(resp) => return resp,
         };
@@ -237,6 +254,16 @@ impl App {
         }
         let websocket = is_websocket(&headers);
         let route = match_route(&path, websocket, self.inner.web.is_some());
+        if let Route::Events(sid) = route {
+            let up = Upgrade {
+                method: &method,
+                http10,
+                headers: &headers,
+                raw_query: &raw_query,
+                extensions,
+            };
+            return self.events(sid, up, resp).await;
+        }
         let call = Call {
             method: &method,
             path: &path,
@@ -517,13 +544,13 @@ fn connection_error(reason: &str) -> Response {
 /// The checks Go's server makes before any handler runs, in Go's order: the request
 /// target parses, one `Host` at most, `Host` present on HTTP/1.1 (except `CONNECT`) and
 /// well formed, header values without control bytes, and no `Expect` but
-/// `100-continue`. `Ok` gives Go's `r.URL.Path` and `r.Host`.
+/// `100-continue`. `Ok` gives Go's `r.URL.Path`, `r.Host` and `r.URL.RawQuery`.
 fn server_checks(
     method: &str,
     target: &str,
     http10: bool,
     headers: &Headers,
-) -> Result<(Vec<u8>, Vec<u8>), Response> {
+) -> Result<(Vec<u8>, Vec<u8>, String), Response> {
     let Some(parsed) = gohttp::parse_request_target(method, target) else {
         return Err(connection_error("Bad Request"));
     };
@@ -556,7 +583,7 @@ fn server_checks(
         Some(host) if !host.is_empty() => host.into_bytes(),
         _ => headers.get("host").to_vec(),
     };
-    Ok((parsed.path, host))
+    Ok((parsed.path, host, parsed.raw_query))
 }
 
 #[cfg(test)]

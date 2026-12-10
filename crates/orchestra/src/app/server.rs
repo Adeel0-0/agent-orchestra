@@ -15,8 +15,11 @@
 //! see them. The wait for the rest of that head then gets the 2-minute idle limit; Go
 //! gives it 10 s from the end of the previous answer. Browsers don't pipeline.
 //!
-//! A WebSocket upgrade (PR 3B) must clear the deadlines: Go clears them when a
-//! connection is hijacked.
+//! Once a connection is upgraded to a WebSocket (a `101` answer), it has no read
+//! deadline at all, as in Go, which clears the deadlines when a connection is hijacked.
+//!
+//! [`Running::stop`] stops accepting, then closes the event streams with `TryAgainLater`
+//! and waits up to 10 s for them (Go's `wsShutdownWait`), then closes the store.
 
 use std::future::Future;
 use std::io;
@@ -57,6 +60,25 @@ pub fn reserve_listener() -> io::Result<std::net::TcpListener> {
     orchestra_platform::net::reserve_loopback_listener()
 }
 
+/// How long [`App::close_streams`](super::App::close_streams) waits for event streams
+/// at shutdown (Go's `wsShutdownWait`).
+pub const STREAMS_SHUTDOWN_WAIT: Duration = Duration::from_secs(10);
+
+/// The read deadlines of one server: Go's values, shorter in tests.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Timeouts {
+    /// Go's `ReadHeaderTimeout`.
+    pub(crate) header: Duration,
+    /// Go's `IdleTimeout`.
+    pub(crate) idle: Duration,
+}
+
+/// Go's `http.Server` settings in `internal/app/launcher.go`.
+const GO_TIMEOUTS: Timeouts = Timeouts {
+    header: READ_HEADER_TIMEOUT,
+    idle: IDLE_TIMEOUT,
+};
+
 /// Where a connection is in its request cycle.
 #[derive(Debug, Clone, Copy)]
 enum Phase {
@@ -66,24 +88,43 @@ enum Phase {
     Busy,
     /// Waiting for the next request until this time.
     Idle(Instant),
+    /// Upgraded to a WebSocket: no read deadline, ever (Go clears the deadlines when
+    /// it hijacks the connection).
+    Upgraded,
 }
 
 /// The shared phase of one connection: the socket reads it, the handler sets it.
 #[derive(Clone, Debug)]
-pub(crate) struct Conn(Arc<Mutex<Phase>>);
+pub(crate) struct Conn {
+    phase: Arc<Mutex<Phase>>,
+    timeouts: Timeouts,
+}
 
 impl Conn {
     fn set(&self, phase: Phase) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = phase;
+        *self.phase.lock().unwrap_or_else(PoisonError::into_inner) = phase;
     }
 
     fn get(&self) -> Phase {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.phase.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The handler answered `101 Switching Protocols`.
+    fn mark_upgraded(&self) {
+        self.set(Phase::Upgraded);
+    }
+
+    /// The answer is out: wait for the next request, unless upgraded.
+    fn idle(&self) {
+        let mut phase = self.phase.lock().unwrap_or_else(PoisonError::into_inner);
+        if !matches!(*phase, Phase::Upgraded) {
+            *phase = Phase::Idle(Instant::now() + self.timeouts.idle);
+        }
     }
 }
 
 /// Marks the connection busy until dropped, then idle (even if the client goes away
-/// and the handler is cancelled).
+/// and the handler is cancelled), or leaves it upgraded.
 struct BusyGuard(Conn);
 
 impl BusyGuard {
@@ -95,7 +136,7 @@ impl BusyGuard {
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
-        self.0.set(Phase::Idle(Instant::now() + IDLE_TIMEOUT));
+        self.0.idle();
     }
 }
 
@@ -107,11 +148,14 @@ pub(crate) struct TimedStream {
 }
 
 impl TimedStream {
-    fn new(inner: TcpStream) -> Self {
-        let deadline = Instant::now() + READ_HEADER_TIMEOUT;
+    fn new(inner: TcpStream, timeouts: Timeouts) -> Self {
+        let deadline = Instant::now() + timeouts.header;
         Self {
             inner,
-            conn: Conn(Arc::new(Mutex::new(Phase::Head(deadline)))),
+            conn: Conn {
+                phase: Arc::new(Mutex::new(Phase::Head(deadline))),
+                timeouts,
+            },
             sleep: Box::pin(tokio::time::sleep_until(deadline)),
         }
     }
@@ -131,7 +175,7 @@ impl AsyncRead for TimedStream {
         let before = buf.filled().len();
         let deadline = match phase {
             Phase::Head(at) | Phase::Idle(at) => Some(at),
-            Phase::Busy => None,
+            Phase::Busy | Phase::Upgraded => None,
         };
         if deadline.is_some_and(|at| Instant::now() >= at) {
             return Poll::Ready(Err(timed_out()));
@@ -142,8 +186,8 @@ impl AsyncRead for TimedStream {
                 if matches!(phase, Phase::Idle(_)) && buf.filled().len() > before {
                     // Go starts the header deadline once a new request's first bytes
                     // arrive.
-                    this.conn
-                        .set(Phase::Head(Instant::now() + READ_HEADER_TIMEOUT));
+                    let header = this.conn.timeouts.header;
+                    this.conn.set(Phase::Head(Instant::now() + header));
                 }
                 Poll::Ready(Ok(()))
             }
@@ -181,7 +225,7 @@ impl AsyncWrite for TimedStream {
 }
 
 /// The listener axum serves from: every accepted socket gets Go's deadlines.
-pub(crate) struct TimedListener(TcpListener);
+pub(crate) struct TimedListener(TcpListener, Timeouts);
 
 impl Listener for TimedListener {
     type Io = TimedStream;
@@ -193,7 +237,7 @@ impl Listener for TimedListener {
                 Ok((stream, addr)) => {
                     // Go turns Nagle off on accepted TCP connections too.
                     let _ = stream.set_nodelay(true);
-                    return (TimedStream::new(stream), addr);
+                    return (TimedStream::new(stream, self.1), addr);
                 }
                 // Out of descriptors and the like: wait as Go's server does, then retry.
                 Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
@@ -229,6 +273,15 @@ pub struct Running {
 ///
 /// The runtime could not start, or the listener can't be used.
 pub fn start(listener: std::net::TcpListener, app: App) -> io::Result<Running> {
+    start_with(listener, app, GO_TIMEOUTS)
+}
+
+/// [`start`] with other read deadlines, for tests.
+pub(crate) fn start_with(
+    listener: std::net::TcpListener,
+    app: App,
+    timeouts: Timeouts,
+) -> io::Result<Running> {
     let port = listener.local_addr()?.port();
     if port != app.port() {
         return Err(io::Error::new(
@@ -245,7 +298,7 @@ pub fn start(listener: std::net::TcpListener, app: App) -> io::Result<Running> {
     // Registered here, so a failure is start's error rather than a later one.
     let listener = {
         let _context = runtime.enter();
-        TimedListener(TcpListener::from_std(listener)?)
+        TimedListener(TcpListener::from_std(listener)?, timeouts)
     };
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
     let (done_tx, done_rx) = oneshot::channel();
@@ -280,8 +333,13 @@ pub fn start(listener: std::net::TcpListener, app: App) -> io::Result<Running> {
 }
 
 async fn handle(app: App, conn: Conn, req: axum::extract::Request) -> axum::http::Response<Body> {
-    let _busy = BusyGuard::new(conn);
-    app.handle(Request::from_http(req)).await.into_http()
+    let _busy = BusyGuard::new(conn.clone());
+    let resp = app.handle(Request::from_http(req)).await;
+    if resp.status == 101 {
+        // Set before the guard drops, so the upgraded socket never gets a deadline.
+        conn.mark_upgraded();
+    }
+    resp.into_http()
 }
 
 impl Running {
@@ -295,9 +353,11 @@ impl Running {
         &self.app
     }
 
-    /// Stops accepting, waits up to 5 s for open requests, ends the runtime and closes
-    /// the app's store. It blocks. Called from inside a tokio runtime, it can't wait:
-    /// open requests are cut off at once and the runtime ends in the background.
+    /// Stops accepting, waits up to 5 s for open requests, closes the event streams
+    /// with `TryAgainLater` and waits up to 10 s for them (Go's `Stop`, then `App.Close`),
+    /// ends the runtime and closes the app's store. It blocks. Called from inside a
+    /// tokio runtime, it can't wait: subscribers are dropped, open requests and streams
+    /// are cut off at once and the runtime ends in the background.
     ///
     /// # Errors
     ///
@@ -325,6 +385,7 @@ impl Running {
                         }
                     });
                 }
+                runtime.block_on(self.app.close_streams());
                 runtime.shutdown_timeout(Duration::from_secs(1));
             }
         }

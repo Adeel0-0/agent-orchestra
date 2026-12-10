@@ -57,16 +57,25 @@ func appTools(t *testing.T) (ref, cand string) {
 
 // appServer is one running app tool.
 type appServer struct {
-	port   int
-	nonces []string
-	stdin  io.WriteCloser
-	done   chan error
-	stderr *bytes.Buffer
+	tool    string
+	port    int
+	nonces  []string
+	stdin   io.WriteCloser
+	lines   chan string // the tool's stdout after the nonces
+	stopped chan struct{}
+	exitErr error // set before stopped closes
+	stderr  *bytes.Buffer
 }
 
 func startApp(t *testing.T, tool string, args ...string) *appServer {
 	t.Helper()
-	cmd := exec.Command(tool, append([]string{filepath.Join(t.TempDir(), "data")}, args...)...)
+	return startAppIn(t, tool, filepath.Join(t.TempDir(), "data"), args...)
+}
+
+// startAppIn starts a tool on the data folder data.
+func startAppIn(t *testing.T, tool, data string, args ...string) *appServer {
+	t.Helper()
+	cmd := exec.Command(tool, append([]string{data}, args...)...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -75,41 +84,44 @@ func startApp(t *testing.T, tool string, args ...string) *appServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &appServer{stdin: stdin, done: make(chan error, 1), stderr: &bytes.Buffer{}}
+	s := &appServer{tool: filepath.Base(tool), stdin: stdin, stopped: make(chan struct{}),
+		stderr: &bytes.Buffer{}, lines: make(chan string, 64)}
 	cmd.Stderr = s.stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	go func() { s.done <- cmd.Wait() }()
+	go func() {
+		s.exitErr = cmd.Wait()
+		close(s.stopped)
+	}()
 	t.Cleanup(func() {
 		stdin.Close()
 		select {
-		case err := <-s.done:
-			if err != nil {
-				t.Errorf("%s exited with %v: %s", filepath.Base(tool), err, s.stderr)
+		case <-s.stopped:
+			if s.exitErr != nil {
+				t.Errorf("%s exited with %v: %s", s.tool, s.exitErr, s.stderr)
 			}
 		case <-time.After(appStartLimit):
 			cmd.Process.Kill()
-			t.Errorf("%s did not stop when stdin closed", filepath.Base(tool))
+			t.Errorf("%s did not stop when stdin closed", s.tool)
 		}
 	})
 	if _, err := io.WriteString(stdin, appToken+"\n"); err != nil {
 		t.Fatal(err)
 	}
-	lines := make(chan string)
 	go func() {
 		scanner := bufio.NewScanner(stdout)
 		for scanner.Scan() {
-			lines <- scanner.Text()
+			s.lines <- scanner.Text()
 		}
-		close(lines)
+		close(s.lines)
 	}()
 	deadline := time.After(appStartLimit)
 	for len(s.nonces) < 4 {
 		select {
-		case line, ok := <-lines:
+		case line, ok := <-s.lines:
 			if !ok {
-				t.Fatalf("%s stopped before it was ready: %s", filepath.Base(tool), s.stderr)
+				t.Fatalf("%s stopped before it was ready: %s", s.tool, s.stderr)
 			}
 			kind, value, _ := strings.Cut(line, " ")
 			switch kind {
@@ -120,13 +132,42 @@ func startApp(t *testing.T, tool string, args ...string) *appServer {
 			case "nonce":
 				s.nonces = append(s.nonces, value)
 			default:
-				t.Fatalf("%s printed %q", filepath.Base(tool), line)
+				t.Fatalf("%s printed %q", s.tool, line)
 			}
 		case <-deadline:
-			t.Fatalf("%s was not ready within %s", filepath.Base(tool), appStartLimit)
+			t.Fatalf("%s was not ready within %s", s.tool, appStartLimit)
 		}
 	}
 	return s
+}
+
+// command sends one stdin command to the tool and returns its one-line answer.
+func (s *appServer) command(t *testing.T, line string) string {
+	t.Helper()
+	if _, err := io.WriteString(s.stdin, line+"\n"); err != nil {
+		t.Fatalf("%s: %v", s.tool, err)
+	}
+	select {
+	case answer, ok := <-s.lines:
+		if !ok {
+			t.Fatalf("%s stopped: %s", s.tool, s.stderr)
+		}
+		return answer
+	case <-time.After(appStartLimit):
+		t.Fatalf("%s did not answer %q", s.tool, line)
+	}
+	return ""
+}
+
+// stop closes the tool's stdin, which stops its server, and waits until it exits.
+func (s *appServer) stop(t *testing.T) {
+	t.Helper()
+	s.stdin.Close()
+	select {
+	case <-s.stopped:
+	case <-time.After(appStartLimit):
+		t.Fatalf("%s did not stop when stdin closed", s.tool)
+	}
 }
 
 // fill turns a request template into bytes for one server: {host}, {origin}, {port},
@@ -151,6 +192,30 @@ type appExchange struct {
 
 var boundaryPattern = regexp.MustCompile(`boundary=([0-9a-f]{60})`)
 
+// hidePort replaces the server's port with {port} where a response echoes a host
+// ("127.0.0.1:<port>", "localhost:<port>"): only after a colon and not followed by
+// another digit. A bare replace would also hit numbers that merely contain the port's
+// digits, such as 33554432 in the UI bundle or a Content-Length, and make the two
+// servers' bodies differ only because their random ports differ.
+func hidePort(text, port string) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(text, ":"+port)
+		if i < 0 {
+			b.WriteString(text)
+			return b.String()
+		}
+		end := i + 1 + len(port)
+		b.WriteString(text[:i+1])
+		if end < len(text) && text[end] >= '0' && text[end] <= '9' {
+			b.WriteString(port)
+		} else {
+			b.WriteString("{port}")
+		}
+		text = text[end:]
+	}
+}
+
 func (s *appServer) send(t *testing.T, method, raw string) appExchange {
 	t.Helper()
 	conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", s.port), appRequestLimit)
@@ -174,7 +239,7 @@ func (s *appServer) send(t *testing.T, method, raw string) appExchange {
 	}
 	port := strconv.Itoa(s.port)
 	norm := func(text string) string {
-		text = strings.ReplaceAll(text, port, "{port}")
+		text = hidePort(text, port)
 		if m := boundaryPattern.FindStringSubmatch(resp.Header.Get("Content-Type")); m != nil {
 			text = strings.ReplaceAll(text, m[1], "{boundary}")
 		}
