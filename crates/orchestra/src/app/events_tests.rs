@@ -216,6 +216,8 @@ impl Served {
             store: Store::open(&self.data).unwrap(),
             port,
             token: TOKEN.to_owned(),
+            player_health: None,
+            models: None,
             key_present: None,
             folder_picker: None,
             web: None,
@@ -801,8 +803,18 @@ fn a_client_that_pings_but_never_reads_is_dropped() {
             Ok(n) if written + n <= PING_FLOOD_LIMIT => written += n,
             Ok(_) => break false,
             Err(err) => {
+                // Blocked, or already dropped: filling large socket buffers (Linux
+                // autotunes them) can take longer than the server's 5 s pong limit, so
+                // the server may close before the client's write ever blocks.
                 assert!(
-                    matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
+                    matches!(
+                        err.kind(),
+                        ErrorKind::WouldBlock
+                            | ErrorKind::TimedOut
+                            | ErrorKind::ConnectionReset
+                            | ErrorKind::ConnectionAborted
+                            | ErrorKind::BrokenPipe
+                    ),
                     "{err}"
                 );
                 break true;

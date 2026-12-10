@@ -11,7 +11,8 @@
 //! a real one, and never a command argument), opens the store in `<data-folder>`, and
 //! serves on a random 127.0.0.1 port. "ui" serves the embedded UI and the bootstrap
 //! exchange; "api" serves the API only; "picker" adds a folder picker that answers
-//! "/picked/folder". No OpenRouter key is ever reported.
+//! "/picked/folder". No OpenRouter key is ever reported. `GET /api/players` reports
+//! fixed, made-up players and a one-model catalog, as Go's apptool does.
 //!
 //! It prints "ready <port>", then four "nonce <n>" lines, and serves until stdin
 //! closes. Errors go to stderr with exit code 1; wrong arguments exit with 2.
@@ -33,7 +34,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use orchestra::app::server::{reserve_listener, start};
-use orchestra::app::{App, AppConfig, BOOTSTRAP_TTL, Web};
+use orchestra::app::{App, AppConfig, BOOTSTRAP_TTL, PlayerHealth, Web};
 use orchestra::gojson::{self, Value};
 use orchestra::store::Store;
 
@@ -72,6 +73,15 @@ fn run(data: &Path, ui: bool, picker: bool) -> Result<(), Box<dyn std::error::Er
         store: Store::open(data)?,
         port,
         token,
+        player_health: Some(Arc::new(fixed_players)),
+        models: Some(Arc::new(|| {
+            let model = BTreeMap::from([
+                ("id".to_owned(), Value::String("vendor/model<1>".to_owned())),
+                ("name".to_owned(), Value::String("Model & co".to_owned())),
+                ("context_length".to_owned(), Value::Number(128_000.0)),
+            ]);
+            Ok(Some(vec![Value::Object(model)]))
+        })),
         key_present: Some(Arc::new(|| false)),
         folder_picker: if picker {
             Some(Arc::new(|| Ok("/picked/folder".to_owned())))
@@ -98,6 +108,33 @@ fn run(data: &Path, ui: bool, picker: bool) -> Result<(), Box<dyn std::error::Er
     served?;
     stopped?;
     Ok(())
+}
+
+/// The made-up player health `GET /api/players` reports (Go's `fixedPlayers` in
+/// `tests/parity/apptool`).
+fn fixed_players() -> Vec<PlayerHealth> {
+    let text = |s: &str| Some(s.to_owned());
+    vec![
+        PlayerHealth {
+            id: "codex".to_owned(),
+            name: "Codex".to_owned(),
+            path: text("C:/bin/codex"),
+            version: text("codex 1.0"),
+            ..PlayerHealth::default()
+        },
+        PlayerHealth {
+            id: "claude".to_owned(),
+            name: "Claude".to_owned(),
+            fix: text("Install <claude> & log in"),
+            ..PlayerHealth::default()
+        },
+        PlayerHealth {
+            id: "openrouter".to_owned(),
+            name: "OpenRouter".to_owned(),
+            logged_in: Some(false),
+            ..PlayerHealth::default()
+        },
+    ]
 }
 
 /// Answers stdin commands until EOF.

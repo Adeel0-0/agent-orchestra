@@ -12,17 +12,23 @@
 //! `/api/sessions/<sid>/events?after=<seq>` replays the journal, then sends live
 //! records, and closes a slow subscriber (and every stream at shutdown) with 1013.
 //!
+//! PR 3C-1 adds the data endpoints (`data.rs`): players, projects, listing and
+//! creating sessions (without starting a turn), search and attachments.
+//!
 //! Every other route is matched and method-checked like Go, then answers
-//! `501 {"error":"Not available in the Rust server yet"}` until its PR: players,
-//! projects, sessions, attachments and search (3C), runs, review and diff (3D).
+//! `501 {"error":"Not available in the Rust server yet"}` until its PR: messages,
+//! cancel and permissions (3C-2), isolated sessions, runs, review and diff (3D).
 //!
 //! The store and the other ported modules stay blocking: handlers call them through
 //! `tokio::task::spawn_blocking`, never on the async runtime.
 
 mod body;
+mod data;
 mod errors;
 mod events;
+mod gitread;
 mod gohttp;
+mod httptime;
 mod hub;
 mod routes;
 mod security;
@@ -40,6 +46,7 @@ use axum::body::Bytes;
 use crate::gojson::{self, Value};
 use crate::store::{Store, StoreError};
 
+pub use data::PlayerHealth;
 pub use errors::ApiError;
 pub use gohttp::{Headers, Request, Response};
 pub use ui::{
@@ -73,6 +80,13 @@ pub type FolderPicker = Arc<dyn Fn() -> Result<String, CallbackError> + Send + S
 /// return or log the key.
 pub type KeyPresent = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// Checks the local players for `GET /api/players` (Go's `PlayerHealth`). It blocks.
+pub type PlayerHealthCheck = Arc<dyn Fn() -> Vec<PlayerHealth> + Send + Sync>;
+
+/// The tools-capable OpenRouter catalog (Go's `Models`): `Ok(None)` is Go's nil list,
+/// and an error's text is shown to the user as `models_error`. It blocks.
+pub type ModelCatalog = Arc<dyn Fn() -> Result<Option<Vec<Value>>, CallbackError> + Send + Sync>;
+
 /// Receives the log lines Go prints with `log.Printf` (handler failures). They never
 /// hold the launch token.
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
@@ -85,6 +99,10 @@ pub struct AppConfig {
     pub port: u16,
     /// The launch token; empty makes a new one.
     pub token: String,
+    /// Checks the local players; `None` lists none.
+    pub player_health: Option<PlayerHealthCheck>,
+    /// The OpenRouter catalog; `None` is an empty list without an error.
+    pub models: Option<ModelCatalog>,
     /// Checks the keyring for `GET /api/settings`; `None` means no key.
     pub key_present: Option<KeyPresent>,
     /// The native folder picker; `None` in browser mode.
@@ -136,6 +154,8 @@ struct Inner {
     port: u16,
     bootstrap: BootstrapTokens,
     security: Security,
+    player_health: Option<PlayerHealthCheck>,
+    models: Option<ModelCatalog>,
     key_present: Option<KeyPresent>,
     folder_picker: Option<FolderPicker>,
     /// Held while a folder dialog is open.
@@ -178,6 +198,8 @@ impl App {
                 token,
                 port: cfg.port,
                 bootstrap: BootstrapTokens::new(),
+                player_health: cfg.player_health,
+                models: cfg.models,
                 key_present: cfg.key_present,
                 folder_picker: cfg.folder_picker,
                 picking: Arc::new(tokio::sync::Mutex::new(())),
@@ -268,6 +290,7 @@ impl App {
             method: &method,
             path: &path,
             headers: &headers,
+            raw_query: &raw_query,
         };
         self.route(route, call, body, &mut resp).await;
         resp
@@ -296,6 +319,13 @@ impl App {
                     Route::FoldersPick => self.pick_folder(&call, body, resp).await,
                     Route::Settings => self.settings(&call, body, resp).await,
                     Route::Bootstrap => self.exchange(&call, body, resp).await,
+                    Route::Players => self.players(resp).await,
+                    Route::Projects => self.projects(&call, body, resp).await,
+                    Route::ProjectSessions(pid) => self.sessions(&call, pid, body, resp).await,
+                    Route::ProjectSearch(pid) => self.search(&call, pid, resp).await,
+                    Route::SessionAttachment(sid, name) => {
+                        self.attachment(&call, sid, name, resp).await
+                    }
                     Route::Shell => {
                         resp.set_header("Content-Type", "text/html; charset=utf-8");
                         self.serve_file(&call, b"index.html", resp);
@@ -342,18 +372,32 @@ impl App {
         &self,
         f: impl FnOnce(&mut Store) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, ApiError> {
-        let store = Arc::clone(&self.inner.store);
-        blocking(move || {
-            let mut guard = store.lock().unwrap_or_else(PoisonError::into_inner);
-            match guard.as_mut() {
-                Some(store) => f(store).map_err(ApiError::from),
-                // Go: "store is closed", an internal error.
-                None => Err(ApiError::Internal("store is closed".to_owned())),
-            }
-        })
-        .await?
+        let store = self.store_handle();
+        blocking(move || lock_store(&store, f)).await?
     }
 
+    /// The shared store, for a blocking task that takes the lock more than once (see
+    /// [`lock_store`]).
+    fn store_handle(&self) -> Arc<Mutex<Option<Store>>> {
+        Arc::clone(&self.inner.store)
+    }
+}
+
+/// Runs `f` with the store locked, on the calling (blocking) thread; the lock is
+/// released when `f` returns.
+fn lock_store<T>(
+    store: &Mutex<Option<Store>>,
+    f: impl FnOnce(&mut Store) -> Result<T, StoreError>,
+) -> Result<T, ApiError> {
+    let mut guard = store.lock().unwrap_or_else(PoisonError::into_inner);
+    match guard.as_mut() {
+        Some(store) => f(store).map_err(ApiError::from),
+        // Go: "store is closed", an internal error.
+        None => Err(ApiError::Internal("store is closed".to_owned())),
+    }
+}
+
+impl App {
     /// Go's `settings`: `PUT` saves, then both methods answer with the settings and
     /// `openrouter_key_present`.
     async fn settings(
@@ -471,7 +515,7 @@ impl App {
             return;
         };
         resp.set_header("Content-Type", content_type(name));
-        serve_content::serve_content(resp, call.method, call.headers, &content);
+        serve_content::serve_content(resp, call.method, call.headers, &content, None);
     }
 }
 
@@ -480,6 +524,8 @@ struct Call<'a> {
     method: &'a str,
     path: &'a [u8],
     headers: &'a Headers,
+    /// Go's `r.URL.RawQuery`.
+    raw_query: &'a str,
 }
 
 /// Runs blocking work on tokio's blocking threads.
@@ -588,4 +634,4 @@ fn server_checks(
 
 #[cfg(test)]
 #[path = "app/app_tests.rs"]
-mod tests;
+pub(crate) mod tests;

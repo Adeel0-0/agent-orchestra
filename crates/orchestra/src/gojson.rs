@@ -166,6 +166,58 @@ pub fn type_field(input: &[u8]) -> String {
     }
 }
 
+/// The `"type"` and `"text"` of a journal payload as Go's search reads them with
+/// `json.Unmarshal` into `struct{ Type, Text string }` (`conversationText`), or `None`
+/// where Go gets an error and skips the event:
+///
+/// - Text that isn't valid JSON, or a top-level value other than an object or `null`,
+///   is an error; `null` gives two empty strings.
+/// - Only top-level members count, and their names match in any ASCII case. Each
+///   matching member with a string replaces the one before, `null` changes nothing, and
+///   any other value is an error (Go keeps decoding, then returns the error).
+#[must_use]
+pub fn type_and_text(input: &[u8]) -> Option<(String, String)> {
+    let mut fields = (String::new(), String::new());
+    check_syntax(input).ok()?;
+    let mut decoder = Decoder::new(input, true);
+    decoder.skip_space();
+    match decoder.peek() {
+        Some(b'n') => return Some(fields),
+        Some(b'{') => decoder.pos += 1,
+        _ => return None,
+    }
+    decoder.skip_space();
+    if decoder.peek() == Some(b'}') {
+        return Some(fields);
+    }
+    let mut failed = false;
+    // The syntax was checked, so these reads can't fail.
+    loop {
+        let key = decoder.key().ok()?;
+        let value = decoder.value().ok()?;
+        let field = if key.eq_ignore_ascii_case("type") {
+            Some(&mut fields.0)
+        } else if key.eq_ignore_ascii_case("text") {
+            Some(&mut fields.1)
+        } else {
+            None
+        };
+        if let Some(field) = field {
+            match &value {
+                Value::String(text) => field.clone_from(text),
+                Value::Null => {}
+                _ => failed = true,
+            }
+        }
+        decoder.skip_space();
+        if decoder.peek() != Some(b',') {
+            break;
+        }
+        decoder.pos += 1;
+    }
+    (!failed).then_some(fields)
+}
+
 /// One unfinished array or object while decoding.
 enum Frame {
     Array(Vec<Value>),

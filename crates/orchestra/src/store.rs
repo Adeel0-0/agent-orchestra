@@ -1,10 +1,10 @@
 //! The app's SQLite journal, copied from Go's `internal/app/store.go` and
 //! `store_runs.go` (Go reference: see `CHECKPOINT.md`).
 //!
-//! So far only the parts that the comparison suite's database tests need are here:
-//! opening a data folder (server lock, recovery, transcript repair), adding an event,
-//! and the `cleanup_pending` records that keep a project blocked until cleanup is
-//! confirmed. Rust and Go must be able to open the same folder one after the other, so
+//! So far: opening a data folder (server lock, recovery, transcript repair), adding an
+//! event, the `cleanup_pending` records that keep a project blocked until cleanup is
+//! confirmed, settings, and (PR 3C-1) projects, session creation and listing, search
+//! (`search.go`) and attachments (`attachments.go`). Rust and Go must be able to open the same folder one after the other, so
 //! every statement, PRAGMA and payload byte matches Go's.
 
 use std::collections::BTreeMap;
@@ -21,7 +21,20 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::gojson::{self, UnsupportedNumber, Value};
 
+mod attachments;
+mod folder;
+mod projects;
+mod search;
 mod settings;
+pub use attachments::Attachment;
+pub(crate) use attachments::MAX_IMAGE_BYTES;
+#[cfg(test)]
+pub(crate) use folder::slow_resolve;
+pub(crate) use projects::ProjectFolder;
+pub(crate) use projects::py_strip;
+pub use projects::{NewSession, Project};
+pub use search::{CancelOnDrop, SearchHit, SearchResult, SearchStop};
+pub(crate) use search::{check_query, search_in};
 pub use settings::{DEFAULT_PLAYERS, PERMISSION_MODES, Settings};
 
 /// The database file in the data folder.
@@ -177,6 +190,9 @@ pub enum StoreError {
     /// Saved data can't be read, such as a player snapshot that isn't a JSON object.
     /// Go returns its JSON error, which the server shows as an internal error.
     Corrupt(String),
+    /// A search was cancelled or ran out of time in the middle of reading a session
+    /// (Go's context error, an internal error).
+    Cancelled(&'static str),
 }
 
 impl fmt::Display for StoreError {
@@ -190,6 +206,7 @@ impl fmt::Display for StoreError {
             Self::Encode(err) => err.fmt(f),
             Self::NotFound(msg) | Self::Request(msg) => f.write_str(msg),
             Self::Corrupt(msg) => f.write_str(msg),
+            Self::Cancelled(msg) => f.write_str(msg),
         }
     }
 }
@@ -201,7 +218,11 @@ impl std::error::Error for StoreError {
             Self::Io { source, .. } => Some(source),
             Self::Sql(err) => Some(err),
             Self::Encode(err) => Some(err),
-            Self::Owned | Self::NotFound(_) | Self::Request(_) | Self::Corrupt(_) => None,
+            Self::Owned
+            | Self::NotFound(_)
+            | Self::Request(_)
+            | Self::Corrupt(_)
+            | Self::Cancelled(_) => None,
         }
     }
 }
@@ -235,6 +256,8 @@ fn io_error(op: &'static str, path: &Path) -> impl FnOnce(io::Error) -> StoreErr
 pub struct Store {
     conn: Connection,
     _lock: ServerLock,
+    /// The data folder (Go's `s.root`).
+    root: PathBuf,
     transcripts: PathBuf,
     warnings: Vec<String>,
 }
@@ -274,6 +297,7 @@ impl Store {
         let mut store = Self {
             conn,
             _lock: lock,
+            root: root.to_path_buf(),
             transcripts,
             warnings: Vec::new(),
         };

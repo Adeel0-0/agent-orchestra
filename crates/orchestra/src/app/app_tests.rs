@@ -39,33 +39,35 @@ fn test_web() -> Web {
 }
 
 /// An app on a store in a new temporary folder (Go's `newAPIFixture`).
-struct Fixture {
-    app: App,
-    rt: tokio::runtime::Runtime,
+pub(crate) struct Fixture {
+    pub(crate) app: App,
+    pub(crate) rt: tokio::runtime::Runtime,
     /// Dropped last, after the app's store is closed.
-    _dir: TestDir,
+    pub(crate) dir: TestDir,
 }
 
-struct Reply {
-    code: u16,
-    body: String,
+pub(crate) struct Reply {
+    pub(crate) code: u16,
+    pub(crate) body: String,
     resp: Response,
 }
 
 impl Reply {
-    fn header(&self, name: &str) -> &str {
+    pub(crate) fn header(&self, name: &str) -> &str {
         self.resp.header(name).unwrap_or_default()
     }
 }
 
 impl Fixture {
-    fn new(name: &str, edit: impl FnOnce(&mut AppConfig)) -> Self {
+    pub(crate) fn new(name: &str, edit: impl FnOnce(&mut AppConfig)) -> Self {
         let dir = TestDir::new(name);
         let store = Store::open(&dir.path().join("data")).unwrap();
         let mut cfg = AppConfig {
             store,
             port: TEST_PORT,
             token: TEST_TOKEN.to_owned(),
+            player_health: None,
+            models: None,
             key_present: None,
             folder_picker: None,
             web: None,
@@ -76,7 +78,7 @@ impl Fixture {
         Self {
             app,
             rt: runtime(),
-            _dir: dir,
+            dir,
         }
     }
 
@@ -90,7 +92,7 @@ impl Fixture {
 
     /// Go's `f.do`: Host and Bearer token by default; an empty value in `extra`
     /// removes that header, any other value replaces it.
-    fn call(
+    pub(crate) fn call(
         &self,
         method: &str,
         target: &str,
@@ -126,7 +128,7 @@ impl Fixture {
         }
     }
 
-    fn get(&self, target: &str, extra: &[(&str, &str)]) -> Reply {
+    pub(crate) fn get(&self, target: &str, extra: &[(&str, &str)]) -> Reply {
         self.call("GET", target, None, extra)
     }
 }
@@ -602,6 +604,8 @@ fn ui_missing_assets_are_refused() {
         store,
         port: TEST_PORT,
         token: TEST_TOKEN.to_owned(),
+        player_health: None,
+        models: None,
         key_present: None,
         folder_picker: None,
         web: Some(only_index),
@@ -638,6 +642,8 @@ fn new_rejects_bad_port_and_token() {
             store,
             port,
             token: token.to_owned(),
+            player_health: None,
+            models: None,
             key_present: None,
             folder_picker: None,
             web: None,
@@ -652,6 +658,8 @@ fn new_rejects_bad_port_and_token() {
         store,
         port: TEST_PORT,
         token: String::new(),
+        player_health: None,
+        models: None,
         key_present: None,
         folder_picker: None,
         web: None,

@@ -11,7 +11,8 @@
 // (ReadHeaderTimeout, IdleTimeout, exclusive address on Windows). "ui" serves the
 // embedded UI and the bootstrap exchange; "api" serves the API only. "picker" adds a
 // native folder picker that answers with the fixed text "/picked/folder". Agents always
-// fail to start: this tool only covers what needs no agent.
+// fail to start: this tool only covers what needs no agent. GET /api/players reports
+// fixed, made-up players and a one-model catalog (fixedPlayers).
 //
 // It prints "ready <port>", then "nonce <n>" lines with four one-use bootstrap nonces,
 // and serves until stdin closes. Each further stdin line is a command, answered with
@@ -72,7 +73,11 @@ func run(data string, ui, picker bool) error {
 		Factory: func(app.Session, string) (players.Player, error) {
 			return nil, errors.New("apptool starts no agents")
 		},
-		KeyPresent: func() bool { return false },
+		KeyPresent:   func() bool { return false },
+		PlayerHealth: func(context.Context) []app.PlayerHealth { return fixedPlayers() },
+		Models: func(context.Context) ([]any, error) {
+			return []any{map[string]any{"id": "vendor/model<1>", "name": "Model & co", "context_length": 128000.0}}, nil
+		},
 	}
 	if ui {
 		cfg.Web = webui.FS()
@@ -93,6 +98,18 @@ func run(data string, ui, picker bool) error {
 		err = stopErr
 	}
 	return err
+}
+
+// fixedPlayers is the made-up player health GET /api/players reports (the same in
+// app_tool.rs): one ready player, one missing with a fix that needs HTML escaping, and
+// OpenRouter logged out with the catalog.
+func fixedPlayers() []app.PlayerHealth {
+	path, version, fix, no := "C:/bin/codex", "codex 1.0", "Install <claude> & log in", false
+	return []app.PlayerHealth{
+		{ID: "codex", Name: "Codex", Path: &path, Version: &version},
+		{ID: "claude", Name: "Claude", Fix: &fix},
+		{ID: "openrouter", Name: "OpenRouter", LoggedIn: &no},
+	}
 }
 
 // commands answers stdin commands until stdin closes.

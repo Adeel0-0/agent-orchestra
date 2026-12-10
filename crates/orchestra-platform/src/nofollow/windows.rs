@@ -47,3 +47,11 @@ pub(super) fn open_append_no_follow(path: &Path) -> io::Result<File> {
     }
     Ok(file)
 }
+
+pub(super) fn open_read_no_follow(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+}
