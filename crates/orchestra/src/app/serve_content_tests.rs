@@ -32,6 +32,10 @@ fn parse_range_follows_go() {
 }
 
 fn serve(method: &str, pairs: &[(&str, &str)]) -> Response {
+    serve_at(method, pairs, None)
+}
+
+fn serve_at(method: &str, pairs: &[(&str, &str)], modtime: Option<ModTime>) -> Response {
     let mut headers = Headers::default();
     for (name, value) in pairs {
         headers.add(name, *value);
@@ -43,6 +47,7 @@ fn serve(method: &str, pairs: &[(&str, &str)]) -> Response {
         method,
         &headers,
         &Bytes::from_static(b"0123456789"),
+        modtime,
     );
     resp
 }
@@ -114,5 +119,108 @@ fn preconditions_without_etag_or_modtime() {
         )
         .status,
         200
+    );
+}
+
+/// A file's time: `Last-Modified`, and the date conditions read with Go's
+/// `http.ParseTime` (Go's `checkIfModifiedSince`, `checkIfUnmodifiedSince`,
+/// `checkIfRange`). The file was changed at 15:04:05.5, which Go truncates.
+#[test]
+fn a_file_time_sets_last_modified_and_date_conditions() {
+    let at = Some(ModTime {
+        secs: 1_136_214_245,
+        epoch: false,
+    });
+    let same = "Mon, 02 Jan 2006 15:04:05 GMT";
+    let before = "Mon, 02 Jan 2006 15:04:04 GMT";
+    let resp = serve_at("GET", &[], at);
+    assert_eq!(resp.header("Last-Modified"), Some(same));
+    let resp = serve_at("GET", &[("If-Modified-Since", same)], at);
+    assert_eq!((resp.status, resp.header("Content-Type")), (304, None));
+    assert_eq!(resp.header("Last-Modified"), Some(same));
+    assert_eq!(
+        serve_at("GET", &[("If-Modified-Since", before)], at).status,
+        200
+    );
+    assert_eq!(
+        serve_at("GET", &[("If-Modified-Since", "junk")], at).status,
+        200
+    );
+    // Only GET and HEAD look at If-Modified-Since.
+    assert_eq!(
+        serve_at("POST", &[("If-Modified-Since", same)], at).status,
+        200
+    );
+    // An If-None-Match list wins over If-Modified-Since.
+    let both = [("If-None-Match", "\"x\""), ("If-Modified-Since", same)];
+    assert_eq!(serve_at("GET", &both, at).status, 200);
+    assert_eq!(
+        serve_at("GET", &[("If-Unmodified-Since", before)], at).status,
+        412
+    );
+    assert_eq!(
+        serve_at("GET", &[("If-Unmodified-Since", same)], at).status,
+        200
+    );
+    // If-Match wins over If-Unmodified-Since.
+    let both = [("If-Match", "*"), ("If-Unmodified-Since", before)];
+    assert_eq!(serve_at("GET", &both, at).status, 200);
+    let ranged = |if_range: &str| {
+        serve_at("GET", &[("Range", "bytes=0-1"), ("If-Range", if_range)], at).status
+    };
+    assert_eq!(ranged(same), 206);
+    assert_eq!(ranged("Monday, 02-Jan-06 15:04:05 GMT"), 206);
+    assert_eq!(ranged(before), 200);
+    assert_eq!(ranged("\"tag\""), 200);
+    // The epoch is no time at all for Last-Modified and the If-*-Since headers, but
+    // If-Range still compares it.
+    let epoch = Some(ModTime {
+        secs: 0,
+        epoch: true,
+    });
+    let resp = serve_at("GET", &[("If-Modified-Since", same)], epoch);
+    assert_eq!((resp.status, resp.header("Last-Modified")), (200, None));
+    let resp = serve_at(
+        "GET",
+        &[
+            ("Range", "bytes=0-1"),
+            ("If-Range", "Thu, 01 Jan 1970 00:00:00 GMT"),
+        ],
+        epoch,
+    );
+    assert_eq!(resp.status, 206);
+}
+
+#[test]
+fn file_times_are_whole_seconds() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let half = Duration::from_millis(500);
+    assert_eq!(
+        ModTime::of(UNIX_EPOCH),
+        ModTime {
+            secs: 0,
+            epoch: true
+        }
+    );
+    assert_eq!(
+        ModTime::of(UNIX_EPOCH + half),
+        ModTime {
+            secs: 0,
+            epoch: false
+        }
+    );
+    assert_eq!(
+        ModTime::of(UNIX_EPOCH - half),
+        ModTime {
+            secs: -1,
+            epoch: false
+        }
+    );
+    assert_eq!(
+        ModTime::of(UNIX_EPOCH - 2 * half),
+        ModTime {
+            secs: -1,
+            epoch: false
+        }
     );
 }

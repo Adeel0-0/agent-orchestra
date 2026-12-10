@@ -8,7 +8,7 @@
 //! (Go's `Chmod`) and folders. Accepted paths wait in a set; once nothing new has arrived
 //! for the debounce time, the callback gets them sorted, in one call.
 
-mod fnmatch;
+pub(crate) mod fnmatch;
 pub(crate) mod gorel;
 
 pub use fnmatch::{PatternError, PatternErrorKind, translate};

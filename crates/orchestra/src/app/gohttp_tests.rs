@@ -87,3 +87,23 @@ fn header_values_follow_go() {
     assert_eq!(h.get("Origin"), b"a");
     assert_eq!(h.get("Missing"), b"");
 }
+
+/// Go gives a length only to a body that fits its 2048-byte buffer, or one whose
+/// handler set `Content-Length`.
+#[test]
+fn long_bodies_have_an_unknown_length_like_go() {
+    use axum::body::HttpBody as _;
+    let length = |size: usize, explicit: bool| {
+        let mut resp = Response {
+            body: Bytes::from(vec![b'x'; size]),
+            ..Response::default()
+        };
+        if explicit {
+            resp.set_header("Content-Length", size.to_string());
+        }
+        resp.into_http().body().size_hint().exact()
+    };
+    assert_eq!(length(2048, false), Some(2048));
+    assert_eq!(length(2049, false), None);
+    assert_eq!(length(4096, true), Some(4096));
+}

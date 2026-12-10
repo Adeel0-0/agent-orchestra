@@ -23,3 +23,8 @@ pub(super) fn open_append_no_follow(path: &Path) -> io::Result<File> {
     }
     Ok(file)
 }
+
+pub(super) fn open_read_no_follow(path: &Path) -> io::Result<File> {
+    let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits().cast_signed();
+    OpenOptions::new().read(true).custom_flags(flags).open(path)
+}

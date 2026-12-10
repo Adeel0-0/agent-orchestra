@@ -28,6 +28,8 @@ fn start_app(name: &str) -> Served {
         store: Store::open(&root.join("data")).unwrap(),
         port,
         token: TOKEN.to_owned(),
+        player_health: None,
+        models: None,
         key_present: None,
         folder_picker: None,
         web: None,

@@ -36,15 +36,15 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestAPIIsolatedSessionReviewRoutes` |  | pass | |
 | `TestAPIMessagesCancelAndPermissionRoutes` |  | pass | |
 | `TestAPIMessagesWithImages` |  | pass | |
-| `TestAPIPlayersCombinesHealthAndCatalog` | partly: `app::tests::settings_round_trip_and_report_the_key` (`openrouter_key_present`); players in PR 3C | pass | |
-| `TestAPIProjectSessionSettingsAndDiffEndpoints` | partly: `app::tests::settings_round_trip_and_report_the_key`, `store::settings::tests::*`; projects/sessions in 3C, diff in 3D | pass | |
+| `TestAPIPlayersCombinesHealthAndCatalog` | `app::data::tests::api_players_combines_health_and_catalog`, `app::data::tests::players_catalog_is_escaped_like_go`, `app::tests::settings_round_trip_and_report_the_key` (`openrouter_key_present`) | pass | |
+| `TestAPIProjectSessionSettingsAndDiffEndpoints` | partly: `app::data::tests::api_project_session_settings_endpoints`, `app::data::tests::a_git_project_gives_the_base_commit`, `app::tests::settings_round_trip_and_report_the_key`, `store::settings::tests::*`; diff in 3D | pass | |
 | `TestAPIRunRoutes` |  | pass | |
 | `TestAPIUnexpectedHandlerErrorIsServerError` | `app::tests::unexpected_handler_error_is_server_error` (closed store; the player factory arrives in 3C) | pass | |
-| `TestAPIValidationErrorsAreCleanAndSecretsAreNotSettings` | `app::tests::validation_errors_are_clean_and_secrets_are_not_settings` (settings, 405, 404 and API-only parts; projects in 3C) | pass | |
+| `TestAPIValidationErrorsAreCleanAndSecretsAreNotSettings` | `app::tests::validation_errors_are_clean_and_secrets_are_not_settings`, `app::data::tests::api_validation_errors_are_clean` (projects and sessions), `app::data::tests::session_creation_errors_follow_go` | pass | |
 | `TestAgentConfigChangesAreDetected` |  | pass | |
 | `TestAnIdleTurnIsStoppedAndFailsTheRun` |  | pass | |
-| `TestAttachmentsAreCheckedStoredAndServedByName` |  | pass | |
-| `TestAttachmentsRejectWrongTypesSizesAndCounts` |  | pass | |
+| `TestAttachmentsAreCheckedStoredAndServedByName` | `store::attachments::tests::attachments_are_checked_stored_and_served_by_name`, `app::data::tests::attachments_are_served_by_name_only` | pass | |
+| `TestAttachmentsRejectWrongTypesSizesAndCounts` | `store::attachments::tests::attachments_reject_wrong_types_sizes_and_counts`, `store::attachments::tests::one_bad_image_stores_nothing` | pass | |
 | `TestCancelRunStopsTheRunningTurn` |  | pass | |
 | `TestCleanupThatCannotBeSavedKeepsTheProjectBlocked` |  | pass | |
 | `TestCommitRefusesANestedRepositoryTheAgentCreated` |  | pass | |
@@ -98,8 +98,8 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestReviewPromptStaysUnderThePromptLimit` |  | pass | |
 | `TestReviewStateReportsBranchAheadAndDirty` |  | pass | |
 | `TestSamePathTreatsShortAndLongWindowsNamesAsOne` |  | skip (windows only) | |
-| `TestSearchIsBoundedSafeAndCancellable` |  | pass | |
-| `TestSearchSessionsFindsTitlesPromptsAndAssistantText` |  | pass | |
+| `TestSearchIsBoundedSafeAndCancellable` | `store::search::tests::search_is_bounded_safe_and_cancellable`, `store::search::tests::a_search_past_its_time_is_partial`, `store::search::tests::a_dropped_guard_cancels`, `app::data::tests::search_route_answers_like_go` | pass | |
+| `TestSearchSessionsFindsTitlesPromptsAndAssistantText` | `store::search::tests::search_sessions_finds_titles_prompts_and_assistant_text` | pass | |
 | `TestSessionCancelImmediatelyReleasesWriterAndCanRestart` |  | pass | |
 | `TestSessionCancelIsBoundedWhenTheAgentNeverReturns` |  | pass | |
 | `TestSessionCleanupFailureBlocksProjectUntilExplicitConfirmation` |  | pass | |
@@ -125,9 +125,9 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestStoreAppendDoesNotFollowPlantedTranscriptSymlink` |  | skip | `store::tests::append_does_not_follow_planted_transcript_symlink` |
 | `TestStoreAppendDoesNotMirrorOutsideTranscriptFolder` |  | pass | `store::tests::append_does_not_mirror_outside_transcript_folder` |
 | `TestStoreEventsStateAndReplayOffsetAreDurable` |  | pass | `store::tests::events_state_and_replay_offset_are_durable`, `store::tests::last_seq_follows_the_journal_and_survives_reopen` (PR 3B) |
-| `TestStoreInvalidPathsIDsAndAgentsAreRejected` |  | pass | |
+| `TestStoreInvalidPathsIDsAndAgentsAreRejected` | `store::projects::tests::invalid_paths_ids_and_agents_are_rejected` | pass | |
 | `TestStorePartialTranscriptMirrorIsRepairedFromJournal` |  | pass | `store::tests::partial_transcript_mirror_is_repaired_from_journal` |
-| `TestStoreProjectDedupAndSessionSurviveReopen` |  | pass | |
+| `TestStoreProjectDedupAndSessionSurviveReopen` | `store::projects::tests::project_dedup_and_session_survive_reopen` | pass | |
 | `TestStoreRepairDoesNotFollowPlantedTempSymlink` |  | skip | `store::tests::repair_does_not_follow_planted_temp_symlink` |
 | `TestStoreRepairReplacesSymlinkEvenWhenTargetSizeMatches` |  | skip | `store::tests::repair_replaces_symlink_even_when_target_size_matches` |
 | `TestStoreRestartMarksRunningSessionInterruptedOnce` |  | pass | `store::tests::restart_marks_running_session_interrupted_once` |

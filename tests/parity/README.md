@@ -250,6 +250,29 @@ that break RFC 6455; the Rust answers that differ are listed in `pendingProtocol
 (see `docs/rust/PORTING.md`) and must match exactly. `PARITY_SHOW_TEXT=1` logs each
 answer.
 
+`TestAppDataMatches` (`app_data_test.go`, PR 3C-1) covers players, projects, sessions
+(created without a turn), search and attachments. Both tools serve a copy of one
+`dbtool make` folder with the same attachment files and file times planted in it (and,
+on Windows, a junction named like an attachment). It sends about 120 requests in
+order, errors included: unknown or non-UTF-8 project and session ids, bad JSON,
+missing and extra fields, unknown players, odd and over-long search queries, and
+attachment names with `..`, `%2F`, `%5C`, drive letters, UNC paths, NUL bytes and
+streams, plus `Range` and `If-*` date headers. The subtest `git project` adds a git
+project on each tool and compares a session made there (which gets `base_commit`); its
+git ignores the user's and the system's settings. Without git on `PATH` the subtest is
+skipped by name, or fails when `CI` is set. The tools both answer `/api/players` from
+the same fixed player list. Only two things are normalised, in this test only: a
+32-hex-digit id not in the seed becomes `{new-N}` (numbered by first appearance in that
+tool's answers), and a time between the test's start and a minute from now becomes
+`{now}`: `created` only in an object the seed didn't make, `updated` and `last_opened`
+in any (opening the folder rewrites the seed's interrupted and unconfirmed sessions,
+and adding a seeded project again its `last_opened`). Every seeded time the servers
+didn't write is older than the test, so it is compared exactly. When either changes a
+body, its `Content-Length` must first equal the raw body's length, then becomes
+`{length}`. A few reference answers are also checked
+(for example `201` for a new session and `404` for a junction), so the cases test what
+they say.
+
 ```powershell
 cargo build -p orchestra --example app_tool --locked
 $env:PARITY_CANDIDATE_APP = (Resolve-Path target\debug\examples\app_tool.exe).Path

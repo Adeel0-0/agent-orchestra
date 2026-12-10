@@ -216,6 +216,8 @@ impl Served {
             store: Store::open(&self.data).unwrap(),
             port,
             token: TOKEN.to_owned(),
+            player_health: None,
+            models: None,
             key_present: None,
             folder_picker: None,
             web: None,

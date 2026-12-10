@@ -14,6 +14,10 @@ use crate::gobytes::trim_space;
 #[derive(Clone, Default)]
 pub struct Headers(Vec<(String, Vec<u8>)>);
 
+/// Go's `bufferBeforeChunkingSize`: a body written in one piece longer than this goes
+/// out before the handler ends, so Go can't give its length.
+const GO_CHUNKING_SIZE: usize = 2048;
+
 /// Headers whose values carry the launch token; `Debug` never shows them.
 const SECRET_HEADERS: [&str; 2] = ["authorization", "sec-websocket-protocol"];
 
@@ -202,8 +206,20 @@ impl Response {
     }
 
     /// The response for hyper. Header values that HTTP can't carry make it a 500.
+    ///
+    /// Go's server sets `Content-Length` itself only when a handler's whole body fits
+    /// its 2048-byte buffer. A longer body without the header is sent with an unknown
+    /// length, as Go does: chunked on HTTP/1.1, without a length for `HEAD`, and
+    /// closed at its end on HTTP/1.0.
     pub fn into_http(self) -> http::Response<Body> {
-        let mut out = http::Response::new(Body::from(self.body));
+        let unknown_length =
+            self.body.len() > GO_CHUNKING_SIZE && self.header("Content-Length").is_none();
+        let body = if unknown_length {
+            Body::from_stream(Body::from(self.body).into_data_stream())
+        } else {
+            Body::from(self.body)
+        };
+        let mut out = http::Response::new(body);
         *out.status_mut() =
             StatusCode::from_u16(self.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         for (name, value) in self.headers {

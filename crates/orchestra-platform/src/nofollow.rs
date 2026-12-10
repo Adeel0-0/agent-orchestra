@@ -31,8 +31,44 @@ pub fn open_append_no_follow(path: &Path) -> io::Result<File> {
     return windows::open_append_no_follow(path);
 }
 
+/// Opens `path` for reading without following a link at `path` itself, and checks on
+/// the open handle that it is a regular file, so nothing can be swapped in between a
+/// check and the open. On Linux and macOS a symlink fails to open (`O_NOFOLLOW`) and a
+/// FIFO does not block (`O_NONBLOCK`); on Windows the link or junction itself is
+/// opened (`FILE_FLAG_OPEN_REPARSE_POINT`) and every reparse point is refused.
+///
+/// # Errors
+///
+/// The system's error from opening, or [`io::ErrorKind::InvalidInput`] when the item
+/// is not a regular file.
+pub fn open_read_no_follow(path: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    let file = unix::open_read_no_follow(path)?;
+    #[cfg(windows)]
+    let file = windows::open_read_no_follow(path)?;
+    let meta = file.metadata()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        /// `FILE_ATTRIBUTE_REPARSE_POINT`.
+        const REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & REPARSE_POINT != 0 {
+            return Err(not_a_file());
+        }
+    }
+    if !meta.file_type().is_file() {
+        return Err(not_a_file());
+    }
+    Ok(file)
+}
+
 fn not_regular() -> io::Error {
     io::Error::other(NOT_REGULAR)
+}
+
+/// The error of [`open_read_no_follow`] for an item that is not a regular file.
+fn not_a_file() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "not a regular file")
 }
 
 #[cfg(test)]
@@ -136,6 +172,57 @@ mod tests {
             .is_ok_and(|out| out.status.success());
         assert!(made, "mklink /J failed");
         assert!(open_append_no_follow(&path).is_err());
+    }
+
+    /// `open_read_no_follow` reads a plain file and refuses a folder, a link to a file
+    /// and (on Windows) a junction, checking the handle it opened.
+    #[test]
+    fn reading_refuses_what_is_not_a_plain_file() {
+        use std::io::Read as _;
+        let dir = Folder::new("read");
+        let file = dir.0.join("a.gif");
+        fs::write(&file, "GIF").unwrap();
+        let mut text = String::new();
+        open_read_no_follow(&file)
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        assert_eq!(text, "GIF");
+        let folder = dir.0.join("folder");
+        fs::create_dir(&folder).unwrap();
+        assert!(open_read_no_follow(&folder).is_err());
+        let link = dir.0.join("link.gif");
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&file, &link);
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(&file, &link);
+        if made.is_ok() {
+            assert!(open_read_no_follow(&link).is_err());
+        } else {
+            eprintln!("skipped the link case: creating symlinks needs a privilege here");
+        }
+        #[cfg(windows)]
+        {
+            let junction = dir.0.join("junction.gif");
+            let made = std::process::Command::new("cmd")
+                .args(["/d", "/c", "mklink", "/J"])
+                .arg(&junction)
+                .arg(&folder)
+                .output()
+                .is_ok_and(|out| out.status.success());
+            assert!(made, "mklink /J failed");
+            assert!(open_read_no_follow(&junction).is_err());
+        }
+        #[cfg(unix)]
+        {
+            let fifo = dir.0.join("fifo.gif");
+            let made = std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .is_ok_and(|status| status.success());
+            assert!(made, "mkfifo failed");
+            assert!(open_read_no_follow(&fifo).is_err());
+        }
     }
 
     #[cfg(unix)]
