@@ -300,6 +300,8 @@ fn search_session<E>(
         return Ok(Found::OutOfBudget);
     }
     let (prompts, replies, read) = conversation(&session.id, *budget).map_err(Stopped::Read)?;
+    #[cfg(test)]
+    matching_started::tell(pattern);
     *budget = budget.saturating_sub(read);
     let hit = match first_match(pattern, &prompts, "prompt", stop).map_err(Stopped::Store)? {
         Some(hit) => Some(hit),
@@ -461,3 +463,30 @@ fn is_bidi_control(c: char) -> bool {
 #[cfg(test)]
 #[path = "search_tests.rs"]
 mod tests;
+
+/// A test hook: tells a test when a search for its query has read a session's texts
+/// and starts matching them, outside the store lock.
+#[cfg(test)]
+pub(crate) mod matching_started {
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::sync::{Mutex, PoisonError};
+
+    static WATCHERS: Mutex<Vec<(Vec<char>, Sender<()>)>> = Mutex::new(Vec::new());
+
+    /// A receiver told each time a search for `q` starts matching a session.
+    pub(crate) fn watch(q: &str) -> Receiver<()> {
+        let (tx, rx) = channel();
+        let key = q.chars().map(super::fold_key).collect();
+        WATCHERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((key, tx));
+        rx
+    }
+
+    pub(super) fn tell(pattern: &[char]) {
+        let mut watchers = WATCHERS.lock().unwrap_or_else(PoisonError::into_inner);
+        // A watcher whose test has ended is dropped.
+        watchers.retain(|(key, tx)| key.as_slice() != pattern || tx.send(()).is_ok());
+    }
+}

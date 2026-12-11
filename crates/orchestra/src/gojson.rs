@@ -22,7 +22,10 @@ use std::fmt::{self, Write as _};
 const MAX_DEPTH: usize = 10_000;
 
 /// A JSON value as Go's `any` holds it.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// `Clone`, `PartialEq`, `Debug` and `Drop` are written by hand to walk the value with
+/// a work list: the derived forms recurse once per level, and Go allows 10000 levels,
+/// which overflows a 2 MiB thread stack.
 pub enum Value {
     /// `null` (Go's `nil`).
     Null,
@@ -60,6 +63,166 @@ impl Drop for Value {
     }
 }
 
+/// An array or object being copied by [`Value::clone`]: the members still to copy, and
+/// the copy so far.
+enum CloneFrame<'a> {
+    Array(std::slice::Iter<'a, Value>, Vec<Value>),
+    Object(
+        std::collections::btree_map::Iter<'a, String, Value>,
+        String,
+        BTreeMap<String, Value>,
+    ),
+}
+
+impl CloneFrame<'_> {
+    fn finish(self) -> Value {
+        match self {
+            CloneFrame::Array(_, items) => Value::Array(items),
+            CloneFrame::Object(_, _, members) => Value::Object(members),
+        }
+    }
+}
+
+/// Copies a scalar, or starts copying an array or object on `stack` (then `None`).
+fn clone_or_open<'a>(value: &'a Value, stack: &mut Vec<CloneFrame<'a>>) -> Option<Value> {
+    Some(match value {
+        Value::Null => Value::Null,
+        Value::Bool(b) => Value::Bool(*b),
+        Value::Number(n) => Value::Number(*n),
+        Value::String(s) => Value::String(s.clone()),
+        Value::Array(items) => {
+            stack.push(CloneFrame::Array(
+                items.iter(),
+                Vec::with_capacity(items.len()),
+            ));
+            return None;
+        }
+        Value::Object(members) => {
+            stack.push(CloneFrame::Object(
+                members.iter(),
+                String::new(),
+                BTreeMap::new(),
+            ));
+            return None;
+        }
+    })
+}
+
+impl Clone for Value {
+    /// Copies nested values one by one (see [`Value`]).
+    fn clone(&self) -> Self {
+        let mut stack = Vec::new();
+        let mut ready = clone_or_open(self, &mut stack);
+        loop {
+            if let Some(done) = ready.take() {
+                match stack.last_mut() {
+                    None => return done,
+                    Some(CloneFrame::Array(_, items)) => items.push(done),
+                    Some(CloneFrame::Object(_, key, members)) => {
+                        members.insert(std::mem::take(key), done);
+                    }
+                }
+            }
+            let next = match stack.last_mut() {
+                None => return Value::Null, // not reached: a finished root returns above
+                Some(CloneFrame::Array(items, _)) => items.next(),
+                Some(CloneFrame::Object(members, key, _)) => members.next().map(|(k, v)| {
+                    k.clone_into(key);
+                    v
+                }),
+            };
+            ready = match next {
+                Some(child) => clone_or_open(child, &mut stack),
+                None => stack.pop().map(CloneFrame::finish),
+            };
+        }
+    }
+}
+
+impl PartialEq for Value {
+    /// Compares nested values one pair at a time (see [`Value`]), with the derived
+    /// rules: numbers compare as `f64` (so NaN differs from itself).
+    fn eq(&self, other: &Self) -> bool {
+        let mut pending = vec![(self, other)];
+        while let Some(pair) = pending.pop() {
+            match pair {
+                (Value::Null, Value::Null) => {}
+                (Value::Bool(a), Value::Bool(b)) if a == b => {}
+                (Value::Number(a), Value::Number(b)) if a == b => {}
+                (Value::String(a), Value::String(b)) if a == b => {}
+                (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
+                    pending.extend(a.iter().zip(b));
+                }
+                (Value::Object(a), Value::Object(b)) if a.len() == b.len() => {
+                    for ((ka, va), (kb, vb)) in a.iter().zip(b) {
+                        if ka != kb {
+                            return false;
+                        }
+                        pending.push((va, vb));
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+/// What is left to print for [`Value`]'s `Debug`.
+enum DebugPart<'a> {
+    Value(&'a Value),
+    Key(&'a str),
+    Text(&'static str),
+}
+
+impl fmt::Debug for Value {
+    /// The derived form (`Object({"a": Array([Null])})`), printed with a work list (see
+    /// [`Value`]).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut work = vec![DebugPart::Value(self)];
+        while let Some(part) = work.pop() {
+            let value = match part {
+                DebugPart::Text(text) => {
+                    f.write_str(text)?;
+                    continue;
+                }
+                DebugPart::Key(key) => {
+                    write!(f, "{key:?}: ")?;
+                    continue;
+                }
+                DebugPart::Value(value) => value,
+            };
+            match value {
+                Value::Null => f.write_str("Null")?,
+                Value::Bool(b) => write!(f, "Bool({b:?})")?,
+                Value::Number(n) => write!(f, "Number({n:?})")?,
+                Value::String(s) => write!(f, "String({s:?})")?,
+                Value::Array(items) => {
+                    f.write_str("Array([")?;
+                    work.push(DebugPart::Text("])"));
+                    for (i, item) in items.iter().enumerate().rev() {
+                        work.push(DebugPart::Value(item));
+                        if i > 0 {
+                            work.push(DebugPart::Text(", "));
+                        }
+                    }
+                }
+                Value::Object(members) => {
+                    f.write_str("Object({")?;
+                    work.push(DebugPart::Text("})"));
+                    for (i, (key, item)) in members.iter().enumerate().rev() {
+                        work.push(DebugPart::Value(item));
+                        work.push(DebugPart::Key(key));
+                        if i > 0 {
+                            work.push(DebugPart::Text(", "));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
 /// Moves the values inside an array or object into `pending`.
 fn take_children(value: &mut Value, pending: &mut Vec<Value>) {
     match value {

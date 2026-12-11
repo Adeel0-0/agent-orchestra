@@ -378,15 +378,19 @@ fn a_long_search_does_not_block_other_calls() {
     )
     .unwrap();
     let f = Arc::new(f);
-    let target = format!("/api/projects/{pid}/search?q={}b", "a".repeat(199));
+    let q = format!("{}b", "a".repeat(199));
+    let target = format!("/api/projects/{pid}/search?q={q}");
+    // Told when the search has read the event (under the store lock) and starts
+    // matching it (without the lock); no fixed sleep, so a slow machine can't fail it.
+    let matching = crate::store::matching_started::watch(&q);
     let started = std::time::Instant::now();
     let searching = {
         let f = Arc::clone(&f);
         std::thread::spawn(move || (f.get(&target, &[]), started.elapsed()))
     };
-    // The event is read in well under a second; then the match runs (past the 3 s
-    // deadline in a debug build).
-    std::thread::sleep(std::time::Duration::from_millis(800));
+    matching
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the search never started matching");
     let (tx, rx) = std::sync::mpsc::channel();
     {
         let f = Arc::clone(&f);
@@ -395,6 +399,8 @@ fn a_long_search_does_not_block_other_calls() {
             let _ = tx.send(r.code);
         });
     }
+    // The match itself runs until the 3 s deadline (in a debug build); the other call
+    // must answer while it does.
     let code = rx.recv_timeout(std::time::Duration::from_millis(1000));
     assert_eq!(code, Ok(200), "GET /api/projects waited for the search");
     let (r, took) = searching.join().unwrap();
