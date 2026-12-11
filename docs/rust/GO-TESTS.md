@@ -279,10 +279,10 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestAskModeWritePausesUntilApproved` |  | pass | `openrouter::player::tests::ask_mode_write_pauses_until_approved` |
 | `TestBadToolAndEscapeAreToolFailuresNotTurnCrashes` |  | pass | `openrouter::player::tests::bad_tool_and_escape_are_tool_failures_not_turn_crashes` |
 | `TestCancelDuringCommandKillsItAndRecordsCancellation` |  | pass | `openrouter::player::tests::cancel_during_command_kills_it_and_records_cancellation` |
-| `TestCancelDuringModelCatalog` |  | pass | `openrouter::client::tests::cancel_during_model_catalog` |
-| `TestCancelDuringRetryBackoffPreventsSecondRequest` |  | pass | `openrouter::client::tests::cancel_during_retry_backoff_prevents_second_request` |
+| `TestCancelDuringModelCatalog` |  | pass | `openrouter::client::tests::cancel_during_model_catalog`, and over a real socket `openrouter::https::tests::cancel_during_model_catalog` |
+| `TestCancelDuringRetryBackoffPreventsSecondRequest` |  | pass | `openrouter::client::tests::cancel_during_retry_backoff_prevents_second_request`, and over a real socket `openrouter::https::tests::cancel_during_retry_backoff_prevents_second_request` |
 | `TestCancelPendingPermissionPreservesValidFollowupHistory` |  | pass | `openrouter::player::tests::cancel_pending_permission_preserves_valid_followup_history` |
-| `TestCatalogFiltersToolsAndStreamPostsContract` |  | pass | `openrouter::client::tests::catalog_filters_tools_and_stream_posts_contract` |
+| `TestCatalogFiltersToolsAndStreamPostsContract` |  | pass | `openrouter::client::tests::catalog_filters_tools_and_stream_posts_contract`, and over a real socket `openrouter::https::tests::catalog_filters_tools_and_stream_posts_contract` |
 | `TestCatalogIsCachedAcrossNewClients` |  | pass | `openrouter::client::tests::catalog_is_cached_across_new_clients` |
 | `TestCatalogOutputLimitIsUsedInsteadOf2048` |  | pass | `openrouter::player::tests::catalog_output_limit_is_used_instead_of_2048` |
 | `TestClientReadsKeyFromKeyringLazily` |  | pass | `openrouter::client::tests::client_reads_key_lazily` (a fake key source; extras: `request_debug_hides_the_key`, `debug_output_hides_secrets`) |
@@ -293,12 +293,12 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestCredentialsUseKeyringNames` |  | pass | Not in this PR: the names are `orchestra_platform::keys::SERVICE`/`ACCOUNT` (PR 1D) and the keyring parity tests; `SetKey`/`KeyPresent` come with the `openrouter-key` command |
 | `TestDecodeBlobFallsBackToUTF8` |  | pass (windows only) | `orchestra_platform::keys::windows::tests::decode_blob_falls_back_to_utf8` (Windows) |
 | `TestDeniedCommandReturnsResultToModelWithoutExecution` |  | pass | `openrouter::player::tests::denied_command_returns_result_to_model_without_execution` |
-| `TestExternalCancelStopsConsumptionDuringIdleRead` |  | pass | `openrouter::client::tests::external_cancel_stops_consumption_during_idle_read` |
+| `TestExternalCancelStopsConsumptionDuringIdleRead` |  | pass | `openrouter::client::tests::external_cancel_stops_consumption_during_idle_read`, and over a real socket `openrouter::https::tests::external_cancel_stops_consumption_during_idle_read` |
 | `TestFailedCommandCleanupEndsTheTurnAndIsReported` |  | pass | `openrouter::player::tests::failed_command_cleanup_ends_the_turn_and_is_reported` |
 | `TestFragmentedCallsEditThenFollowupWithUsage` |  | pass | `openrouter::player::tests::fragmented_calls_edit_then_followup_with_usage` |
-| `TestHTTPErrorExplainsReasonAndRedactsActualKey` |  | pass | `openrouter::client::tests::http_error_explains_reason_and_redacts_actual_key` |
+| `TestHTTPErrorExplainsReasonAndRedactsActualKey` |  | pass | `openrouter::client::tests::http_error_explains_reason_and_redacts_actual_key`, and over a real socket `openrouter::https::tests::http_error_explains_reason_and_redacts_actual_key` |
 | `TestHiddenPromptRefusesNonTerminal` |  | pass | Not yet: the `openrouter-key` command is not ported |
-| `TestIdleReadTimeoutFailsTheStream` |  | pass | `openrouter::client::tests::idle_read_timeout_fails_the_stream` |
+| `TestIdleReadTimeoutFailsTheStream` |  | pass | `openrouter::client::tests::idle_read_timeout_fails_the_stream`, and over a real socket `openrouter::https::tests::idle_read_timeout_fails_the_stream` |
 | `TestImagesStayReferencesInHistoryAndBecomeDataURLsInRequests` |  | pass | `openrouter::images::tests::images_stay_references_in_history_and_become_data_urls_in_requests` |
 | `TestLargeInstructionFilesFitFresh32kContext` |  | pass | `openrouter::player::tests::large_instruction_files_fit_fresh_32k_context` |
 | `TestLengthRecoveryDiscardsPartialToolsThenAcceptsSmallerWrite` |  | pass | `openrouter::player::tests::length_recovery_discards_partial_tools_then_accepts_smaller_write` |
@@ -316,11 +316,11 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestPyDumpsMatchesPythonJSON` |  | pass | `openrouter::json::tests::py_dumps_matches_python_json` |
 | `TestReasoningDetailsAreMergedIntoHistory` |  | pass | `openrouter::player::tests::reasoning_details_are_merged_into_history` |
 | `TestRedactAndRetryAfter` |  | pass | `openrouter::client::tests::redact_hides_the_key_and_bearer_credentials`, `openrouter::retry_after::tests::retry_after_matches_go` (18 headers measured with Go; hexadecimal differs, pending PORTING row) |
-| `TestRedirectIsRefused` |  | pass | `openrouter::client::tests::redirect_is_refused` |
+| `TestRedirectIsRefused` |  | pass | `openrouter::client::tests::redirect_is_refused`, and over a real socket `openrouter::https::tests::redirect_is_refused` |
 | `TestRestoreRejectsInvalidState` |  | pass | `openrouter::player::tests::restore_rejects_invalid_state` |
 | `TestRestoreRepairsUnansweredToolsWithoutReexecuting` |  | pass | `openrouter::player::tests::restore_repairs_unanswered_tools_without_reexecuting` |
 | `TestResumeIsExplicitlyUnsupportedUntilSessionStorage` |  | pass | `openrouter::player::tests::resume_is_explicitly_unsupported_until_session_storage` |
-| `TestRetriesTransientHTTPOnlyBeforeAnyStreamedChunk` |  | pass | `openrouter::client::tests::retries_transient_http_only_before_any_streamed_chunk` |
+| `TestRetriesTransientHTTPOnlyBeforeAnyStreamedChunk` |  | pass | `openrouter::client::tests::retries_transient_http_only_before_any_streamed_chunk`, and over a real socket `openrouter::https::tests::retries_transient_http_only_before_any_streamed_chunk` |
 | `TestSSECommentsMultilineUsageAndDone` |  | pass | `openrouter::client::tests::sse_comments_multiline_usage_and_done` |
 | `TestSSEMidstreamErrorIsNotSuccess` |  | pass | `openrouter::client::tests::sse_midstream_error_is_not_success` |
 | `TestSSETruncatedOrInvalidStreamIsError` |  | pass | `openrouter::client::tests::sse_truncated_or_invalid_stream_is_error` |

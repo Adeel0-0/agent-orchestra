@@ -44,6 +44,8 @@ pub struct Io<'a> {
 /// Runs the command line `args` (without the program name) and returns the exit code
 /// (Go: `run`).
 pub fn run(args: &[String], io: &mut Io<'_>) -> i32 {
+    // Go: `cmd/orchestra`'s `init` registers OpenRouter, last, for every command.
+    crate::openrouter::register();
     // Like Python: no arguments (or a leading --browser) opens the workspace.
     let mut args = args.to_vec();
     if args.first().is_none_or(|a| a == "--browser") {
