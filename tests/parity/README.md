@@ -309,6 +309,38 @@ go test -count=1 -run "TestApp" ./tests/parity
 Remove-Item Env:PARITY_CANDIDATE_APP
 ```
 
+## Model tools
+
+`tools_test.go` compares the file and shell tools that API models use. The Go tool
+(`tests/parity/tooltool`) is the reference, or `PARITY_REFERENCE_TOOLS`; the candidate
+is `PARITY_CANDIDATE_TOOLS` (the Rust `tool_tool` example; a full path). Without them,
+Go is compared with itself.
+
+- `TestFileToolsMatch` builds two identical workspaces (a project with `.git`,
+  `.orchestra`, a hard link to `.git/config`, junctions on Windows or symlinks
+  elsewhere, and a folder outside the project), runs about 90 calls in each (reads,
+  line ranges, listings, glob, grep, writes, edits, and escapes through `..`, absolute,
+  drive-relative, UNC, device and stream paths, links and junctions), and compares the
+  answers (with the workspace written as `<base>`) and every file left on disk, inside
+  and outside the project.
+- `TestShellToolMatches` runs the same commands with both: output caps, exit codes,
+  UTF-8 split across reads, hidden secret variables, timeouts and their text, bad
+  timeouts, and a grandchild that keeps the output open, stopped by a timeout and by a
+  cancel. Commands run the Go tool's helper modes. After both runs, no grandchild may
+  have written its marker.
+- `TestToolPolicyAndSchemasMatch` compares the permission policy and the schemas.
+- `TestToolTestsCatchBrokenTools` builds six broken Go tools (no confinement after
+  resolving, metadata writes allowed, hard links writable, no output cap, secrets
+  passed on, commands outside their job or process group) and checks that the tests
+  above notice each one. It skips when either variable is set, and with `-short`.
+
+```powershell
+cargo build -p orchestra --example tool_tool --locked
+$env:PARITY_CANDIDATE_TOOLS = (Resolve-Path target\debug\examples\tool_tool.exe).Path
+go test -count=1 -run "Tool" ./tests/parity
+Remove-Item Env:PARITY_CANDIDATE_TOOLS
+```
+
 ## What it checks
 
 - **Each scenario:** exit codes, output and every file, except inside `.git`. It checks

@@ -328,6 +328,7 @@ mod tests {
         // of failing, because the command holds the run's output handles.
         let backstop = Job::new().unwrap();
         let started = Instant::now();
+        prepare(&mut cmd);
         let err = super::super::spawn_with(&mut cmd, |group, child| {
             group.started_with(child, true, |job, child| {
                 backstop.assign(child)?;

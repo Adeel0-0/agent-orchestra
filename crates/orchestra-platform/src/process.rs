@@ -62,18 +62,34 @@ const NO_JOB_OBJECT: &str = "Windows did not let Orchestra put the agent in a Jo
 /// [`StartError`] if the group can't be made, the command can't start, or (Windows) it
 /// can't join the job or be resumed. The command is not running afterwards.
 pub fn spawn(cmd: &mut Command, need_job: bool) -> Result<(Child, Group), StartError> {
+    prepare(cmd);
+    spawn_with(cmd, |group, child| group.started(child, need_job))
+}
+
+/// [`spawn`] for the commands models run (Go: the shell tool's `Setsid`): on Linux and
+/// macOS the command also starts a new session, so it has no controlling terminal. Its
+/// group id is still its pid, so [`Group`] works the same. On Windows it is [`spawn`].
+///
+/// # Errors
+///
+/// As [`spawn`].
+pub fn spawn_in_session(cmd: &mut Command, need_job: bool) -> Result<(Child, Group), StartError> {
+    #[cfg(unix)]
+    unix::prepare_session(cmd);
+    #[cfg(windows)]
+    prepare(cmd);
     spawn_with(cmd, |group, child| group.started(child, need_job))
 }
 
 /// [`spawn`] with the group step passed in, so tests can make it fail. After a failure
 /// it cleans up like Go's `StartStream`, and adds what couldn't be confirmed to the
-/// error. Dropping the group then closes the job, which ends anything left in it.
+/// error. Dropping the group then closes the job, which ends anything left in it. The
+/// caller has already prepared `cmd`.
 fn spawn_with(
     cmd: &mut Command,
     start: impl FnOnce(&mut Group, &Child) -> Result<(), StartError>,
 ) -> Result<(Child, Group), StartError> {
     let mut group = Group::new()?;
-    prepare(cmd);
     let mut child = cmd.spawn().map_err(StartError::Spawn)?;
     let Err(mut err) = start(&mut group, &child) else {
         return Ok((child, group));

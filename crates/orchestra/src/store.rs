@@ -36,7 +36,7 @@ pub use projects::{NewSession, Project};
 #[cfg(test)]
 pub(crate) use search::matching_started;
 pub use search::{CancelOnDrop, SearchHit, SearchResult, SearchStop};
-pub(crate) use search::{check_query, search_in};
+pub(crate) use search::{check_query, fold_key, search_in};
 pub use settings::{DEFAULT_PLAYERS, PERMISSION_MODES, Settings};
 
 /// The database file in the data folder.
