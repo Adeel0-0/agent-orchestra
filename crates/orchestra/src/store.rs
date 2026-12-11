@@ -323,6 +323,11 @@ impl Store {
         closed
     }
 
+    /// The data folder (Go's `Root`).
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// `sessions/<sid>.jsonl`. Code that writes it checks the id with
     /// [`plain_session_id`] first.
     pub fn transcript_path(&self, sid: &str) -> PathBuf {

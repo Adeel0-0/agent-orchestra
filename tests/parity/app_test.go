@@ -67,6 +67,7 @@ func buildAppTool(out string, extra ...string) error {
 // appServer is one running app tool.
 type appServer struct {
 	tool    string
+	data    string // the data folder the tool was started on
 	port    int
 	nonces  []string
 	stdin   io.WriteCloser
@@ -93,7 +94,7 @@ func startAppIn(t *testing.T, tool, data string, args ...string) *appServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &appServer{tool: filepath.Base(tool), stdin: stdin, stopped: make(chan struct{}),
+	s := &appServer{tool: filepath.Base(tool), data: data, stdin: stdin, stopped: make(chan struct{}),
 		stderr: &bytes.Buffer{}, lines: make(chan string, 64)}
 	cmd.Stderr = s.stderr
 	if err := cmd.Start(); err != nil {

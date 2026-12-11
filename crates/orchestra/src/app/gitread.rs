@@ -22,9 +22,7 @@ const POLL: Duration = Duration::from_millis(5);
 /// What git printed (cut at the limit), and whether it was cut.
 pub(crate) struct GitOutput {
     pub text: String,
-    /// Go's `truncated`: the output went past the limit, so git was killed. Read by
-    /// the diff (PR 3D).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Go's `truncated`: the output went past the limit, so git was killed.
     pub truncated: bool,
 }
 
@@ -152,7 +150,7 @@ fn wait(child: &mut Child, full: &AtomicBool, timeout: Duration) -> (bool, bool)
 
 /// Go's `decodeReplace` (Python's `errors="replace"`): each byte that isn't part of
 /// valid UTF-8 becomes one U+FFFD.
-fn decode_replace(bytes: &[u8]) -> String {
+pub(crate) fn decode_replace(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len());
     for chunk in bytes.utf8_chunks() {
         out.push_str(chunk.valid());

@@ -16,8 +16,8 @@ use super::events::query_value;
 use super::gitread::git_read;
 use super::serve_content::{ModTime, serve_content};
 use super::{
-    ApiError, App, Call, MAX_BODY_BYTES, NOT_PORTED, Response, blocking, lock_store,
-    ordered_object, read_body, write_json,
+    ApiError, App, Call, MAX_BODY_BYTES, Response, blocking, lock_store, ordered_object, read_body,
+    write_json,
 };
 use crate::gobytes::trim_space;
 use crate::gojson::{self, Value};
@@ -101,6 +101,23 @@ impl Fields {
     fn number(&mut self, key: &str, value: f64) -> Result<(), ApiError> {
         self.key(key);
         gojson::encode_number(value, &mut self.0).map_err(encode_error)
+    }
+
+    fn texts(&mut self, key: &str, values: &[String]) {
+        self.key(key);
+        self.0.push('[');
+        for (i, value) in values.iter().enumerate() {
+            if i > 0 {
+                self.0.push(',');
+            }
+            gojson::encode_string_compact(value, false, &mut self.0);
+        }
+        self.0.push(']');
+    }
+
+    fn boolean(&mut self, key: &str, value: bool) {
+        self.key(key);
+        self.0.push_str(if value { "true" } else { "false" });
     }
 
     fn finish(mut self) -> String {
@@ -296,8 +313,18 @@ impl App {
                     "Isolated sessions need a git project with at least one commit".to_owned(),
                 ));
             }
-            // Go's Manager.CreateIsolatedSession makes a worktree: PR 3D.
-            write_json(resp, 501, NOT_PORTED.to_owned());
+            let manager = Arc::clone(&self.inner.manager);
+            let session = blocking(move || {
+                let new = NewSession {
+                    player: &player,
+                    model: &model,
+                    permission: &permission,
+                    title: &title,
+                };
+                manager.create_isolated_session(&project.id, &new, base.as_deref().unwrap_or(""))
+            })
+            .await??;
+            write_json(resp, 201, session_json(&session)?);
             return Ok(());
         }
         let session = self
@@ -312,6 +339,25 @@ impl App {
             })
             .await?;
         write_json(resp, 201, session_json(&session)?);
+        Ok(())
+    }
+
+    /// Go's `diff` route: the session's changes against its base commit.
+    pub(super) async fn diff(&self, sid: &[u8], resp: &mut Response) -> Result<(), ApiError> {
+        // Go compares the raw bytes with the stored ids, which are UTF-8, so a
+        // replaced text matches nothing, as bytes that aren't UTF-8 do in Go.
+        let sid = String::from_utf8_lossy(sid).into_owned();
+        let manager = Arc::clone(&self.inner.manager);
+        let d = blocking(move || manager.session_diff(&sid)).await??;
+        let mut f = Fields::new();
+        f.optional(
+            "base_commit",
+            Some(d.base.as_str()).filter(|b| !b.is_empty()),
+        );
+        f.text("diff", &d.diff);
+        f.texts("untracked", &d.untracked);
+        f.boolean("truncated", d.truncated);
+        write_json(resp, 200, f.finish());
         Ok(())
     }
 

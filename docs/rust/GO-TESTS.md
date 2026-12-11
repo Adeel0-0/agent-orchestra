@@ -31,13 +31,13 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestAPIDiffAgainstSavedBaseListsUntracked` |  | pass | |
+| `TestAPIDiffAgainstSavedBaseListsUntracked` |  | pass | `app::data::tests::api_diff_against_saved_base_lists_untracked` (extra: a base git doesn't know gives Go's 400) |
 | `TestAPIHostOriginTokenAndForwardingRestrictions` | `app::tests::host_origin_token_and_forwarding_restrictions`, `app::tests::token_must_match_exactly_and_be_ascii`; parity `TestAppServerMatches` (PR 3A) | pass | |
-| `TestAPIIsolatedSessionReviewRoutes` |  | pass | |
+| `TestAPIIsolatedSessionReviewRoutes` |  | pass | partly (PR 3D-1): `app::data::tests::a_git_project_gives_the_base_commit` (create), `app::data::tests::isolated_diff_reads_the_worktree` (diff of a merged session); review routes in 3D-2 |
 | `TestAPIMessagesCancelAndPermissionRoutes` |  | pass | `app::turns::tests::api_messages_cancel_and_permission_routes` (extras: `turn_route_bodies_are_checked_like_go`, `titles_are_the_first_line_cut_to_60_characters`); parity `TestAppTurnsMatch` |
 | `TestAPIMessagesWithImages` |  | pass | `app::turns::tests::api_messages_with_images` |
 | `TestAPIPlayersCombinesHealthAndCatalog` | `app::data::tests::api_players_combines_health_and_catalog`, `app::data::tests::players_catalog_is_escaped_like_go`, `app::tests::settings_round_trip_and_report_the_key` (`openrouter_key_present`) | pass | |
-| `TestAPIProjectSessionSettingsAndDiffEndpoints` | partly: `app::data::tests::api_project_session_settings_endpoints`, `app::data::tests::a_git_project_gives_the_base_commit`, `app::tests::settings_round_trip_and_report_the_key`, `store::settings::tests::*`; diff in 3D | pass | |
+| `TestAPIProjectSessionSettingsAndDiffEndpoints` | `app::data::tests::api_project_session_settings_endpoints` (with the diff, PR 3D-1), `app::data::tests::a_git_project_gives_the_base_commit`, `app::tests::settings_round_trip_and_report_the_key`, `store::settings::tests::*` | pass | |
 | `TestAPIRunRoutes` |  | pass | |
 | `TestAPIUnexpectedHandlerErrorIsServerError` |  | pass | `app::tests::unexpected_handler_error_is_server_error` (closed store), `app::turns::tests::api_unexpected_handler_error_is_server_error` (a failing player factory) |
 | `TestAPIValidationErrorsAreCleanAndSecretsAreNotSettings` | `app::tests::validation_errors_are_clean_and_secrets_are_not_settings`, `app::data::tests::api_validation_errors_are_clean` (projects and sessions), `app::data::tests::session_creation_errors_follow_go` | pass | |
@@ -55,20 +55,20 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestCrashDuringVerifyKeepsTheFolderBlocked` |  | pass | |
 | `TestDelayedConfirmationCannotReleaseANewTurn` |  | pass | |
 | `TestDiscardNeedsConfirmationAndRemovesWorktreeAndBranch` |  | pass | |
-| `TestDiscardStillWorksAfterTheGitLinkWasForged` |  | pass | |
+| `TestDiscardStillWorksAfterTheGitLinkWasForged` |  | pass | partly (PR 3D-1): `app::worktree::tests::remove_worktree_reports_or_deletes_a_damaged_folder`; Discard in 3D-2 |
 | `TestEveryTurnEndingStaysBlockedUntilCleanupIsSaved` | 4 | pass | `store::tests::every_turn_ending_stays_blocked_until_cleanup_is_saved` (all 4 cases) |
 | `TestFallbackIsRefusedAfterAgentConfigChanges` |  | pass | |
-| `TestForgedGitLinkInWorktreeIsRefused` |  | pass | |
-| `TestGitDiffDrainsLargeOutputAndReportsExplicitCap` |  | pass | |
-| `TestGitErrorsHideCredentialsInURLs` |  | pass | |
+| `TestForgedGitLinkInWorktreeIsRefused` |  | pass | partly (PR 3D-1): `app::data::tests::diff_refuses_a_forged_git_link` (through the diff, the filter never runs), `app::worktree::tests::session_repo_refuses_a_changed_link`; Commit and ReviewState in 3D-2 |
+| `TestGitDiffDrainsLargeOutputAndReportsExplicitCap` |  | pass | `app::gitrun::tests::git_diff_drains_large_output_and_reports_explicit_cap`, `app::gitread::tests::real_git_output_is_capped_and_truncated` |
+| `TestGitErrorsHideCredentialsInURLs` |  | pass | `app::gitrun::tests::git_errors_hide_credentials_in_urls` (more inputs run through Go's regexp; extras: `errors_show_the_last_line_git_printed`, `durations_read_like_go`, `git_run_never_runs_hooks`, `git_run_returns_output_or_the_last_error_line`, `git_run_times_out_as_a_conflict`) |
 | `TestGitAndGhShimsStillRunWithPlainArguments` |  | pass (windows only) | |
 | `TestGitReadRefusesUnsafeArgumentToGitShim` |  | pass (windows only) | |
 | `TestGitShimInAFolderWithCmdMetacharactersIsRefused` |  | pass (windows only) | |
 | `TestGitRunRefusesUnsafeCommitMessageToGitShim` |  | pass (windows only) | |
 | `TestRunGHRefusesUnsafePRTitleToGhShim` |  | pass (windows only) | |
 | `TestImagesAreNotStoredWhenTheSessionIsBusy` |  | pass | `app::turns::tests::images_are_not_stored_when_the_session_is_busy` |
-| `TestIsolatedSessionsGetSeparateWorktreesOutsideTheProject` |  | pass | |
-| `TestIsolatedSessionsRunTurnsInParallelWithoutTouchingEachOther` |  | pass | |
+| `TestIsolatedSessionsGetSeparateWorktreesOutsideTheProject` |  | pass | `app::manager::isolated::tests::isolated_sessions_get_separate_worktrees_outside_the_project` (extras: `a_refused_isolated_session_leaves_nothing_behind`; `app::worktree::tests::create_worktree_checks_out_the_base_on_its_own_branch`, `create_worktree_refuses_like_go`, `session_repo_opens_a_worktree_git_made`, `gitdir_reads_relative_and_bare_paths`, `remove_worktree_without_force_keeps_unmerged_work`, `same_folder_compares_cleaned_paths`) |
+| `TestIsolatedSessionsRunTurnsInParallelWithoutTouchingEachOther` |  | pass | `app::manager::isolated::tests::isolated_sessions_run_turns_in_parallel_without_touching_each_other` |
 | `TestKeepClosesEverySessionOnTheLosingWorktreeAndCannotRunTwice` |  | pass | |
 | `TestLauncherRunUIOpensBrowserWithBootstrapURL` |  | pass | |
 | `TestLauncherRuntimeOwnsServerAndNonceNeverContainsAPIToken` |  | pass | |
@@ -97,7 +97,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestReviewHoldsResolveALinkedDataFolder` |  | pass | |
 | `TestReviewPromptStaysUnderThePromptLimit` |  | pass | |
 | `TestReviewStateReportsBranchAheadAndDirty` |  | pass | |
-| `TestSamePathTreatsShortAndLongWindowsNamesAsOne` |  | skip (windows only) | |
+| `TestSamePathTreatsShortAndLongWindowsNamesAsOne` |  | skip (windows only) | `orchestra_platform::find::windows::tests::same_file_following_treats_short_and_long_names_as_one` (Windows); `find::tests::same_existing_file_compares_the_files` (all systems) |
 | `TestSearchIsBoundedSafeAndCancellable` | `store::search::tests::search_is_bounded_safe_and_cancellable`, `store::search::tests::a_search_past_its_time_is_partial`, `store::search::tests::a_dropped_guard_cancels`, `app::data::tests::search_route_answers_like_go` | pass | |
 | `TestSearchSessionsFindsTitlesPromptsAndAssistantText` | `store::search::tests::search_sessions_finds_titles_prompts_and_assistant_text` | pass | |
 | `TestSessionCancelImmediatelyReleasesWriterAndCanRestart` |  | pass | `app::manager::tests::session_cancel_immediately_releases_writer_and_can_restart` |

@@ -7,7 +7,8 @@
 //! project with an interrupted turn or a failed cleanup stays blocked until the user
 //! confirms its leftover processes are stopped; the engine's writer lock is claimed,
 //! renewed every 30 s and released around every turn (kept and extended when cleanup
-//! failed). Runs, review holds and isolated sessions arrive in PR 3D.
+//! failed). Isolated sessions and their diff are in `manager/isolated.rs`; runs and review
+//! holds arrive in PR 3D.
 //!
 //! Everything here blocks: the app calls it through `spawn_blocking`. Each turn runs on
 //! its own threads: a coordinator, the player's send and a heartbeat. They are all
@@ -733,10 +734,11 @@ impl Snapshots for Manager {
 }
 
 mod folders;
+mod isolated;
 mod turn;
 
-pub(crate) use folders::overlaps;
-use folders::{open_runtime_lock, resolve_loose};
+use folders::resolve_loose;
+pub(crate) use folders::{open_runtime_lock, overlaps, within};
 use turn::TurnJob;
 
 #[cfg(test)]

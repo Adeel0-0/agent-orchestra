@@ -398,4 +398,73 @@ func gitCases(t *testing.T, s seed, ref, cand *appServer, refNorm, candNorm *dat
 			t.Errorf("git session has no base commit: %s", want.Body)
 		}
 	}
+	isolatedCases(t, ref, cand, refNorm, candNorm, ids)
+}
+
+// worktreeID is the random folder name of an isolated session's worktree.
+var worktreeID = regexp.MustCompile(`(worktrees(?:/|\\\\)\{new-[0-9]+\}(?:/|\\\\))[0-9a-f]{8}"`)
+
+// isolatedCases makes an isolated session on each tool and compares its answer and its
+// diff: fresh, after the same change in each worktree, and after its .git link was
+// changed. Each worktree is under its own server's data folder, which the answers
+// name as {data}.
+func isolatedCases(t *testing.T, ref, cand *appServer, refNorm, candNorm *dataNormalizer, ids map[*appServer]string) {
+	norm := func(srv *appServer, n *dataNormalizer, ex appExchange) appExchange {
+		quoted := jsonText(srv.data)
+		ex = n.apply(t, ex)
+		ex.Body = strings.ReplaceAll(ex.Body, quoted[1:len(quoted)-1], "{data}")
+		ex.Body = worktreeID.ReplaceAllString(ex.Body, `${1}{id}"`)
+		return ex
+	}
+	type made struct{ ID, Worktree string }
+	sessions := map[*appServer]made{}
+	var answers [2]appExchange
+	for i, srv := range []*appServer{ref, cand} {
+		n := map[int]*dataNormalizer{0: refNorm, 1: candNorm}[i]
+		ex := srv.send(t, "POST", jsonBody("POST", "/api/projects/"+ids[srv]+"/sessions", `{"isolated":true}`))
+		var m made
+		if err := json.Unmarshal([]byte(ex.Body), &m); err != nil || m.Worktree == "" {
+			t.Fatalf("%s: isolated session: %s %s", srv.tool, ex.Status, ex.Body)
+		}
+		sessions[srv] = m
+		answers[i] = norm(srv, n, ex)
+	}
+	if diff := compareExchange(answers[0], answers[1]); diff != "" {
+		t.Errorf("isolated session: %s", diff)
+	}
+	if !strings.Contains(answers[0].Body, `"worktree":"{data}`) {
+		t.Errorf("isolated session not under the data folder: %s", answers[0].Body)
+	}
+	steps := []struct {
+		name   string
+		change func(worktree string)
+	}{
+		{"isolated diff", func(string) {}},
+		{"isolated diff after a change", func(wt string) {
+			must(t, os.WriteFile(filepath.Join(wt, "made.txt"), []byte("new\n"), 0o600))
+			must(t, os.WriteFile(filepath.Join(wt, ".gitattributes"), []byte("*.txt text\n"), 0o600))
+			cmd := exec.Command("git", "-C", wt, "add", ".gitattributes")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git add: %v\n%s", err, out)
+			}
+		}},
+		{"isolated diff with a changed .git link", func(wt string) {
+			link := filepath.Join(wt, ".git")
+			os.Remove(link) // Git for Windows marks it hidden
+			must(t, os.WriteFile(link, []byte("gitdir: elsewhere\n"), 0o600))
+		}},
+	}
+	for _, step := range steps {
+		for i, srv := range []*appServer{ref, cand} {
+			n := map[int]*dataNormalizer{0: refNorm, 1: candNorm}[i]
+			step.change(sessions[srv].Worktree)
+			answers[i] = norm(srv, n, srv.send(t, "GET", req("GET", "/api/sessions/"+sessions[srv].ID+"/diff")))
+		}
+		if diff := compareExchange(answers[0], answers[1]); diff != "" {
+			t.Errorf("%s: %s", step.name, diff)
+		}
+	}
+	if !strings.HasPrefix(answers[0].Status, "409 ") {
+		t.Errorf("a changed .git link was not refused: %s %s", answers[0].Status, answers[0].Body)
+	}
 }
