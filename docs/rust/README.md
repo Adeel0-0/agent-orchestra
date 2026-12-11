@@ -76,7 +76,9 @@ leave it instead.
 prints `sqlite <version>` and `tls ok <status>`; `--offline` skips the request. It uses
 the two crates the owner approved on 2026-12-04, `rusqlite` (`bundled`) and `ureq`
 (`rustls`, `platform-verifier`), as **dev-dependencies** of the existing `orchestra`
-crate, so the app library doesn't link them yet and no new crate was needed.
+crate, so the app library didn't link them yet and no new crate was needed. Both are
+normal dependencies now: `rusqlite` since PR 1C and `ureq` since PR 3C-4 (the OpenRouter
+HTTPS transport, `crates/orchestra/src/openrouter/https.rs`).
 
 `.github/workflows/rust-builds.yml` builds it with `--locked --release` on a native
 runner for each of the six targets, runs it with network access, and writes the program

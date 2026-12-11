@@ -1,9 +1,8 @@
 //! The OpenRouter client (Go: `internal/openrouter/client.go`): chat requests streamed
 //! as Server-Sent Events, the model catalog, error texts, redaction and retries.
 //!
-//! The HTTPS part is a [`Transport`]. The app has none yet: the HTTP crate it needs
-//! waits for the owner's approval (see `docs/rust/PORTING.md`), so only tests drive
-//! this client, through a fake transport.
+//! The HTTPS part is a [`Transport`]: [`super::https::HttpsTransport`] in the app, a
+//! fake one in most tests.
 
 use std::collections::HashMap;
 use std::fmt;

@@ -56,7 +56,9 @@ repository; `CHECKPOINT.md` records its decisions and the current step.
   alternatives. Turn off features that aren't needed. `Cargo.lock` is committed.
   Approved on 2026-12-04 (PR 1E), as a dev-dependency of `crates/orchestra` until the
   app needs it: `ureq = { version = "=3.5.2", default-features = false,
-  features = ["rustls", "platform-verifier"] }`.
+  features = ["rustls", "platform-verifier"] }`. Approved on 2026-12-11 (PR 3C-4) as a
+  normal dependency of `crates/orchestra` only, with the same version and features, for
+  the OpenRouter HTTPS transport.
   Approved on 2026-12-05 (PR 2E), as a normal dependency of `crates/orchestra` only:
   `notify = { version = "=9.0.0" }` with its default features, which are only
   `macos_fsevent` (FSEvents on macOS); license CC0-1.0. No debouncer crates and no other
