@@ -338,48 +338,48 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestAntigravityCancelledEnvelope` |  | pass | |
-| `TestAntigravityCommandAndEditTurn` |  | pass | |
-| `TestAntigravityDeniedCommandIsExplainedNotSilent` |  | pass | |
-| `TestAntigravityErrorEnvelope` |  | pass | |
-| `TestAntigravityReplyKeepsTheDoneTail` |  | pass | |
-| `TestAntigravityWriteFileReportsAChangedFile` |  | pass | |
-| `TestAwaitSendOnlyLimitsACancelledSend` |  | pass | |
-| `TestBadPermissionRejected` |  | pass | |
-| `TestCLIIsStoppedWhenItsOutputCannotBeRead` |  | pass | |
-| `TestCLIPlayerCleanupSucceedsForRealProcesses` |  | pass | |
-| `TestCLIPlayerShowsAJobObjectRefusalWithoutFailingCleanup` |  | pass | |
-| `TestCLIPlayerReportsFailedCleanupHoweverTheTurnEnds` | 4 | pass | |
-| `TestClaudeAndAntigravityPermissions` |  | pass | |
-| `TestClaudeEditToolReportsChangedFile` |  | pass | |
-| `TestClaudeErrorResult` |  | pass | |
-| `TestClaudeSendsImagesAsOneStreamJSONMessage` |  | pass | |
-| `TestClaudeToolTurn` |  | pass | |
-| `TestClaudeWriteThatCreatesAFileIsAnAdd` |  | pass | |
-| `TestCodexAppApprovalIdsDifferBetweenTurns` |  | pass | |
-| `TestCodexAppAsksBeforeACommandAndRunsItWhenAllowed` |  | pass | |
-| `TestCodexAppCancelEndsTheTurnEvenIfCodexStopsReading` |  | pass | |
-| `TestCodexAppCancelInterruptsTheTurn` |  | pass | |
-| `TestCodexAppDeclinedChangeAndFileEvents` |  | pass | |
-| `TestCodexAppDeclinesWriteAccessOutsideTheProject` |  | pass | |
-| `TestCodexAppFailedTurnAndEarlyExitBecomeErrors` |  | pass | |
-| `TestCodexAppRefusesToRunWhenCodexIgnoresThePermissions` |  | pass | |
-| `TestCodexAppRefusesUnsupportedServerRequests` |  | pass | |
-| `TestCodexAppReportsFailedCleanup` |  | pass | |
-| `TestCodexAppResumesTheThreadInReadOnlyMode` |  | pass | |
-| `TestCodexAppSendsImagesAsLocalImageInput` |  | pass | |
-| `TestCodexEditTurn` |  | pass | |
-| `TestCodexErrorTurnReportsOnceAndKeepsWarningAsNotice` |  | pass | |
-| `TestCodexNewAndResumeCommands` |  | pass | |
-| `TestCodexResumeTurn` |  | pass | |
-| `TestDisplayCommandUnwrapsShells` |  | pass | |
-| `TestPlayerCancelKillsTheWholeTree` |  | pass | |
-| `TestPlayerCrashWithoutTurnEndStillCompletes` |  | pass | |
-| `TestPlayerFullTurnAndSessionID` |  | pass | |
-| `TestPlayerMissingCommandCompletesWithError` |  | pass | |
-| `TestPlayerStdinRoundTripWithShellCharacters` |  | pass | |
-| `TestSessionIDsThatReachArgvMustBePlain` |  | pass | |
-| `TestWhichPlayersAcceptImages` |  | pass | |
+| `TestAntigravityCancelledEnvelope` |  | pass | `players::mappers_tests::antigravity_cancelled_envelope` |
+| `TestAntigravityCommandAndEditTurn` |  | pass | `players::mappers_tests::antigravity_command_and_edit_turn` |
+| `TestAntigravityDeniedCommandIsExplainedNotSilent` |  | pass | `players::mappers_tests::antigravity_denied_command_is_explained_not_silent` |
+| `TestAntigravityErrorEnvelope` |  | pass | `players::mappers_tests::antigravity_error_envelope` |
+| `TestAntigravityReplyKeepsTheDoneTail` |  | pass | `players::mappers_tests::antigravity_reply_keeps_the_done_tail` |
+| `TestAntigravityWriteFileReportsAChangedFile` |  | pass | `players::mappers_tests::antigravity_write_file_reports_a_changed_file` |
+| `TestAwaitSendOnlyLimitsACancelledSend` |  | pass | `players::tests::await_send_only_limits_a_cancelled_send` |
+| `TestBadPermissionRejected` |  | pass | `players::mappers_tests::bad_permission_rejected` |
+| `TestCLIIsStoppedWhenItsOutputCannotBeRead` |  | pass | `players::cliplayer::tests::cli_is_stopped_when_its_output_cannot_be_read` |
+| `TestCLIPlayerCleanupSucceedsForRealProcesses` |  | pass | `players::cliplayer::tests::cleanup_succeeds_for_real_processes` (the missing CLI half: `missing_command_completes_with_error` |
+| `TestCLIPlayerShowsAJobObjectRefusalWithoutFailingCleanup` |  | pass | `players::cliplayer::tests::shows_a_job_object_refusal_without_failing_cleanup` |
+| `TestCLIPlayerReportsFailedCleanupHoweverTheTurnEnds` | 4 | pass | `players::cliplayer::tests::reports_failed_cleanup_however_the_turn_ends` |
+| `TestClaudeAndAntigravityPermissions` |  | pass | `players::mappers_tests::claude_and_antigravity_permissions` |
+| `TestClaudeEditToolReportsChangedFile` |  | pass | `players::mappers_tests::claude_edit_tool_reports_changed_file` |
+| `TestClaudeErrorResult` |  | pass | `players::mappers_tests::claude_error_result` |
+| `TestClaudeSendsImagesAsOneStreamJSONMessage` |  | pass | `players::tests::claude_sends_images_as_one_stream_json_message` |
+| `TestClaudeToolTurn` |  | pass | `players::mappers_tests::claude_tool_turn` |
+| `TestClaudeWriteThatCreatesAFileIsAnAdd` |  | pass | `players::mappers_tests::claude_write_that_creates_a_file_is_an_add` |
+| `TestCodexAppApprovalIdsDifferBetweenTurns` |  | pass | `players::codexapp::tests::approval_ids_differ_between_turns` |
+| `TestCodexAppAsksBeforeACommandAndRunsItWhenAllowed` |  | pass | `players::codexapp::tests::asks_before_a_command_and_runs_it_when_allowed` |
+| `TestCodexAppCancelEndsTheTurnEvenIfCodexStopsReading` |  | pass | `players::codexapp::tests::cancel_ends_the_turn_even_if_codex_stops_reading` |
+| `TestCodexAppCancelInterruptsTheTurn` |  | pass | `players::codexapp::tests::cancel_interrupts_the_turn` |
+| `TestCodexAppDeclinedChangeAndFileEvents` |  | pass | `players::codexapp::tests::declined_change_and_file_events` |
+| `TestCodexAppDeclinesWriteAccessOutsideTheProject` |  | pass | `players::codexapp::tests::declines_write_access_outside_the_project` |
+| `TestCodexAppFailedTurnAndEarlyExitBecomeErrors` |  | pass | `players::codexapp::tests::failed_turn_and_early_exit_become_errors` |
+| `TestCodexAppRefusesToRunWhenCodexIgnoresThePermissions` |  | pass | `players::codexapp::tests::refuses_to_run_when_codex_ignores_the_permissions` |
+| `TestCodexAppRefusesUnsupportedServerRequests` |  | pass | `players::codexapp::tests::refuses_unsupported_server_requests` |
+| `TestCodexAppReportsFailedCleanup` |  | pass | `players::codexapp::tests::reports_failed_cleanup` |
+| `TestCodexAppResumesTheThreadInReadOnlyMode` |  | pass | `players::codexapp::tests::resumes_the_thread_in_read_only_mode` |
+| `TestCodexAppSendsImagesAsLocalImageInput` |  | pass | `players::codexapp::tests::sends_images_as_local_image_input` |
+| `TestCodexEditTurn` |  | pass | `players::mappers_tests::codex_edit_turn` |
+| `TestCodexErrorTurnReportsOnceAndKeepsWarningAsNotice` |  | pass | `players::mappers_tests::codex_error_turn_reports_once_and_keeps_warning_as_notice` |
+| `TestCodexNewAndResumeCommands` |  | pass | `players::mappers_tests::codex_new_and_resume_commands` |
+| `TestCodexResumeTurn` |  | pass | `players::mappers_tests::codex_resume_turn` |
+| `TestDisplayCommandUnwrapsShells` |  | pass | `players::mappers_tests::display_command_unwraps_shells`; also parity `TestPlayersDisplayCommandMatches` (30005 generated command lines, Go regex vs Rust) |
+| `TestPlayerCancelKillsTheWholeTree` |  | pass | `players::cliplayer::tests::cancel_kills_the_whole_tree` |
+| `TestPlayerCrashWithoutTurnEndStillCompletes` |  | pass | `players::cliplayer::tests::crash_without_turn_end_still_completes` |
+| `TestPlayerFullTurnAndSessionID` |  | pass | `players::cliplayer::tests::full_turn_and_session_id` |
+| `TestPlayerMissingCommandCompletesWithError` |  | pass | `players::cliplayer::tests::missing_command_completes_with_error` |
+| `TestPlayerStdinRoundTripWithShellCharacters` |  | pass | `players::cliplayer::tests::stdin_round_trip_with_shell_characters` |
+| `TestSessionIDsThatReachArgvMustBePlain` |  | pass | `players::tests::session_ids_that_reach_argv_must_be_plain` |
+| `TestWhichPlayersAcceptImages` |  | pass | `players::tests::which_players_accept_images` |
 
 ## `internal/policy`
 
@@ -423,14 +423,14 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestCheckHealthOverride` |  | pass | |
-| `TestCheckNotInstalled` |  | pass | |
-| `TestCheckWithFakeCLI` |  | pass | |
-| `TestGetUnknown` |  | pass | |
-| `TestLoggedInParsesClaudeJSON` |  | pass | |
-| `TestPlayersInPythonOrder` |  | pass | |
-| `TestReady` |  | pass | |
-| `TestVersionLineIgnoresTheCleanupNote` |  | pass | |
+| `TestCheckHealthOverride` |  | pass | `players::registry::tests::check_health_override` |
+| `TestCheckNotInstalled` |  | pass | `players::registry::tests::check_not_installed` |
+| `TestCheckWithFakeCLI` |  | pass | `players::registry::tests::check_with_fake_cli` (the fake is named by its full path instead of being put on `PATH`); parity `TestPlayersTurns` |
+| `TestGetUnknown` |  | pass | `players::registry::tests::get_unknown` |
+| `TestLoggedInParsesClaudeJSON` |  | pass | `players::registry::tests::logged_in_parses_claude_json` |
+| `TestPlayersInPythonOrder` |  | pass | `players::registry::tests::players_in_python_order` |
+| `TestReady` |  | pass | `players::registry::tests::ready` |
+| `TestVersionLineIgnoresTheCleanupNote` |  | pass | `players::registry::tests::version_line_ignores_the_cleanup_note` |
 
 ## `internal/runner`
 

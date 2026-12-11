@@ -226,3 +226,77 @@ fn compact_output_matches_go() {
     encode_string_compact("<a&b>", true, &mut out);
     assert_eq!(out, r#""\u003ca\u0026b\u003e""#);
 }
+
+/// Runs `f` on a thread with a 1 MiB stack, smaller than tokio's `spawn_blocking`
+/// threads (2 MiB): a value that nests 10000 deep must not be walked by recursion.
+pub(crate) fn on_small_stack(f: impl FnOnce() + Send + 'static) {
+    let joined = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(f)
+        .map(std::thread::JoinHandle::join);
+    assert!(
+        matches!(joined, Ok(Ok(()))),
+        "the check failed on a small stack"
+    );
+}
+
+/// A value 10000 levels deep (Go's limit), alternating arrays and objects.
+pub(crate) fn deep_value(depth: usize) -> Value {
+    let mut value = Value::String("bottom".to_owned());
+    for level in 0..depth {
+        value = if level % 2 == 0 {
+            Value::Array(vec![Value::Null, value])
+        } else {
+            Value::Object(BTreeMap::from([("k".to_owned(), value)]))
+        };
+    }
+    value
+}
+
+/// Clone, compare and debug-print walk the value without recursion.
+#[test]
+fn deep_values_clone_compare_and_print_on_a_small_stack() {
+    on_small_stack(|| {
+        let value = deep_value(MAX_DEPTH);
+        let copy = value.clone();
+        assert!(copy == value, "a clone differs");
+        let other = deep_value(MAX_DEPTH - 1);
+        assert!(copy != other, "values of different depth compare equal");
+        let printed = format!("{value:?}");
+        assert!(
+            printed.starts_with("Object({\"k\": Array([Null, Object({\"k\": "),
+            "{}",
+            &printed[..60]
+        );
+        assert!(printed.contains("String(\"bottom\")"));
+        let decoded =
+            decode(format!("{}{}", "[".repeat(MAX_DEPTH), "]".repeat(MAX_DEPTH)).as_bytes());
+        assert!(decoded.is_ok_and(|v| v.clone() == v));
+    });
+}
+
+/// The derived forms, which the hand-written ones replace, for small values.
+#[test]
+fn clone_compare_and_debug_match_the_derived_forms() {
+    let value = Value::Object(BTreeMap::from([
+        (
+            "a".to_owned(),
+            Value::Array(vec![Value::Bool(true), Value::Number(1.5), Value::Null]),
+        ),
+        ("b".to_owned(), Value::String("x\"y".to_owned())),
+        ("c".to_owned(), Value::Object(BTreeMap::new())),
+        ("d".to_owned(), Value::Array(Vec::new())),
+    ]));
+    assert_eq!(
+        format!("{value:?}"),
+        r#"Object({"a": Array([Bool(true), Number(1.5), Null]), "b": String("x\"y"), "c": Object({}), "d": Array([])})"#
+    );
+    assert_eq!(value.clone(), value);
+    assert_ne!(Value::Number(f64::NAN), Value::Number(f64::NAN));
+    assert_ne!(Value::Array(vec![Value::Null]), Value::Array(Vec::new()));
+    assert_ne!(
+        Value::Object(BTreeMap::from([("a".to_owned(), Value::Null)])),
+        Value::Object(BTreeMap::from([("b".to_owned(), Value::Null)]))
+    );
+    assert_ne!(Value::Null, Value::Bool(false));
+}

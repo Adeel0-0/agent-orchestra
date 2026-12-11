@@ -13,6 +13,7 @@ pub mod daemon;
 pub mod gitsync;
 mod gobytes;
 pub mod gojson;
+pub mod players;
 pub mod runner;
 pub mod store;
 #[cfg(test)]
