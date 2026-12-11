@@ -222,6 +222,7 @@ impl Served {
             folder_picker: None,
             web: None,
             log: None,
+            factory: None,
         })
         .unwrap_or_else(|err| panic!("{err}"));
         let running = match timeouts {

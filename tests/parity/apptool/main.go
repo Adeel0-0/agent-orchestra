@@ -3,16 +3,18 @@
 // (crates/orchestra/examples/app_tool.rs). It is a test tool: it is never built into a
 // release.
 //
-//	apptool <data-folder> ui|api [picker]
+//	apptool <data-folder> ui|api [picker] [agents]
 //
 // It reads the launch token from the first line of stdin (a made-up test token, never
 // a real one, and never a command argument), opens the store in <data-folder>, and
 // serves on a random 127.0.0.1 port with the same server settings as `orchestra ui`
 // (ReadHeaderTimeout, IdleTimeout, exclusive address on Windows). "ui" serves the
 // embedded UI and the bootstrap exchange; "api" serves the API only. "picker" adds a
-// native folder picker that answers with the fixed text "/picked/folder". Agents always
-// fail to start: this tool only covers what needs no agent. GET /api/players reports
-// fixed, made-up players and a one-model catalog (fixedPlayers).
+// native folder picker that answers with the fixed text "/picked/folder". Agents fail
+// to start unless "agents" is given: then every session gets scriptedPlayer, a made-up
+// agent that answers each prompt by its first word (see scriptedPlayer; the same in
+// app_tool.rs). GET /api/players reports fixed, made-up players and a one-model
+// catalog (fixedPlayers).
 //
 // It prints "ready <port>", then "nonce <n>" lines with four one-use bootstrap nonces,
 // and serves until stdin closes. Each further stdin line is a command, answered with
@@ -24,6 +26,9 @@
 //	flood <session-id> <count> <bytes>
 //	    publishes <count> events {"type":"text.delta","text":"xx..."} with <bytes>
 //	    letters each, as fast as it can, prints "flooded <last-seq>" or "error <text>"
+//	journal <session-id>
+//	    prints "journal " and the session's stored events (at most 1000), separated
+//	    by tabs, or "error <text>"
 //
 // When stdin closes it stops the server as `orchestra ui` does (Runtime.Stop), which
 // closes event streams with TryAgainLater. Errors go to stderr with exit code 1; wrong
@@ -40,6 +45,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Adeel0-0/agent-orchestra/internal/app"
 	"github.com/Adeel0-0/agent-orchestra/internal/players"
@@ -51,18 +57,29 @@ const nonces = 4
 
 func main() {
 	// An empty folder would make OpenStore use the user's real data folder.
-	if len(os.Args) < 3 || len(os.Args) > 4 || os.Args[1] == "" ||
-		(os.Args[2] != "ui" && os.Args[2] != "api") || (len(os.Args) == 4 && os.Args[3] != "picker") {
-		fmt.Fprintln(os.Stderr, "usage: apptool <data-folder> ui|api [picker]")
+	valid := len(os.Args) >= 3 && os.Args[1] != "" && (os.Args[2] == "ui" || os.Args[2] == "api")
+	picker, agents := false, false
+	for i := 3; valid && i < len(os.Args); i++ {
+		switch {
+		case os.Args[i] == "picker" && !picker && !agents:
+			picker = true
+		case os.Args[i] == "agents" && !agents:
+			agents = true
+		default:
+			valid = false
+		}
+	}
+	if !valid {
+		fmt.Fprintln(os.Stderr, "usage: apptool <data-folder> ui|api [picker] [agents]")
 		os.Exit(2)
 	}
-	if err := run(os.Args[1], os.Args[2] == "ui", len(os.Args) == 4); err != nil {
+	if err := run(os.Args[1], os.Args[2] == "ui", picker, agents); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
 }
 
-func run(data string, ui, picker bool) error {
+func run(data string, ui, picker, agents bool) error {
 	stdin := bufio.NewReader(os.Stdin)
 	token, err := stdin.ReadString('\n')
 	if err != nil {
@@ -81,6 +98,9 @@ func run(data string, ui, picker bool) error {
 	}
 	if ui {
 		cfg.Web = webui.FS()
+	}
+	if agents {
+		cfg.Factory = func(app.Session, string) (players.Player, error) { return &scriptedPlayer{}, nil }
 	}
 	if picker {
 		cfg.FolderPicker = func(context.Context) (string, error) { return "/picked/folder", nil }
@@ -162,6 +182,84 @@ func command(a *app.App, line string) string {
 			last = rec.Seq
 		}
 		return fmt.Sprintf("flooded %d", last)
+	case "journal":
+		records, err := a.Store.Events(rest, 0, 1000)
+		if err != nil {
+			return "error " + err.Error()
+		}
+		payloads := make([]string, len(records))
+		for i, rec := range records {
+			payloads[i] = rec.Payload
+		}
+		return "journal " + strings.Join(payloads, "\t")
 	}
 	return "error unknown command"
+}
+
+// scriptedPlayer is the made-up agent of "agents" mode (the same in app_tool.rs). It
+// reads the prompt's first word:
+//
+//	echo <text>  sends <text> as a text.delta, then completes
+//	ask          asks to run write_file (request "req-1") and waits for the answer or
+//	             a cancel; then sends "allowed" or "denied" and completes
+//	wait         waits until the turn is cancelled
+//	fail         fails with "scripted failure"
+//	silent       returns without any event
+//
+// Anything else just completes. It starts no processes.
+type scriptedPlayer struct {
+	mu      sync.Mutex
+	pending chan bool
+}
+
+func (p *scriptedPlayer) ID() string        { return "scripted" }
+func (p *scriptedPlayer) SessionID() string { return "" }
+func (p *scriptedPlayer) Cleanup() error    { return nil }
+
+func (p *scriptedPlayer) AnswerPermission(id string, allow bool) error {
+	p.mu.Lock()
+	answer := p.pending
+	if id == "req-1" {
+		p.pending = nil
+	}
+	p.mu.Unlock()
+	if id != "req-1" || answer == nil {
+		return errors.New("permission request is not pending")
+	}
+	answer <- allow
+	return nil
+}
+
+func (p *scriptedPlayer) Send(ctx context.Context, prompt string, emit func(players.Event)) error {
+	word, rest, _ := strings.Cut(prompt, " ")
+	switch word {
+	case "echo":
+		emit(players.NewEvent(players.TextDelta, map[string]any{"text": rest}))
+	case "ask":
+		answer := make(chan bool, 1)
+		p.mu.Lock()
+		p.pending = answer
+		p.mu.Unlock()
+		emit(players.NewEvent(players.PermissionRequested, map[string]any{"request_id": "req-1",
+			"tool": "write_file", "input": map[string]any{"path": "a.txt"}, "reason": "scripted"}))
+		select {
+		case allow := <-answer:
+			text := "denied"
+			if allow {
+				text = "allowed"
+			}
+			emit(players.NewEvent(players.TextDelta, map[string]any{"text": text}))
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	case "wait":
+		<-ctx.Done()
+		return ctx.Err()
+	case "fail":
+		return errors.New("scripted failure")
+	case "silent":
+		return nil
+	}
+	emit(players.NewEvent(players.TurnCompleted, map[string]any{"stop_reason": "end_turn"}))
+	return nil
 }

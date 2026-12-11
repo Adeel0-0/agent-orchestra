@@ -25,7 +25,7 @@ mod text;
 
 use std::fmt;
 
-pub use args::{Arg, Args, DecodeError, decode};
+pub use args::{Arg, Args, DecodeError, decode, decode_prefix};
 pub use fs::FileTools;
 pub use policy::needs_permission;
 pub use schemas::schemas;

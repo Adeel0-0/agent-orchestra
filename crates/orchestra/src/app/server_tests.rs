@@ -34,6 +34,7 @@ fn start_app(name: &str) -> Served {
         folder_picker: None,
         web: None,
         log: None,
+        factory: None,
     })
     .unwrap_or_else(|err| panic!("{err}"));
     Served {

@@ -137,6 +137,16 @@ impl App {
         self.inner.hub.publish(&self.inner.store, sid, event)
     }
 
+    /// Up to `limit` journal records of `sid` after seq `after` (Go: `Store.Events`).
+    /// It blocks.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::NotFound`] for an unknown session, or a store error.
+    pub fn journal(&self, sid: &str, after: i64, limit: i64) -> Result<Vec<Record>, ApiError> {
+        super::hub::with_store(&self.inner.store, |store| store.events(sid, after, limit))
+    }
+
     /// The streams part of Go's `App.Close`: drops every subscriber (each stream closes
     /// with `TryAgainLater`), refuses new streams, and waits up to 10 s for open ones.
     pub async fn close_streams(&self) {

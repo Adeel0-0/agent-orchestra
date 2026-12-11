@@ -4,15 +4,16 @@
 //! release.
 //!
 //! ```text
-//! app_tool <data-folder> ui|api [picker]
+//! app_tool <data-folder> ui|api [picker] [agents]
 //! ```
 //!
 //! It reads the launch token from the first line of stdin (a made-up test token, never
 //! a real one, and never a command argument), opens the store in `<data-folder>`, and
 //! serves on a random 127.0.0.1 port. "ui" serves the embedded UI and the bootstrap
 //! exchange; "api" serves the API only; "picker" adds a folder picker that answers
-//! "/picked/folder". No OpenRouter key is ever reported. `GET /api/players` reports
-//! fixed, made-up players and a one-model catalog, as Go's apptool does.
+//! "/picked/folder"; "agents" gives every session [`Scripted`], the made-up agent of
+//! Go's apptool. No OpenRouter key is ever reported. `GET /api/players` reports fixed,
+//! made-up players and a one-model catalog, as Go's apptool does.
 //!
 //! It prints "ready <port>", then four "nonce <n>" lines, and serves until stdin
 //! closes. Errors go to stderr with exit code 1; wrong arguments exit with 2.
@@ -23,6 +24,7 @@
 //! ```text
 //! publish <session-id> <json-object>   -> published <seq> | error <text>
 //! flood <session-id> <count> <bytes>   -> flooded <last-seq> | error <text>
+//! journal <session-id>                 -> journal <payloads, tab-separated> | error <text>
 //! ```
 //!
 //! "flood" publishes `count` `text.delta` events whose text is `bytes` x's.
@@ -31,11 +33,14 @@ use std::collections::BTreeMap;
 use std::io::{self, BufRead as _, Write as _};
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use orchestra::app::server::{reserve_listener, start};
 use orchestra::app::{App, AppConfig, BOOTSTRAP_TTL, PlayerHealth, Web};
 use orchestra::gojson::{self, Value};
+use orchestra::players::{
+    self, CleanupError, Context, Emit, Event, PermissionError, Player, SendError,
+};
 use orchestra::store::Store;
 
 /// How many bootstrap nonces the tool prints.
@@ -43,15 +48,20 @@ const NONCES: usize = 4;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let valid = (2..=3).contains(&args.len())
-        && !args[0].is_empty()
-        && (args[1] == "ui" || args[1] == "api")
-        && args.get(2).is_none_or(|a| a == "picker");
+    let mut valid = args.len() >= 2 && !args[0].is_empty() && (args[1] == "ui" || args[1] == "api");
+    let (mut picker, mut agents) = (false, false);
+    for extra in args.iter().skip(2) {
+        match extra.as_str() {
+            "picker" if !picker && !agents => picker = true,
+            "agents" if !agents => agents = true,
+            _ => valid = false,
+        }
+    }
     if !valid {
-        eprintln!("usage: app_tool <data-folder> ui|api [picker]");
+        eprintln!("usage: app_tool <data-folder> ui|api [picker] [agents]");
         return ExitCode::from(2);
     }
-    match run(Path::new(&args[0]), args[1] == "ui", args.len() == 3) {
+    match run(Path::new(&args[0]), args[1] == "ui", picker, agents) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err}");
@@ -60,7 +70,12 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(data: &Path, ui: bool, picker: bool) -> Result<(), Box<dyn std::error::Error>> {
+fn run(
+    data: &Path,
+    ui: bool,
+    picker: bool,
+    agents: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut stdin = io::stdin().lock();
     let mut token = String::new();
     if stdin.read_line(&mut token)? == 0 {
@@ -90,6 +105,13 @@ fn run(data: &Path, ui: bool, picker: bool) -> Result<(), Box<dyn std::error::Er
         },
         web: ui.then(Web::embedded),
         log: None,
+        factory: if agents {
+            Some(Arc::new(|_: &_, _: &str| {
+                Ok(Box::new(Scripted::default()) as Box<dyn Player>)
+            }))
+        } else {
+            None
+        },
     })?;
     let running = start(listener, app)?;
     let mut out = io::stdout().lock();
@@ -173,6 +195,13 @@ fn command(app: &App, line: &str) -> String {
             }
         }
         "flood" => flood(app, rest),
+        "journal" => match app.journal(rest, 0, 1000) {
+            Ok(records) => {
+                let payloads: Vec<String> = records.into_iter().map(|r| r.payload).collect();
+                format!("journal {}", payloads.join("\t"))
+            }
+            Err(err) => format!("error {err}"),
+        },
         _ => "error unknown command".to_owned(),
     }
 }
@@ -201,4 +230,109 @@ fn flood(app: &App, rest: &str) -> String {
         }
     }
     format!("flooded {last}")
+}
+
+/// The made-up agent of "agents" mode (Go's `scriptedPlayer` in `tests/parity/apptool`).
+/// It reads the prompt's first word: `echo <text>`, `ask`, `wait`, `fail` or `silent`;
+/// anything else just completes. It starts no processes.
+#[derive(Default)]
+struct Scripted {
+    pending: Mutex<Option<Pending>>,
+}
+
+/// The waiting "ask": its answer, and a context woken when the answer arrives.
+struct Pending {
+    answer: Arc<Mutex<Option<bool>>>,
+    wake: Context,
+}
+
+fn event<const N: usize>(kind: &str, pairs: [(&str, Value); N]) -> Event {
+    Event::new(
+        kind,
+        pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+    )
+}
+
+fn text(s: &str) -> Value {
+    Value::String(s.to_owned())
+}
+
+impl Player for Scripted {
+    fn id(&self) -> &str {
+        "scripted"
+    }
+
+    fn session_id(&self) -> String {
+        String::new()
+    }
+
+    fn send(&self, ctx: &Context, prompt: &str, emit: Emit<'_>) -> Result<(), SendError> {
+        let (word, rest) = prompt.split_once(' ').unwrap_or((prompt, ""));
+        match word {
+            "echo" => emit(event(players::TEXT_DELTA, [("text", text(rest))])),
+            "ask" => {
+                let answer = Arc::new(Mutex::new(None));
+                let wake = ctx.child();
+                *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(Pending {
+                    answer: Arc::clone(&answer),
+                    wake: wake.clone(),
+                });
+                let input = BTreeMap::from([("path".to_owned(), text("a.txt"))]);
+                emit(event(
+                    players::PERMISSION_REQUESTED,
+                    [
+                        ("request_id", text("req-1")),
+                        ("tool", text("write_file")),
+                        ("input", Value::Object(input)),
+                        ("reason", text("scripted")),
+                    ],
+                ));
+                wake.wait();
+                let answered = *answer.lock().unwrap_or_else(PoisonError::into_inner);
+                match answered {
+                    Some(allow) => emit(event(
+                        players::TEXT_DELTA,
+                        [("text", text(if allow { "allowed" } else { "denied" }))],
+                    )),
+                    None => return Err(SendError::Cancelled),
+                }
+            }
+            "wait" => {
+                ctx.wait();
+                return Err(SendError::Cancelled);
+            }
+            "fail" => return Err(SendError::Failed("scripted failure".to_owned())),
+            "silent" => return Ok(()),
+            _ => {}
+        }
+        emit(event(
+            players::TURN_COMPLETED,
+            [("stop_reason", text("end_turn"))],
+        ));
+        Ok(())
+    }
+
+    fn answer_permission(&self, request_id: &str, allow: bool) -> Result<(), PermissionError> {
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        if request_id != "req-1" {
+            return Err(PermissionError::Write(
+                "permission request is not pending".to_owned(),
+            ));
+        }
+        let Some(waiting) = pending.take() else {
+            return Err(PermissionError::Write(
+                "permission request is not pending".to_owned(),
+            ));
+        };
+        *waiting
+            .answer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(allow);
+        waiting.wake.cancel();
+        Ok(())
+    }
+
+    fn cleanup(&self) -> Result<(), CleanupError> {
+        Ok(())
+    }
 }

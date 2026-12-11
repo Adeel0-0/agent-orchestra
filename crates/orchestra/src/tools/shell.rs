@@ -91,6 +91,16 @@ impl ShellError {
         }
     }
 
+    /// An error saying a command couldn't be confirmed stopped, for tests of callers.
+    #[cfg(test)]
+    pub(crate) fn unconfirmed_for_test(message: &str) -> Self {
+        Self {
+            message: message.to_owned(),
+            cancelled: false,
+            unconfirmed: true,
+        }
+    }
+
     /// The run was cancelled (Go: `errors.Is(err, context.Canceled)`).
     pub fn is_cancelled(&self) -> bool {
         self.cancelled

@@ -27,9 +27,10 @@ mod projects;
 mod search;
 mod settings;
 pub use attachments::Attachment;
-pub(crate) use attachments::MAX_IMAGE_BYTES;
+pub(crate) use attachments::{MAX_IMAGE_BYTES, is_plain_dir};
 #[cfg(test)]
 pub(crate) use folder::slow_resolve;
+pub(crate) use folder::{normcase, resolve_strict};
 pub(crate) use projects::ProjectFolder;
 pub(crate) use projects::py_strip;
 pub use projects::{NewSession, Project};
@@ -422,6 +423,22 @@ impl Store {
         tx.execute(
             "UPDATE sessions SET status=?,updated=? WHERE id=?",
             params![status, now(), sid],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Sets the title and `updated`: Go's `UpdateSession` with only `"title"`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::NotFound`] for an unknown session, or [`StoreError::Sql`].
+    pub fn update_session_title(&mut self, sid: &str, title: &str) -> Result<(), StoreError> {
+        self.session(sid)?;
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE sessions SET title=?,updated=? WHERE id=?",
+            params![title, now(), sid],
         )?;
         tx.commit()?;
         Ok(())

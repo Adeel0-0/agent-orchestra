@@ -30,6 +30,9 @@ pub enum SendError {
     /// The thread running the send ended without a result (a panic). Go's `safeSend`
     /// reports a panic as `panic: <value>`; the caller should catch it to say so.
     Lost,
+    /// The send failed for another reason, in Go's words (Go: any other error from
+    /// `Send`, or `panic: <value>` from the app's `safeSend`).
+    Failed(String),
 }
 
 impl SendError {
@@ -50,6 +53,7 @@ impl fmt::Display for SendError {
                 "{UNCONFIRMED}: the agent did not stop after it was cancelled"
             ),
             Self::Lost => f.write_str("the agent's turn ended without a result"),
+            Self::Failed(reason) => f.write_str(reason),
         }
     }
 }
@@ -103,13 +107,16 @@ pub enum CleanupError {
     Unconfirmed(Unconfirmed),
     /// Starting failed after the process may have run, in Go's words.
     Start(String),
+    /// A tool command could not be confirmed stopped (OpenRouter's shell), in Go's
+    /// words.
+    Shell(String),
 }
 
 impl fmt::Display for CleanupError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unconfirmed(err) => err.fmt(f),
-            Self::Start(reason) => f.write_str(reason),
+            Self::Start(reason) | Self::Shell(reason) => f.write_str(reason),
         }
     }
 }

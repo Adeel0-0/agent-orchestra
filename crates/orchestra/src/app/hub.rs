@@ -1,7 +1,7 @@
 //! Session event subscribers: the publish, subscribe and close parts of Go's `Manager`
 //! (`internal/app/sessions.go`: `Publish`, `Subscribe`, `Subscription.Next`,
 //! `Subscription.Close`, and the subscriber part of `Manager.Close`). Turns and player
-//! snapshots arrive with the rest of the manager in PR 3C.
+//! snapshots are added by the manager (`manager.rs`, PR 3C-4) through [`Snapshots`].
 //!
 //! Each subscription first replays the journal after its seq, a page of 1000 at a
 //! time, then follows live records from a bounded queue of 128. Publishing never waits
@@ -41,7 +41,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Runs `f` with the open store, or fails with Go's "store is closed".
-fn with_store<T>(
+pub(crate) fn with_store<T>(
     store: &SharedStore,
     f: impl FnOnce(&mut Store) -> Result<T, crate::store::StoreError>,
 ) -> Result<T, ApiError> {
@@ -49,6 +49,25 @@ fn with_store<T>(
         Some(store) => f(store).map_err(ApiError::from),
         None => Err(ApiError::Internal("store is closed".to_owned())),
     }
+}
+
+/// Where [`Hub::publish_with`] gets a player's state (Go: `Manager.snapshot`).
+pub(crate) trait Snapshots {
+    /// The player's state and its revision, when it changed since the last commit.
+    fn take(&self, sid: &str) -> Option<(BTreeMap<String, Value>, i64)>;
+    /// The snapshot of revision `rev` was journaled.
+    fn committed(&self, sid: &str, rev: i64);
+}
+
+/// No player: nothing to snapshot.
+struct NoSnapshots;
+
+impl Snapshots for NoSnapshots {
+    fn take(&self, _: &str) -> Option<(BTreeMap<String, Value>, i64)> {
+        None
+    }
+
+    fn committed(&self, _: &str, _: i64) {}
 }
 
 /// Why [`Subscription::next`] returned no record.
@@ -140,8 +159,26 @@ impl Hub {
         sid: &str,
         event: &BTreeMap<String, Value>,
     ) -> Result<Record, ApiError> {
+        self.publish_with(store, sid, event, &NoSnapshots)
+    }
+
+    /// Go's `Publish`: like [`Hub::publish`], with the player snapshot `snapshots` gives
+    /// journaled in the same transaction. The snapshot is taken, and its revision
+    /// committed, while this publish holds the publishing lock, as in Go.
+    pub(crate) fn publish_with(
+        &self,
+        store: &SharedStore,
+        sid: &str,
+        event: &BTreeMap<String, Value>,
+        snapshots: &dyn Snapshots,
+    ) -> Result<Record, ApiError> {
         let _one = lock(&self.publishing);
-        let rec = Arc::new(with_store(store, |store| store.append(sid, event, None))?);
+        let snap = snapshots.take(sid);
+        let state = snap.as_ref().map(|(state, _)| state);
+        let rec = Arc::new(with_store(store, |store| store.append(sid, event, state))?);
+        if let Some((_, rev)) = snap {
+            snapshots.committed(sid, rev);
+        }
         let mut state = lock(&self.state);
         if let Some(subs) = state.subs.get_mut(sid) {
             subs.retain(|_, queue| queue.offer(&rec));
