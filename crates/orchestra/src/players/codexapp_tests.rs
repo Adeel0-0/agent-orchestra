@@ -1,0 +1,964 @@
+//! Go: `internal/players/codexapp_test.go` and `TestCodexAppReportsFailedCleanup` in
+//! `cleanup_test.go`, with the message shapes recorded from codex-cli 0.166.0.
+
+use std::collections::VecDeque;
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use super::super::tests::TempDir;
+use super::*;
+use crate::players::jsonvalues::{as_map, as_slice};
+use crate::players::{ERROR, NOTICE, TURN_COMPLETED};
+
+#[derive(Default)]
+struct ServerState {
+    /// Server to player lines.
+    out: VecDeque<String>,
+    /// Player to server messages.
+    inbox: VecDeque<Map>,
+    killed: bool,
+    /// Stops reading stdin: every write blocks until the kill (Go: `stuckServer`).
+    stuck: bool,
+}
+
+/// Plays `codex app-server` (Go: `fakeAppServer`); the test script reads what the player
+/// sends and answers.
+#[derive(Default)]
+struct FakeServer {
+    state: Mutex<ServerState>,
+    changed: Condvar,
+    stderr: String,
+    /// What kill reports.
+    kill_unconfirmed: bool,
+}
+
+/// How long the fake waits for the player's next message. Long, so a busy CI machine
+/// doesn't fail the test; a test that works never waits that long.
+const WAIT: Duration = Duration::from_secs(10);
+
+/// How long a turn may run before the test stops the fake and fails.
+const TURN_LIMIT: Duration = Duration::from_secs(30);
+
+/// Joins the turn's thread, or stops the fake server after [`TURN_LIMIT`] and fails, so
+/// a turn that never ends can't hang the test run.
+fn join_within<T>(server: &FakeServer, turn: std::thread::ScopedJoinHandle<'_, T>) -> T {
+    let start = Instant::now();
+    while !turn.is_finished() {
+        if start.elapsed() > TURN_LIMIT {
+            let _ = server.kill();
+            let _ = turn.join();
+            panic!("the turn did not end within {TURN_LIMIT:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    turn.join().unwrap_or_else(|_| panic!("send panicked"))
+}
+
+impl FakeServer {
+    fn state(&self) -> std::sync::MutexGuard<'_, ServerState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn killed(&self) -> bool {
+        self.state().killed
+    }
+
+    fn send(&self, msg: &Value) {
+        let mut line = String::new();
+        let _ = gojson::encode_compact(msg, true, &mut line);
+        self.state().out.push_back(line);
+        self.changed.notify_all();
+    }
+
+    fn next(&self) -> Map {
+        let state = self.state();
+        let (mut state, _) = self
+            .changed
+            .wait_timeout_while(state, WAIT, |s| s.inbox.is_empty())
+            .unwrap_or_else(PoisonError::into_inner);
+        state
+            .inbox
+            .pop_front()
+            .unwrap_or_else(|| panic!("player sent nothing"))
+    }
+
+    fn try_next(&self) -> Option<Map> {
+        self.state().inbox.pop_front()
+    }
+
+    /// The next message from the player, checking its method.
+    fn expect(&self, method: &str) -> Map {
+        let msg = self.next();
+        assert_eq!(as_str(msg.get("method")), method, "player sent {msg:?}");
+        msg
+    }
+
+    fn reply(&self, req: &Map, result: Value) {
+        self.send(&obj([
+            ("jsonrpc", text("2.0")),
+            ("id", req.get("id").cloned().unwrap_or(Value::Null)),
+            ("result", result),
+        ]));
+    }
+
+    fn notify(&self, method: &str, params: Value) {
+        self.send(&obj([
+            ("jsonrpc", text("2.0")),
+            ("method", text(method)),
+            ("params", params),
+        ]));
+    }
+
+    /// Answers initialize and the thread request; returns the thread request and the
+    /// turn/start request.
+    fn handshake(&self, thread_method: &str) -> (Map, Map) {
+        let init = self.expect("initialize");
+        self.reply(
+            &init,
+            obj([
+                ("userAgent", text("fake")),
+                ("platformFamily", text("windows")),
+            ]),
+        );
+        self.expect("initialized");
+        let thread = self.expect(thread_method);
+        // Like real Codex, report the permissions it applied (here: what was asked).
+        let params = map_of(&thread, "params");
+        let sandbox = match as_str(params.get("sandbox")) {
+            "read-only" => "readOnly",
+            "workspace-write" => "workspaceWrite",
+            "danger-full-access" => "dangerFullAccess",
+            _ => "",
+        };
+        self.reply(
+            &thread,
+            obj([
+                ("thread", obj([("id", text("thread-1"))])),
+                ("model", text("gpt-test")),
+                (
+                    "approvalPolicy",
+                    params.get("approvalPolicy").cloned().unwrap_or(Value::Null),
+                ),
+                ("sandbox", obj([("type", text(sandbox))])),
+            ]),
+        );
+        let turn = self.expect("turn/start");
+        self.reply(
+            &turn,
+            obj([(
+                "turn",
+                obj([("id", text("turn-1")), ("status", text("inProgress"))]),
+            )]),
+        );
+        (thread, turn)
+    }
+
+    fn complete_turn(&self, status: &str, err: &str) {
+        let mut turn = data([("id", text("turn-1")), ("status", text(status))]);
+        if !err.is_empty() {
+            turn.insert("error".into(), obj([("message", text(err))]));
+        }
+        self.notify(
+            "turn/completed",
+            obj([
+                ("threadId", text("thread-1")),
+                ("turn", Value::Object(turn)),
+            ]),
+        );
+    }
+
+    fn stick(&self) {
+        self.state().stuck = true;
+    }
+}
+
+impl RpcConn for FakeServer {
+    fn write_line(&self, line: &[u8]) -> Result<(), StreamError> {
+        let msg = gojson::decode(line).ok().and_then(Value::into_object);
+        let Some(msg) = msg else {
+            panic!(
+                "player wrote invalid JSON: {}",
+                String::from_utf8_lossy(line)
+            );
+        };
+        let mut state = self.state();
+        if state.stuck {
+            let _killed = self
+                .changed
+                .wait_while(state, |s| !s.killed)
+                .unwrap_or_else(PoisonError::into_inner);
+            return Err(StreamError::StdinClosed);
+        }
+        if !state.killed {
+            state.inbox.push_back(msg);
+        }
+        drop(state);
+        self.changed.notify_all();
+        Ok(())
+    }
+
+    fn lines(&self, f: &mut dyn FnMut(&str) -> bool) -> Result<(), StreamError> {
+        loop {
+            let line = {
+                let state = self.state();
+                let mut state = self
+                    .changed
+                    .wait_while(state, |s| s.out.is_empty() && !s.killed)
+                    .unwrap_or_else(PoisonError::into_inner);
+                if state.killed {
+                    return Ok(());
+                }
+                state.out.pop_front().unwrap_or_default()
+            };
+            if !f(&line) {
+                return Ok(());
+            }
+        }
+    }
+
+    fn close_stdin(&self) {}
+
+    fn kill(&self) -> Result<(), Unconfirmed> {
+        self.state().killed = true;
+        self.changed.notify_all();
+        if self.kill_unconfirmed {
+            return Err(Unconfirmed::plain());
+        }
+        Ok(())
+    }
+
+    fn stderr(&self) -> String {
+        self.stderr.clone()
+    }
+}
+
+/// Stops the fake server when a test's checks fail, so the turn thread ends and the
+/// scope can report the failure instead of waiting forever. A turn that ended already
+/// is not affected.
+struct StopOnFailure<'a>(&'a FakeServer);
+
+impl Drop for StopOnFailure<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let _ = self.0.kill();
+        }
+    }
+}
+
+fn obj<const N: usize>(pairs: [(&str, Value); N]) -> Value {
+    Value::Object(data(pairs))
+}
+
+fn new_app(opts: Options, server: &Arc<FakeServer>, dir: &TempDir) -> CodexAppPlayer {
+    let mut opts = opts;
+    if opts.cwd.is_empty() {
+        opts.cwd = dir.path();
+    }
+    let mut p = new_codex_app(opts).unwrap_or_else(|err| panic!("{err}"));
+    dial_to(&mut p, server);
+    p
+}
+
+fn dial_to(p: &mut CodexAppPlayer, server: &Arc<FakeServer>) {
+    let server = Arc::clone(server);
+    p.set_dial(Arc::new(move |_| {
+        Ok(Arc::clone(&server) as Arc<dyn RpcConn>)
+    }));
+}
+
+/// The events of one turn (Go: `recorder`).
+#[derive(Default)]
+struct Recorder {
+    events: Mutex<Vec<Event>>,
+}
+
+impl Recorder {
+    fn push(&self, e: Event) {
+        self.events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(e);
+    }
+
+    fn kinds(&self) -> String {
+        let events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        events
+            .iter()
+            .map(|e| e.kind.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    fn find(&self, kind: &str) -> Option<Event> {
+        let events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        events.iter().find(|e| e.kind == kind).cloned()
+    }
+
+    /// Waits up to [`WAIT`] for an event of this kind.
+    fn wait_for(&self, kind: &str) -> Option<Event> {
+        let start = Instant::now();
+        while start.elapsed() < WAIT {
+            if let Some(e) = self.find(kind) {
+                return Some(e);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        None
+    }
+}
+
+fn input_of(e: &Event) -> Map {
+    as_map(e.data.get("input")).cloned().unwrap_or_default()
+}
+
+#[test]
+fn asks_before_a_command_and_runs_it_when_allowed() {
+    let (dir, server) = (TempDir::new("app"), Arc::new(FakeServer::default()));
+    let p = new_app(Options::default(), &server, &dir);
+    let cwd = p.opts().cwd;
+    let rec = Recorder::default();
+    let cmd = r#""powershell.exe" -Command 'git status --short'"#;
+    let result = std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = s.spawn(|| {
+            p.send(&Context::new(), "run git status", &mut |e| {
+                // Answer from inside emit, as the terminal chat does: must not deadlock.
+                if e.kind == PERMISSION_REQUESTED {
+                    assert_eq!(p.answer_permission(e.str("request_id"), true), Ok(()));
+                }
+                rec.push(e);
+            })
+        });
+        let (thread, turn_req) = server.handshake("thread/start");
+        let params = map_of(&thread, "params");
+        assert_eq!(as_str(params.get("sandbox")), "workspace-write");
+        assert_eq!(as_str(params.get("approvalPolicy")), "untrusted");
+        assert_eq!(as_str(params.get("cwd")), cwd);
+        let input = as_slice(map_of(&turn_req, "params").get("input"));
+        assert_eq!(
+            as_str(as_map(input.first()).and_then(|m| m.get("text"))),
+            "run git status"
+        );
+        server.notify(
+            "item/started",
+            obj([(
+                "item",
+                obj([
+                    ("type", text("commandExecution")),
+                    ("id", text("exec-1")),
+                    ("command", text(cmd)),
+                ]),
+            )]),
+        );
+        server.send(&obj([
+            ("jsonrpc", text("2.0")),
+            ("id", Value::Number(0.0)),
+            ("method", text("item/commandExecution/requestApproval")),
+            (
+                "params",
+                obj([
+                    ("kind", text("command")),
+                    ("threadId", text("thread-1")),
+                    ("turnId", text("turn-1")),
+                    ("itemId", text("exec-1")),
+                    ("startedAtMs", Value::Number(1.0)),
+                    ("command", text(cmd)),
+                    ("cwd", text(&cwd)),
+                ]),
+            ),
+        ]));
+        let answer = server.next();
+        assert_eq!(answer.get("id"), Some(&Value::Number(0.0)), "{answer:?}");
+        assert_eq!(as_str(map_of(&answer, "result").get("decision")), "accept");
+        server.notify(
+            "item/commandExecution/outputDelta",
+            obj([("itemId", text("exec-1")), ("delta", text("?? a.txt\n"))]),
+        );
+        server.notify(
+            "item/completed",
+            obj([(
+                "item",
+                obj([
+                    ("type", text("commandExecution")),
+                    ("id", text("exec-1")),
+                    ("status", text("completed")),
+                    ("exitCode", Value::Number(0.0)),
+                ]),
+            )]),
+        );
+        server.notify(
+            "item/agentMessage/delta",
+            obj([
+                ("itemId", text("m1")),
+                ("delta", text("Status shows a.txt.")),
+            ]),
+        );
+        server.notify(
+            "thread/tokenUsage/updated",
+            obj([(
+                "tokenUsage",
+                obj([(
+                    "last",
+                    obj([
+                        ("inputTokens", Value::Number(100.0)),
+                        ("outputTokens", Value::Number(7.0)),
+                        ("cachedInputTokens", Value::Number(40.0)),
+                    ]),
+                )]),
+            )]),
+        );
+        server.complete_turn("completed", "");
+        join_within(&server, turn)
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        rec.kinds(),
+        "session.started,tool.started,permission.requested,tool.output,tool.finished,text.delta,usage,turn.completed"
+    );
+    let perm = rec
+        .find(PERMISSION_REQUESTED)
+        .unwrap_or_else(|| panic!("no permission"));
+    assert_eq!(perm.str("tool"), "run_command");
+    assert_eq!(as_str(input_of(&perm).get("command")), cmd);
+    let fin = rec
+        .find(TOOL_FINISHED)
+        .unwrap_or_else(|| panic!("no finish"));
+    assert_eq!(fin.data.get("ok"), Some(&Value::Bool(true)));
+    let usage = rec.find(USAGE).unwrap_or_else(|| panic!("no usage"));
+    assert_eq!(usage.data.get("input_tokens"), Some(&Value::Number(100.0)));
+    assert_eq!(usage.data.get("output_tokens"), Some(&Value::Number(7.0)));
+    assert_eq!(p.session_id(), "thread-1");
+    let started = rec
+        .find(SESSION_STARTED)
+        .unwrap_or_else(|| panic!("no session"));
+    assert_eq!(started.str("model"), "gpt-test");
+    assert!(server.killed(), "app server left running after the turn");
+}
+
+#[test]
+fn declined_change_and_file_events() {
+    let (dir, server) = (TempDir::new("app"), Arc::new(FakeServer::default()));
+    let p = new_app(Options::default(), &server, &dir);
+    let file = std::path::Path::new(&p.opts().cwd)
+        .join("notes")
+        .join("x.txt");
+    let rec = Recorder::default();
+    std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = s.spawn(|| p.send(&Context::new(), "edit", &mut |e| rec.push(e)));
+        server.handshake("thread/start");
+        let change = |status: Option<&str>| {
+            let mut item = data([
+                ("type", text("fileChange")),
+                ("id", text("fc-1")),
+                (
+                    "changes",
+                    Value::Array(vec![obj([
+                        ("path", text(file.to_string_lossy())),
+                        ("kind", obj([("type", text("add"))])),
+                    ])]),
+                ),
+            ]);
+            if let Some(status) = status {
+                item.insert("status".into(), text(status));
+            }
+            obj([("item", Value::Object(item))])
+        };
+        server.notify("item/started", change(None));
+        server.send(&obj([
+            ("jsonrpc", text("2.0")),
+            ("id", Value::Number(5.0)),
+            ("method", text("item/fileChange/requestApproval")),
+            (
+                "params",
+                obj([
+                    ("threadId", text("thread-1")),
+                    ("turnId", text("turn-1")),
+                    ("itemId", text("fc-1")),
+                    ("startedAtMs", Value::Number(1.0)),
+                ]),
+            ),
+        ]));
+        let perm = rec
+            .wait_for(PERMISSION_REQUESTED)
+            .unwrap_or_else(|| panic!("no permission"));
+        assert_eq!(perm.str("tool"), "edit_file");
+        assert_eq!(
+            input_of(&perm).get("paths"),
+            Some(&Value::Array(vec![text("notes/x.txt")]))
+        );
+        assert_eq!(p.answer_permission(perm.str("request_id"), false), Ok(()));
+        let answer = server.next();
+        assert_eq!(answer.get("id"), Some(&Value::Number(5.0)));
+        assert_eq!(as_str(map_of(&answer, "result").get("decision")), "decline");
+        assert_eq!(
+            p.answer_permission(perm.str("request_id"), true),
+            Err(PermissionError::NotPending),
+            "answered the same request twice"
+        );
+        // A later, approved change reports the file.
+        server.notify("item/completed", change(Some("completed")));
+        server.complete_turn("completed", "");
+        let _ = join_within(&server, turn);
+    });
+    let fc = rec
+        .find(FILE_CHANGED)
+        .unwrap_or_else(|| panic!("no file change"));
+    assert_eq!((fc.str("path"), fc.str("kind")), ("notes/x.txt", "add"));
+}
+
+#[test]
+fn resumes_the_thread_in_read_only_mode() {
+    let (dir, server) = (TempDir::new("app"), Arc::new(FakeServer::default()));
+    let opts = Options {
+        session_id: "thread-1".into(),
+        permission: "read-only".into(),
+        model: "gpt-x".into(),
+        ..Options::default()
+    };
+    let p = new_app(opts, &server, &dir);
+    std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = s.spawn(|| p.send(&Context::new(), "again", &mut |_| {}));
+        let (thread, _) = server.handshake("thread/resume");
+        let params = map_of(&thread, "params");
+        // read-only never asks: Codex could otherwise ask to leave the read-only sandbox.
+        assert_eq!(as_str(params.get("threadId")), "thread-1");
+        assert_eq!(as_str(params.get("sandbox")), "read-only");
+        assert_eq!(as_str(params.get("approvalPolicy")), "never");
+        assert_eq!(as_str(params.get("model")), "gpt-x");
+        server.complete_turn("completed", "");
+        let _ = join_within(&server, turn);
+    });
+}
+
+#[test]
+fn refuses_unsupported_server_requests() {
+    let (dir, server) = (TempDir::new("app"), Arc::new(FakeServer::default()));
+    let p = new_app(
+        Options {
+            permission: "full".into(),
+            ..Options::default()
+        },
+        &server,
+        &dir,
+    );
+    std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = s.spawn(|| p.send(&Context::new(), "x", &mut |_| {}));
+        let (thread, _) = server.handshake("thread/start");
+        let params = map_of(&thread, "params");
+        assert_eq!(as_str(params.get("approvalPolicy")), "never");
+        assert_eq!(as_str(params.get("sandbox")), "danger-full-access");
+        server.send(&obj([
+            ("jsonrpc", text("2.0")),
+            ("id", text("q1")),
+            ("method", text("item/tool/requestUserInput")),
+            ("params", obj([])),
+        ]));
+        let answer = server.next();
+        assert_eq!(as_str(answer.get("id")), "q1");
+        assert!(answer.contains_key("error"), "{answer:?}");
+        server.complete_turn("completed", "");
+        let _ = join_within(&server, turn);
+    });
+}
+
+#[test]
+fn failed_turn_and_early_exit_become_errors() {
+    let (dir, server) = (TempDir::new("app"), Arc::new(FakeServer::default()));
+    let p = new_app(Options::default(), &server, &dir);
+    let rec = Recorder::default();
+    std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = s.spawn(|| p.send(&Context::new(), "x", &mut |e| rec.push(e)));
+        server.handshake("thread/start");
+        server.complete_turn("failed", "You've hit your usage limit.");
+        let _ = join_within(&server, turn);
+    });
+    let err = rec.find(ERROR).unwrap_or_else(|| panic!("no error"));
+    assert!(err.str("message").contains("usage limit"));
+    assert_eq!(
+        rec.find(TURN_COMPLETED)
+            .map(|e| e.str("stop_reason").to_owned())
+            .as_deref(),
+        Some("error")
+    );
+
+    let server2 = Arc::new(FakeServer {
+        stderr: "boot failed: config.toml is invalid\n".into(),
+        ..FakeServer::default()
+    });
+    let p2 = new_app(Options::default(), &server2, &dir);
+    let rec2 = Recorder::default();
+    std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server2);
+        let turn = s.spawn(|| p2.send(&Context::new(), "x", &mut |e| rec2.push(e)));
+        server2.expect("initialize");
+        let _ = server2.kill(); // the server dies before answering
+        let _ = join_within(&server2, turn);
+    });
+    let err = rec2.find(ERROR).unwrap_or_else(|| panic!("no error"));
+    assert!(
+        err.str("message").contains("config.toml is invalid"),
+        "{err:?}"
+    );
+    assert_eq!(rec2.kinds(), "error,turn.completed");
+}
+
+#[test]
+fn cancel_interrupts_the_turn() {
+    let (dir, server) = (TempDir::new("app"), Arc::new(FakeServer::default()));
+    let p = new_app(Options::default(), &server, &dir);
+    let rec = Recorder::default();
+    let ctx = Context::new();
+    let result = std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = s.spawn(|| p.send(&ctx, "x", &mut |e| rec.push(e)));
+        server.handshake("thread/start");
+        // Once this text arrives the player has also read the turn id (sent before it).
+        server.notify(
+            "item/agentMessage/delta",
+            obj([("itemId", text("m1")), ("delta", text("working"))]),
+        );
+        let _ = rec.wait_for(TEXT_DELTA);
+        ctx.cancel();
+        let interrupt = server.expect("turn/interrupt");
+        let params = map_of(&interrupt, "params");
+        assert_eq!(
+            (as_str(params.get("threadId")), as_str(params.get("turnId"))),
+            ("thread-1", "turn-1")
+        );
+        join_within(&server, turn)
+    });
+    assert_eq!(result, Err(SendError::Cancelled));
+    assert!(server.killed(), "app server not stopped after cancel");
+}
+
+#[test]
+fn refuses_to_run_when_codex_ignores_the_permissions() {
+    let (dir, server) = (TempDir::new("app"), Arc::new(FakeServer::default()));
+    let p = new_app(Options::default(), &server, &dir);
+    let rec = Recorder::default();
+    std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = s.spawn(|| p.send(&Context::new(), "x", &mut |e| rec.push(e)));
+        let init = server.expect("initialize");
+        server.reply(&init, obj([]));
+        server.expect("initialized");
+        let thread = server.expect("thread/start");
+        // Codex fell back to a config.toml that allows everything.
+        server.reply(
+            &thread,
+            obj([
+                ("thread", obj([("id", text("thread-1"))])),
+                ("approvalPolicy", text("never")),
+                ("sandbox", obj([("type", text("dangerFullAccess"))])),
+            ]),
+        );
+        let _ = join_within(&server, turn);
+    });
+    let err = rec.find(ERROR).unwrap_or_else(|| panic!("no error"));
+    assert!(
+        err.str("message")
+            .contains("did not apply the requested permissions"),
+        "{err:?}"
+    );
+    assert!(
+        rec.find(SESSION_STARTED).is_none(),
+        "turn started despite the wrong permissions"
+    );
+    assert!(
+        server.try_next().is_none(),
+        "player sent more after refusing"
+    );
+}
+
+#[test]
+fn declines_write_access_outside_the_project() {
+    let (dir, server) = (TempDir::new("app"), Arc::new(FakeServer::default()));
+    let p = new_app(Options::default(), &server, &dir);
+    let outside = std::path::Path::new(&p.opts().cwd)
+        .parent()
+        .map(|d| d.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let rec = Recorder::default();
+    std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = s.spawn(|| p.send(&Context::new(), "x", &mut |e| rec.push(e)));
+        server.handshake("thread/start");
+        server.send(&obj([
+            ("jsonrpc", text("2.0")),
+            ("id", Value::Number(3.0)),
+            ("method", text("item/fileChange/requestApproval")),
+            (
+                "params",
+                obj([
+                    ("threadId", text("thread-1")),
+                    ("turnId", text("turn-1")),
+                    ("itemId", text("fc-9")),
+                    ("startedAtMs", Value::Number(1.0)),
+                    ("grantRoot", text(&outside)),
+                ]),
+            ),
+        ]));
+        let answer = server.next();
+        assert_eq!(answer.get("id"), Some(&Value::Number(3.0)));
+        assert_eq!(as_str(map_of(&answer, "result").get("decision")), "decline");
+        server.complete_turn("completed", "");
+        let _ = join_within(&server, turn);
+    });
+    assert!(
+        rec.find(PERMISSION_REQUESTED).is_none() && rec.find(NOTICE).is_some(),
+        "{}",
+        rec.kinds()
+    );
+}
+
+#[test]
+fn approval_ids_differ_between_turns() {
+    let dir = TempDir::new("app");
+    let mut ids = std::collections::BTreeSet::new();
+    let first = Arc::new(FakeServer::default());
+    let mut p = new_app(Options::default(), &first, &dir);
+    for turn_no in 0..2 {
+        let server = if turn_no == 0 {
+            Arc::clone(&first)
+        } else {
+            Arc::new(FakeServer::default())
+        };
+        dial_to(&mut p, &server);
+        let rec = Recorder::default();
+        let p = &p;
+        std::thread::scope(|s| {
+            let _stop = StopOnFailure(&server);
+            let turn = s.spawn(|| p.send(&Context::new(), "x", &mut |e| rec.push(e)));
+            server.handshake(if turn_no == 0 {
+                "thread/start"
+            } else {
+                "thread/resume"
+            });
+            // Each app-server process numbers its requests from 0 again.
+            server.send(&obj([
+                ("jsonrpc", text("2.0")),
+                ("id", Value::Number(0.0)),
+                ("method", text("item/commandExecution/requestApproval")),
+                (
+                    "params",
+                    obj([
+                        ("threadId", text("thread-1")),
+                        ("turnId", text("turn-1")),
+                        ("itemId", text("e")),
+                        ("startedAtMs", Value::Number(1.0)),
+                        ("command", text("ls")),
+                    ]),
+                ),
+            ]));
+            let perm = rec
+                .wait_for(PERMISSION_REQUESTED)
+                .unwrap_or_else(|| panic!("no permission request"));
+            ids.insert(perm.str("request_id").to_owned());
+            let _ = p.answer_permission(perm.str("request_id"), false);
+            server.next();
+            server.complete_turn("completed", "");
+            let _ = join_within(&server, turn);
+        });
+    }
+    assert_eq!(ids.len(), 2, "approval ids repeated across turns: {ids:?}");
+}
+
+#[test]
+fn cancel_ends_the_turn_even_if_codex_stops_reading() {
+    let (dir, server) = (TempDir::new("app"), Arc::new(FakeServer::default()));
+    let p = new_app(Options::default(), &server, &dir);
+    let rec = Recorder::default();
+    let ctx = Context::new();
+    std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = s.spawn(|| p.send(&ctx, "x", &mut |e| rec.push(e)));
+        server.handshake("thread/start");
+        server.notify(
+            "item/agentMessage/delta",
+            obj([("itemId", text("m1")), ("delta", text("working"))]),
+        );
+        let _ = rec.wait_for(TEXT_DELTA);
+        server.stick();
+        let start = Instant::now();
+        ctx.cancel();
+        while !turn.is_finished() {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "Send hung after cancel while Codex was not reading"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            start.elapsed() <= Duration::from_secs(6),
+            "cancel took {:?}",
+            start.elapsed()
+        );
+        let _ = join_within(&server, turn);
+    });
+    assert!(server.killed(), "app server not killed");
+}
+
+#[test]
+fn reports_failed_cleanup() {
+    let dir = TempDir::new("app");
+    let server = Arc::new(FakeServer {
+        kill_unconfirmed: true,
+        ..FakeServer::default()
+    });
+    let p = new_app(Options::default(), &server, &dir);
+    let ctx = Context::new();
+    let result = std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = s.spawn(|| p.send(&ctx, "x", &mut |_| {}));
+        server.handshake("thread/start");
+        ctx.cancel();
+        join_within(&server, turn)
+    });
+    assert_eq!(result, Err(SendError::Cancelled));
+    assert!(
+        matches!(p.cleanup(), Err(CleanupError::Unconfirmed(_))),
+        "{:?}",
+        p.cleanup()
+    );
+
+    let mut failed = new_app(Options::default(), &Arc::new(FakeServer::default()), &dir);
+    failed.set_dial(Arc::new(|_| {
+        Err(StartFailure {
+            message: crate::runner::UNCONFIRMED.to_owned(),
+            unconfirmed: true,
+        })
+    }));
+    assert_eq!(failed.send(&Context::new(), "x", &mut |_| {}), Ok(()));
+    assert!(failed.cleanup().is_err(), "cleanup after a failed start");
+}
+
+#[test]
+fn ids_and_paths_follow_go() {
+    assert_eq!(last_non_empty_line("a\n\n b \n\n"), "b");
+    assert_eq!(last_non_empty_line(""), "");
+    assert_eq!(random_nonce().len(), 8);
+    let root = if cfg!(windows) { r"C:\p" } else { "/p" };
+    let sep = std::path::MAIN_SEPARATOR;
+    assert_eq!(relative_to(root, &format!("{root}{sep}a{sep}b")), "a/b");
+    assert_eq!(relative_to(root, "rel"), "rel");
+    assert!(inside_folder(root, root) && !inside_folder(root, &format!("{root}x{sep}..{sep}..")));
+}
+
+/// Go: `TestCodexAppSendsImagesAsLocalImageInput` (`images_test.go`).
+#[test]
+fn sends_images_as_local_image_input() {
+    let (dir, server) = (TempDir::new("app"), Arc::new(FakeServer::default()));
+    let p = new_app(Options::default(), &server, &dir);
+    let img = Image {
+        path: dir
+            .0
+            .join("0123456789abcdef.png")
+            .to_string_lossy()
+            .into_owned(),
+        media_type: "image/png".into(),
+    };
+    let images = std::slice::from_ref(&img);
+    std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = s.spawn(|| p.send_with_images(&Context::new(), "look", images, &mut |_| {}));
+        let (_, turn_req) = server.handshake("thread/start");
+        let input = as_slice(map_of(&turn_req, "params").get("input"));
+        assert_eq!(input.len(), 2, "{input:?}");
+        let second = as_map(input.get(1)).cloned().unwrap_or_default();
+        assert_eq!(as_str(second.get("type")), "localImage");
+        assert_eq!(as_str(second.get("path")), img.path);
+        server.complete_turn("completed", "");
+        let _ = join_within(&server, turn);
+    });
+}
+
+/// A request id or error message from the app server may nest 10000 levels; the turn
+/// runs on a small stack (Go reads it as `any`, Rust must not recurse over it).
+#[test]
+fn deep_ids_and_error_messages_are_handled_on_a_small_stack() {
+    let (dir, server) = (TempDir::new("app"), Arc::new(FakeServer::default()));
+    let p = new_app(Options::default(), &server, &dir);
+    let deep =
+        || gojson::decode(super::super::tests::deep_json(9_990).as_bytes()).unwrap_or(Value::Null);
+    let rec = Recorder::default();
+    std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn_scoped(s, || p.send(&Context::new(), "x", &mut |e| rec.push(e)))
+            .unwrap_or_else(|err| panic!("{err}"));
+        server.handshake("thread/start");
+        server.send(&obj([
+            ("jsonrpc", text("2.0")),
+            ("id", deep()),
+            ("method", text("item/tool/requestUserInput")),
+            ("params", obj([])),
+        ]));
+        let answer = server.next();
+        assert!(answer.get("id") == Some(&deep()), "the refusal lost the id");
+        server.send(&obj([
+            ("jsonrpc", text("2.0")),
+            ("id", deep()),
+            ("method", text("item/commandExecution/requestApproval")),
+            ("params", obj([("command", text("ls"))])),
+        ]));
+        let perm = rec
+            .wait_for(PERMISSION_REQUESTED)
+            .unwrap_or_else(|| panic!("no permission"));
+        assert_eq!(p.answer_permission(perm.str("request_id"), false), Ok(()));
+        let answer = server.next();
+        assert!(answer.get("id") == Some(&deep()), "the answer lost the id");
+        server.complete_turn("completed", "");
+        assert_eq!(join_within(&server, turn), Ok(()));
+    });
+
+    // The server's error message is shown with Go's %v.
+    let server = Arc::new(FakeServer::default());
+    let p = new_app(Options::default(), &server, &dir);
+    let rec = Recorder::default();
+    std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn_scoped(s, || p.send(&Context::new(), "x", &mut |e| rec.push(e)))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let init = server.expect("initialize");
+        server.send(&obj([
+            ("jsonrpc", text("2.0")),
+            ("id", init.get("id").cloned().unwrap_or(Value::Null)),
+            ("error", obj([("message", deep())])),
+        ]));
+        assert_eq!(join_within(&server, turn), Ok(()));
+    });
+    let err = rec.find(ERROR).unwrap_or_else(|| panic!("no error"));
+    assert!(
+        err.str("message")
+            .starts_with("codex app-server initialize failed: map[k:map[k:")
+    );
+}
+/// A turn whose cancel watcher can't start stops the app server at once and fails.
+#[test]
+fn a_cancel_watcher_that_cannot_start_stops_the_turn() {
+    let (dir, server) = (TempDir::new("app"), Arc::new(FakeServer::default()));
+    let mut p = new_app(Options::default(), &server, &dir);
+    p.set_spawn(|_| Err(std::io::Error::other("no threads left")));
+    let rec = Recorder::default();
+    let result = std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = s.spawn(|| p.send(&Context::new(), "x", &mut |e| rec.push(e)));
+        join_within(&server, turn)
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(rec.kinds(), "error,turn.completed");
+    let err = rec.find(ERROR).unwrap_or_else(|| panic!("no error"));
+    assert!(err.str("message").contains("no threads left"), "{err:?}");
+    assert!(server.killed(), "app server left running");
+    assert!(
+        server.try_next().is_none(),
+        "the player talked to a server it could not watch"
+    );
+}

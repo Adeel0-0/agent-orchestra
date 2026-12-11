@@ -96,6 +96,35 @@ On Windows, closing the Job Object stops whatever is left in it, so a stop that 
 claimed looks right from outside. That mistake is used on Linux and macOS, and Windows
 uses a job that lets processes leave it instead.
 
+## Player tests
+
+`players_test.go` checks that two programs run the agent CLI players (Claude Code,
+Codex exec, the Codex app server and Antigravity) the same way, with small test-only
+**player tools**:
+
+- **Go:** `playertool/`, using Go's real `players` and `registry` code. Copies of it
+  named `claude`, `codex` and `agy` play the agent CLIs, and the Go build is always the
+  fake, so both tools talk to the same fakes. No real agent CLI runs: `PATH` holds only
+  the fakes.
+- **Rust:** `crates/orchestra/examples/player_tool.rs`.
+
+`TestPlayersMapRecordings` feeds every recording in `internal/players/testdata` to
+every mapper, ending with exit codes 0, 1 and -1, and compares the events.
+`TestPlayersTurns` runs whole turns: the events, the command line and stdin each CLI
+received, every message the scripted app server received (permission answers
+included), cancel, failed and refused turns, a CLI that is not installed, and the
+option errors. The random part of approval ids is replaced before comparing.
+`TestPlayersDisplayCommandMatches` compares how Codex command lines are shown (Go's
+regular expressions against the Rust parser) on about 30000 generated lines: quotes,
+spaces, `.exe`, `-NoProfile`, upper case, doubled and nested quotes, trailing newlines.
+
+```powershell
+cargo build --locked -p orchestra --example player_tool
+$env:PARITY_CANDIDATE_PLAYERS = (Resolve-Path target\debug\examples\player_tool.exe).Path
+go test -count=1 -run "TestPlayers" ./tests/parity
+Remove-Item Env:PARITY_CANDIDATE_PLAYERS
+```
+
 ## Key tests
 
 `keys_test.go` checks that a key saved by one program is read by the other, using the

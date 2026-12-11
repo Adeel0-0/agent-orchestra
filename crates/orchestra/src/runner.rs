@@ -57,7 +57,7 @@ impl fmt::Debug for RedactedEnv<'_> {
 }
 
 /// Go's `proctree.ErrUnconfirmed`.
-const UNCONFIRMED: &str = "could not confirm that all started processes have stopped";
+pub(crate) const UNCONFIRMED: &str = "could not confirm that all started processes have stopped";
 
 /// A JSON object, as Go's `map[string]any`.
 pub type Map = std::collections::BTreeMap<String, Value>;
