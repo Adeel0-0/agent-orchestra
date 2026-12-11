@@ -3,4 +3,5 @@
 //! tools.
 
 mod isprint;
+mod proxy;
 mod pyjson;
