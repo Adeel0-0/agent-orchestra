@@ -75,6 +75,16 @@ pub fn decode(input: &[u8]) -> Result<Arg, DecodeError> {
     Ok(value)
 }
 
+/// Reads the first JSON value of `input` the way Go's `json.Decoder.Decode` does: what
+/// follows the value is not looked at.
+///
+/// # Errors
+///
+/// [`DecodeError`] when `input` doesn't start with one JSON value.
+pub fn decode_prefix(input: &[u8]) -> Result<Arg, DecodeError> {
+    Decoder { input, pos: 0 }.value(0)
+}
+
 struct Decoder<'a> {
     input: &'a [u8],
     pos: usize,

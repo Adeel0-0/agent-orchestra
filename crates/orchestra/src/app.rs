@@ -28,7 +28,7 @@ mod errors;
 mod events;
 mod gitread;
 mod gohttp;
-mod httptime;
+pub(crate) mod httptime;
 mod hub;
 mod routes;
 mod security;

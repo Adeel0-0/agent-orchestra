@@ -25,8 +25,7 @@ notify = { version = "=9.0.0" }
 # `spawn_blocking`; the runtime is built with `tokio::runtime::Builder`.
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "ws"] }
 tokio = { version = "=1.54.1", default-features = false, features = ["rt-multi-thread", "net", "time", "sync", "signal", "io-util"] }
-
-# Approved by the owner on 2026-12-04 for PR 1E (builds). A dev-dependency: only the
-# `build_probe` example uses it, so the app library does not link it yet.
-[dev-dependencies]
+# Approved by the owner on 2026-12-04 for PR 1E (builds, then a dev-dependency) and on
+# 2026-12-11 as a normal dependency for the OpenRouter client (PR 3C-4). No other
+# features.
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "platform-verifier"] }

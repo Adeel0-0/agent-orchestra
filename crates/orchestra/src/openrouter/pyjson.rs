@@ -125,11 +125,6 @@ fn write_py_string(out: &mut String, s: &str, ascii: bool) {
     out.push('"');
 }
 
-/// Python's `len()` of a `str` (Go: `runeLen`).
-pub(crate) fn rune_len(s: &str) -> usize {
-    s.chars().count()
-}
-
 /// Go's `truthy`: Python's `bool()` for a decoded JSON value; a missing value is false.
 pub(crate) fn truthy(v: Option<&Arg>) -> bool {
     match v {
@@ -230,8 +225,8 @@ pub(crate) fn go_parse_float(s: &str) -> Option<f64> {
         // Go reads "nan" only without a sign.
         return (s.len() == body.len()).then_some(f64::NAN);
     }
-    let value = if lower.starts_with("0x") {
-        parse_hex_float(&lower[2..])?
+    let value = if let Some(hex) = lower.strip_prefix("0x") {
+        parse_hex_float(hex)?
     } else {
         parse_decimal(body)?
     };
@@ -270,11 +265,7 @@ fn underscores_ok(body: &str, digit: impl Fn(u8) -> bool) -> bool {
 /// A hexadecimal float after `0x`: hex digits with an optional `.`, then a required
 /// `p` exponent, as Go reads it.
 fn parse_hex_float(rest: &str) -> Option<f64> {
-    let rest = if rest.starts_with('_') {
-        &rest[1..]
-    } else {
-        rest
-    };
+    let rest = rest.strip_prefix('_').unwrap_or(rest);
     let (mantissa, exponent) = rest.split_once('p')?;
     if !underscores_ok(mantissa, |b| b.is_ascii_hexdigit())
         || !underscores_ok(exponent.trim_start_matches(['+', '-']), |b| {
