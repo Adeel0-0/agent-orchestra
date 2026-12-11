@@ -1114,7 +1114,7 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 
 ## PR 3C-4: sessions, message routes and OpenRouter (2026-12-11)
 
-- **Status / writer:** IN PROGRESS, writer: cloud session on branch `claude/rust-3c4-sessions` from `origin/main` `eb36a63`. Go reference unchanged (`1cfc8b4`; `internal/app` and `internal/openrouter` at `eb36a63`).
+- **Status / writer:** DRAFT PR #48 open (2026-12-11), waiting for owner review; writer released. Was: cloud session on branch `claude/rust-3c4-sessions` from `origin/main` `eb36a63`. Go reference unchanged (`1cfc8b4`; `internal/app` and `internal/openrouter` at `eb36a63`).
 - **Scope done:**
   - Session `Manager` (`app/manager.rs`, `app/manager/{turn,folders}.rs`): create/list/get through the store, one turn per session on its own threads (coordinator, send, heartbeat) started before the message is journalled, writer-lock lease and heartbeat, cancel and `confirm_stopped`, permission answers, cleanup and blocked projects, snapshots through the hub. Port of `internal/app/sessions.go` without runs, review holds and verifications (3D).
   - Routes (`app/turns.rs`): `POST /api/sessions/<sid>/messages`, `/cancel`, `/permissions/<rid>`, wired into the axum server; blocking work runs in `spawn_blocking`. `AppConfig.factory` supplies players (no Rust program passes a real factory yet; the Rust CLI's `ui` command will, with `players::registry::player_for_session` and `registry::player_health`).
