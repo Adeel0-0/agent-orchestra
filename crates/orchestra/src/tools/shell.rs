@@ -557,7 +557,10 @@ impl Running {
                 go_duration(timeout)
             ));
         }
-        drop(self.group); // Go: tree.close(); a job closes on its last handle
+        // Go: tree.close(). On Windows this closes the job (on its last handle); on
+        // Linux and macOS the group holds nothing to close.
+        #[cfg_attr(not(windows), allow(clippy::drop_non_drop))]
+        drop(self.group);
         if failures.is_empty() {
             Ok(())
         } else {

@@ -150,8 +150,10 @@ mod tests {
         let dir = TempDir::new();
         fs::create_dir_all(dir.join("x/y")).unwrap();
         symlink("x/y", dir.join("link")).unwrap();
-        assert_eq!(realpath(&dir.join("link/..")).unwrap(), dir.join("x"));
-        assert_eq!(realpath(&dir.join("link/../y")).unwrap(), dir.join("x/y"));
+        // Built by hand: `TempDir::join` cleans `link/..` away before realpath sees it.
+        let raw = |rest: &str| format!("{}/{rest}", dir.0);
+        assert_eq!(realpath(&raw("link/..")).unwrap(), dir.join("x"));
+        assert_eq!(realpath(&raw("link/../y")).unwrap(), dir.join("x/y"));
     }
 
     /// Relative links are read from the folder they are in, through a chain.
