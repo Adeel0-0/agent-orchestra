@@ -124,7 +124,7 @@ pub(crate) fn remove_worktree(
         };
         if let Err(err) = git_run(project, GIT_WRITE_TIMEOUT, args) {
             if damaged && within(path, root) && !same_folder(path, root) {
-                if let Err(rm) = fs::remove_dir_all(path) {
+                if let Err(rm) = go_remove_all(path) {
                     errs.push(go_remove_all_text(path, &rm));
                 }
             } else {
@@ -147,6 +147,21 @@ pub(crate) fn remove_worktree(
         Ok(())
     } else {
         Err(errs.join("; "))
+    }
+}
+
+/// Go's `os.RemoveAll`: a folder goes with everything in it, without following links;
+/// any other entry is removed itself; a missing path is no error.
+fn go_remove_all(path: &str) -> std::io::Result<()> {
+    let result = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
+        // Go's `os.Remove`: a file, else an empty folder or a Windows folder link.
+        Ok(_) => fs::remove_file(path).or_else(|err| fs::remove_dir(path).map_err(|_| err)),
+        Err(err) => Err(err),
+    };
+    match result {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
     }
 }
 

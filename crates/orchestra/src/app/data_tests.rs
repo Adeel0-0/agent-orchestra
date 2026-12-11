@@ -656,13 +656,27 @@ fn isolated_diff_reads_the_worktree() {
     let wt = std::path::Path::new(&wt);
     std::fs::write(wt.join("greeting.txt"), "changed\n").unwrap();
     std::fs::write(wt.join("new.txt"), "n\n").unwrap();
+    std::fs::write(wt.join("with space.txt"), "s\n").unwrap();
+    // `-z` keeps a newline in a name (Windows can't name a file so).
+    let odd = if cfg!(windows) {
+        "plain.txt"
+    } else {
+        "line\nbreak.txt"
+    };
+    std::fs::write(wt.join(odd), "o\n").unwrap();
     std::fs::write(project.join("project-only.txt"), "p\n").unwrap();
     let target = format!("/api/sessions/{sid}/diff");
     let d = json(&f.get(&target, &[]));
     assert!(text(&field(&d, "diff")).contains("+changed"));
+    let mut want = vec![odd, "new.txt", "with space.txt"];
+    want.sort_unstable();
     assert_eq!(
         field(&d, "untracked"),
-        Value::Array(vec![Value::String("new.txt".to_owned())])
+        Value::Array(
+            want.into_iter()
+                .map(|n| Value::String(n.to_owned()))
+                .collect()
+        )
     );
     let base = text(&field(&s, "base_commit"));
     lock_store(&f.app.store_handle(), |st| {

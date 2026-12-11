@@ -99,29 +99,35 @@ pub(crate) fn hide_url_userinfo(msg: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if let Some((scheme_end, at)) = userinfo_at(b, i) {
-            out.extend_from_slice(&b[i..scheme_end]);
-            i = at + 1;
-        } else {
-            out.push(b[i]);
-            i += 1;
+        match userinfo_at(b, i) {
+            Ok((scheme_end, at)) => {
+                out.extend_from_slice(&b[i..scheme_end]);
+                i = at + 1;
+            }
+            Err(next) => {
+                out.extend_from_slice(&b[i..next]);
+                i = next;
+            }
         }
     }
     // Only ASCII-bounded ranges were dropped, so the text is still UTF-8.
     String::from_utf8(out).unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into())
 }
 
-/// A match of the pattern starting at `i`: the end of `scheme://` and the `@`.
-fn userinfo_at(b: &[u8], i: usize) -> Option<(usize, usize)> {
+/// A match of the pattern starting at `i`: the end of `scheme://` and the `@`. With no
+/// match, where to look next: a match starting later inside the same run of scheme
+/// characters would end at the same place and fail the same way, so the run is
+/// skipped, which keeps the scan linear like Go's RE2.
+fn userinfo_at(b: &[u8], i: usize) -> Result<(usize, usize), usize> {
     if !b[i].is_ascii_alphabetic() {
-        return None;
+        return Err(i + 1);
     }
     let mut j = i + 1;
     while j < b.len() && (b[j].is_ascii_alphanumeric() || matches!(b[j], b'+' | b'.' | b'-')) {
         j += 1;
     }
     if !b[j..].starts_with(b"://") {
-        return None;
+        return Err(j);
     }
     let scheme_end = j + 3;
     let mut k = scheme_end;
@@ -129,7 +135,11 @@ fn userinfo_at(b: &[u8], i: usize) -> Option<(usize, usize)> {
     while k < b.len() && !matches!(b[k], b'/' | b'@' | b'\t' | b'\n' | b'\x0c' | b'\r' | b' ') {
         k += 1;
     }
-    (k > scheme_end && b.get(k) == Some(&b'@')).then_some((scheme_end, k))
+    if k > scheme_end && b.get(k) == Some(&b'@') {
+        Ok((scheme_end, k))
+    } else {
+        Err(j)
+    }
 }
 
 /// Go's `firstSubcommand`: the first argument that isn't an option.
@@ -223,7 +233,10 @@ fn run(program: &Path, argv: &[&str], timeout: Duration) -> Result<Ran, String> 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|err| format!("fork/exec {}: {err}", program.display()))?;
+        .map_err(|err| {
+            let reason = crate::tools::goos::go_text(&err);
+            format!("fork/exec {}: {reason}", program.display())
+        })?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         let _ = child.wait();

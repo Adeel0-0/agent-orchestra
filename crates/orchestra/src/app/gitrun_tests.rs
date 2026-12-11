@@ -226,3 +226,22 @@ fn git_diff_drains_large_output_and_reports_explicit_cap() {
     let failing = git_read(&cwd, GIT_OUTPUT_LIMIT, &["diff", "no-such-base", "--"]).unwrap();
     assert!(failing.is_none(), "failing git command returned output");
 }
+
+/// Hiding credentials stays linear, as Go's RE2 is: a 64 KiB stderr line of scheme
+/// characters with no `://` (security review, PR 3D-1).
+#[test]
+fn hiding_credentials_is_linear() {
+    let long = "a".repeat(64 * 1024);
+    let started = std::time::Instant::now();
+    assert_eq!(hide_url_userinfo(&long), long);
+    let tail = format!("{long}x://u:p@host and http://k@h");
+    assert_eq!(
+        hide_url_userinfo(&tail),
+        format!("{long}x://host and http://h")
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+}

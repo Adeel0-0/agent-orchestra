@@ -311,3 +311,57 @@ fn same_folder_compares_cleaned_paths() {
     ));
     assert!(!same_folder("a", "b"));
 }
+
+/// Go's `removeWorktree` guard: `damaged` deletes a folder git refuses only inside the
+/// worktrees folder, never the worktrees folder itself or anything outside it; git's
+/// error is reported instead (security review, PR 3D-1).
+#[test]
+fn damaged_deletes_only_inside_the_worktrees_folder() {
+    let Some(l) = layout("damaged_deletes_only_inside_the_worktrees_folder") else {
+        return;
+    };
+    let root = worktree_root(&l.data);
+    fs::create_dir_all(&root).unwrap();
+    // Not a worktree at all, so git refuses each one.
+    let outside = Path::new(&l.data).join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    write_file(&outside.join("keep.txt"), "keep\n");
+    let outside = outside.to_string_lossy().into_owned();
+    for path in [outside.as_str(), root.as_str()] {
+        let err = remove_worktree(&l.project, &root, path, "", true, true).unwrap_err();
+        assert!(err.starts_with("fatal: "), "{err}");
+        assert!(Path::new(path).exists(), "{path} was deleted");
+    }
+    assert!(Path::new(&outside).join("keep.txt").exists());
+    // Inside: a plain file where the worktree was is removed, as `os.RemoveAll` does.
+    let file = gopath::join(Style::NATIVE, &root, "stray");
+    write_file(Path::new(&file), "x");
+    remove_worktree(&l.project, &root, &file, "", true, true).unwrap();
+    assert!(!Path::new(&file).exists());
+}
+
+/// Go's `createWorktree`: when the runtime folder can't be made (the base commits a
+/// `.orchestra` file), the worktree and its branch are removed and the lock's error
+/// is returned.
+#[test]
+fn a_worktree_whose_runtime_folder_fails_is_removed() {
+    let Some(l) = layout("a_worktree_whose_runtime_folder_fails_is_removed") else {
+        return;
+    };
+    let project = Path::new(&l.project);
+    write_file(&project.join(".orchestra"), "not a folder\n");
+    git(project, &["add", ".orchestra"]);
+    git(project, &["commit", "-q", "-m", "runtime file"]);
+    let err = create_worktree(&l.project, &l.data, "p1", "HEAD", &no_log).unwrap_err();
+    assert_eq!(
+        api_text(&err),
+        (
+            "conflict",
+            "The folder's .orchestra entry is not a plain folder; remove it and try again"
+                .to_owned()
+        )
+    );
+    let folder = Path::new(&worktree_root(&l.data)).join("p1");
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+    assert_eq!(git(project, &["branch", "--list", "orchestra/*"]), "");
+}
