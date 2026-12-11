@@ -17,4 +17,5 @@ pub mod runner;
 pub mod store;
 #[cfg(test)]
 mod test_child;
+pub mod tools;
 pub mod watcher;

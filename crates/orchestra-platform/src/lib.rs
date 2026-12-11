@@ -9,6 +9,8 @@ pub mod find;
 pub mod gopath;
 pub mod interrupt;
 pub mod keys;
+#[cfg(windows)]
+pub mod links;
 pub mod lock;
 pub mod net;
 pub mod nofollow;

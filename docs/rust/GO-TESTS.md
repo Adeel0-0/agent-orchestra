@@ -473,42 +473,42 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestAmbiguousEditChangesNothing` |  | pass | |
-| `TestBadArgumentsAndLargeReadsAreBounded` |  | pass | |
-| `TestBinaryAndOversizeFilesAreRefused` |  | pass | |
-| `TestCancelDoesNotDeadlockWhileOutputIsStreaming` |  | pass | |
-| `TestCleanupSucceedsAfterOrdinaryCommands` |  | pass | |
-| `TestCommandRunsInProjectAndCapsOutput` |  | pass | |
-| `TestCommandTimeoutOverrideIsBounded` |  | pass | |
-| `TestDanglingJunctionsCannotRedirectWritesOutside` |  | pass | |
-| `TestDanglingSymlinkCannotWriteOutside` |  | skip | |
-| `TestEveryStopProblemCountsAsFailedCleanup` | 2 | pass | |
-| `TestFailedCleanupIsKeptWhenOutputHandlingPanics` |  | pass | |
-| `TestFailedCleanupIsReportedHoweverTheCommandEnds` | 3 | pass | |
-| `TestFnmatchSets` |  | pass | |
-| `TestGlobStarIsOneSegmentAndDoubleStarIncludesRoot` |  | pass | |
-| `TestHardlinkAliasCannotModifyProtectedMetadata` |  | pass | |
-| `TestJunctionEscapeIsRefusedWithoutSymlinkPrivileges` |  | pass | |
-| `TestMaximalSubpartReplacement` |  | pass | |
-| `TestNonZeroExitIsFailure` |  | pass | |
-| `TestOutputStreamsBeforeCommandFinishesAndCancelKills` |  | pass | |
-| `TestPolicyModesGateWritesAndCommands` |  | pass | |
-| `TestReadFileLineRanges` |  | pass | |
-| `TestSchemasAreFreshAndComplete` |  | pass | |
-| `TestSearchCapIsVisibleEvenWithoutMatches` |  | pass | |
-| `TestSecretLookingVariablesAreHidden` |  | pass | |
-| `TestShellEnvironmentExcludesSecretSuffixes` |  | pass | |
-| `TestSplitLinesMatchesPython` |  | pass | |
-| `TestStopReturnsWhenTheCommandCannotBeStopped` |  | pass | |
-| `TestSymlinkEscapeIsNotReadOrSearched` |  | skip | |
-| `TestTimeoutKillsDescendantAfterParentHasExited` |  | pass | |
-| `TestTimeoutReturnsFailure` |  | pass | |
-| `TestTraversalAndAbsoluteEscapeAreRejected` |  | pass | |
-| `TestUnicodeOutputIsUTF8` |  | pass | |
-| `TestWindowsDevicesAndStreamPathsAreRefused` |  | pass | |
-| `TestWriteReadEditAndFind` |  | pass | |
-| `TestWriteReportsAddThenUpdate` |  | pass | |
-| `TestWritesCannotModifyGitOrOrchestraMetadata` |  | pass | |
+| `TestAmbiguousEditChangesNothing` |  | pass || `tools::fs::tests::ambiguous_edit_changes_nothing` |
+| `TestBadArgumentsAndLargeReadsAreBounded` |  | pass || `tools::fs::tests::bad_arguments_and_large_reads_are_bounded` |
+| `TestBinaryAndOversizeFilesAreRefused` |  | pass || `tools::fs::tests::binary_and_oversize_files_are_refused` |
+| `TestCancelDoesNotDeadlockWhileOutputIsStreaming` |  | pass || `tools::shell::tests::cancel_does_not_deadlock_while_output_is_streaming` |
+| `TestCleanupSucceedsAfterOrdinaryCommands` |  | pass || `tools::shell::tests::cleanup_succeeds_after_ordinary_commands` |
+| `TestCommandRunsInProjectAndCapsOutput` |  | pass || `tools::shell::tests::command_runs_in_project_and_caps_output` |
+| `TestCommandTimeoutOverrideIsBounded` |  | pass || `tools::shell::tests::command_timeout_override_is_bounded` |
+| `TestDanglingJunctionsCannotRedirectWritesOutside` |  | pass || `tools::fs::tests::dangling_junctions_cannot_redirect_writes_outside` (Windows) |
+| `TestDanglingSymlinkCannotWriteOutside` |  | skip || `tools::fs::tests::dangling_symlink_cannot_write_outside` (skips without symlink privilege, like Go) |
+| `TestEveryStopProblemCountsAsFailedCleanup` | 2 | pass || `tools::shell::tests::every_stop_problem_counts_as_failed_cleanup` (both cases) |
+| `TestFailedCleanupIsKeptWhenOutputHandlingPanics` |  | pass || `tools::shell::tests::failed_cleanup_is_kept_when_output_handling_panics` |
+| `TestFailedCleanupIsReportedHoweverTheCommandEnds` | 3 | pass || `tools::shell::tests::failed_cleanup_is_reported_however_the_command_ends` (all 3 cases) |
+| `TestFnmatchSets` |  | pass || `tools::text::tests::fnmatch_sets` (extra: `fnmatch_matches_python`, `translate_matches_gos_text`) |
+| `TestGlobStarIsOneSegmentAndDoubleStarIncludesRoot` |  | pass || `tools::fs::tests::glob_star_is_one_segment_and_double_star_includes_root` |
+| `TestHardlinkAliasCannotModifyProtectedMetadata` |  | pass || `tools::fs::tests::hardlink_alias_cannot_modify_protected_metadata` |
+| `TestJunctionEscapeIsRefusedWithoutSymlinkPrivileges` |  | pass || `tools::fs::tests::junction_escape_is_refused_without_symlink_privileges` (Windows; extra: `junction_inside_the_project_is_followed_but_not_walked`, `resolve_sees_a_swapped_junction`) |
+| `TestMaximalSubpartReplacement` |  | pass || `tools::shell::decode::tests::maximal_subpart_replacement` (extra: `invalid_bytes_are_replaced_like_go`) |
+| `TestNonZeroExitIsFailure` |  | pass || `tools::shell::tests::non_zero_exit_is_failure` |
+| `TestOutputStreamsBeforeCommandFinishesAndCancelKills` |  | pass || `tools::shell::tests::output_streams_before_command_finishes_and_cancel_kills` (extra: `cancel_kills_descendants`) |
+| `TestPolicyModesGateWritesAndCommands` |  | pass || `tools::tests::policy_modes_gate_writes_and_commands` |
+| `TestReadFileLineRanges` |  | pass || `tools::fs::tests::read_file_line_ranges` (extra: `read_file_ranges_at_the_edges`) |
+| `TestSchemasAreFreshAndComplete` |  | pass || `tools::tests::schemas_are_fresh_and_complete`; exact text: `TestToolPolicyAndSchemasMatch` |
+| `TestSearchCapIsVisibleEvenWithoutMatches` |  | pass || `tools::fs::tests::search_cap_is_visible_even_without_matches` |
+| `TestSecretLookingVariablesAreHidden` |  | pass || `tools::shell::env::tests::secret_looking_variables_are_hidden` |
+| `TestShellEnvironmentExcludesSecretSuffixes` |  | pass || `tools::shell::env::tests::the_command_environment_leaves_out_secrets`; with a real command: `TestShellToolMatches` |
+| `TestSplitLinesMatchesPython` |  | pass || `tools::text::tests::split_lines_matches_python` |
+| `TestStopReturnsWhenTheCommandCannotBeStopped` |  | pass || `tools::shell::tests::stop_returns_when_the_command_cannot_be_stopped` |
+| `TestSymlinkEscapeIsNotReadOrSearched` |  | skip || `tools::fs::tests::symlink_escape_is_not_read_or_searched` (skips without symlink privilege, like Go; extra: `symlink_inside_the_project_is_followed`) |
+| `TestTimeoutKillsDescendantAfterParentHasExited` |  | pass || `tools::shell::tests::timeout_kills_descendant_after_parent_has_exited` |
+| `TestTimeoutReturnsFailure` |  | pass || `tools::shell::tests::timeout_returns_failure` |
+| `TestTraversalAndAbsoluteEscapeAreRejected` |  | pass || `tools::fs::tests::traversal_and_absolute_escape_are_rejected` (extra: `empty_and_nul_paths_are_refused`) |
+| `TestUnicodeOutputIsUTF8` |  | pass || `tools::shell::tests::unicode_output_is_utf8` (Windows) |
+| `TestWindowsDevicesAndStreamPathsAreRefused` |  | pass || `tools::fs::tests::windows_devices_and_stream_paths_are_refused` (extra: `windows_aliases_of_a_file_resolve_to_it`, `windows_short_names_resolve_to_long_names`, `system_errors_use_gos_text`) |
+| `TestWriteReadEditAndFind` |  | pass || `tools::fs::tests::write_read_edit_and_find` |
+| `TestWriteReportsAddThenUpdate` |  | pass || `tools::fs::tests::write_reports_add_then_update` |
+| `TestWritesCannotModifyGitOrOrchestraMetadata` |  | pass || `tools::fs::tests::writes_cannot_modify_git_or_orchestra_metadata` |
 
 ## `internal/watcher`
 

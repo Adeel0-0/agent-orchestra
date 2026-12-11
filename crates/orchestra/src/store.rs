@@ -34,7 +34,7 @@ pub(crate) use projects::ProjectFolder;
 pub(crate) use projects::py_strip;
 pub use projects::{NewSession, Project};
 pub use search::{CancelOnDrop, SearchHit, SearchResult, SearchStop};
-pub(crate) use search::{check_query, search_in};
+pub(crate) use search::{check_query, fold_key, search_in};
 pub use settings::{DEFAULT_PLAYERS, PERMISSION_MODES, Settings};
 
 /// The database file in the data folder.
