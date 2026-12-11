@@ -19,7 +19,7 @@ mod cliplayer;
 mod codex;
 mod codexapp;
 mod context;
-mod jsonvalues;
+pub(crate) mod jsonvalues;
 mod mapper;
 pub mod registry;
 
