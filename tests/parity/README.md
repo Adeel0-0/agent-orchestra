@@ -267,8 +267,8 @@ an unfinished request head after about 10 seconds without a reply, and
 
 The `TestAppEvents*` tests (`appws_test.go`) cover the session event stream over
 WebSocket. Both tools start on a copy of one data folder made by the Go `dbtool`, and
-take stdin commands after the token (`publish <sid> <json>`, `flood <sid> <n> <bytes>`,
-each answered with one line). They compare the handshake answers (bad `after`, unknown
+take stdin commands after the token (`publish <sid> <json>`, `flood <sid> <n> <bytes>`
+and `journal <sid>`, each answered with one line). They compare the handshake answers (bad `after`, unknown
 session, methods, versions, keys, subprotocols, and the `101` headers), replayed and
 live frames (also across replay pages), answers to client frames (ping, pong, text,
 binary, fragments, the 32768-byte read limit, closes), a stream that stays open past
@@ -301,6 +301,25 @@ body, its `Content-Length` must first equal the raw body's length, then becomes
 `{length}`. A few reference answers are also checked
 (for example `201` for a new session and `404` for a junction), so the cases test what
 they say.
+
+`TestAppTurnsMatch` (`app_turns_test.go`, PR 3C-4) covers the turn routes: send a
+message, cancel a turn and answer a permission request. Both tools run in "agents"
+mode (`apptool <data> api agents`), so every session gets the same made-up agent,
+which answers a prompt by its first word: `echo <text>`, `ask` (asks for `req-1` and
+waits for the answer), `wait` (until cancelled), `fail` and `silent`. It starts no
+programs. Each tool gets its own project folder (a turn holds the folder's writer
+lock), written as `{folder}`. The test sends bad message, cancel and permission
+bodies, then runs turns one at a time: after each, it waits until no session is
+running and compares the session list. At the end it compares each session's journal,
+read with the stdin command `journal <sid>` (the stored events, tab-separated). Ids
+and times are normalised as in `TestAppDataMatches`, and journal `timestamp`s become
+`{ts}`. The seq numbers must count 1, 2, 3, ...; then each `permission.answered` is
+moved to just after its `permission.requested`, because it is journalled after the
+agent gets the answer, so the agent's next events can come first in Go too.
+`TestTurnTestsCatchBrokenTools` makes sure the test catches 6 broken Go tools: a `200`
+for a message, no title from the prompt, a second turn in a busy session, an answer
+that isn't journalled, a cancelled turn that ends idle, and a failure without its
+reason.
 
 ```powershell
 cargo build -p orchestra --example app_tool --locked

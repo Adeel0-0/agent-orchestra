@@ -40,10 +40,8 @@ const (
 func appTools(t *testing.T) (ref, cand string) {
 	t.Helper()
 	ref = filepath.Join(t.TempDir(), exeName("apptool"))
-	cmd := exec.Command("go", "build", "-p", "2", "-o", ref, "./tests/parity/apptool")
-	cmd.Dir = filepath.Join("..", "..")
-	if text, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build apptool: %v\n%s", err, text)
+	if err := buildAppTool(ref); err != nil {
+		t.Fatal(err)
 	}
 	cand = ref
 	if path := os.Getenv(candidateAppEnv); path != "" {
@@ -53,6 +51,17 @@ func appTools(t *testing.T) (ref, cand string) {
 		cand = path
 	}
 	return ref, cand
+}
+
+// buildAppTool builds the Go app tool; extra goes to go build (such as -overlay).
+func buildAppTool(out string, extra ...string) error {
+	args := append([]string{"build", "-p", "2", "-o", out}, extra...)
+	cmd := exec.Command("go", append(args, "./tests/parity/apptool")...)
+	cmd.Dir = filepath.Join("..", "..")
+	if text, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("go build apptool: %v\n%s", err, text)
+	}
+	return nil
 }
 
 // appServer is one running app tool.
@@ -111,6 +120,8 @@ func startAppIn(t *testing.T, tool, data string, args ...string) *appServer {
 	}
 	go func() {
 		scanner := bufio.NewScanner(stdout)
+		// A journal line can hold a long prompt (app_turns_test.go).
+		scanner.Buffer(nil, 4<<20)
 		for scanner.Scan() {
 			s.lines <- scanner.Text()
 		}

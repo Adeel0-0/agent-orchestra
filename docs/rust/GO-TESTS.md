@@ -34,12 +34,12 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestAPIDiffAgainstSavedBaseListsUntracked` |  | pass | |
 | `TestAPIHostOriginTokenAndForwardingRestrictions` | `app::tests::host_origin_token_and_forwarding_restrictions`, `app::tests::token_must_match_exactly_and_be_ascii`; parity `TestAppServerMatches` (PR 3A) | pass | |
 | `TestAPIIsolatedSessionReviewRoutes` |  | pass | |
-| `TestAPIMessagesCancelAndPermissionRoutes` |  | pass | |
-| `TestAPIMessagesWithImages` |  | pass | |
+| `TestAPIMessagesCancelAndPermissionRoutes` |  | pass | `app::turns::tests::api_messages_cancel_and_permission_routes` (extras: `turn_route_bodies_are_checked_like_go`, `titles_are_the_first_line_cut_to_60_characters`); parity `TestAppTurnsMatch` |
+| `TestAPIMessagesWithImages` |  | pass | `app::turns::tests::api_messages_with_images` |
 | `TestAPIPlayersCombinesHealthAndCatalog` | `app::data::tests::api_players_combines_health_and_catalog`, `app::data::tests::players_catalog_is_escaped_like_go`, `app::tests::settings_round_trip_and_report_the_key` (`openrouter_key_present`) | pass | |
 | `TestAPIProjectSessionSettingsAndDiffEndpoints` | partly: `app::data::tests::api_project_session_settings_endpoints`, `app::data::tests::a_git_project_gives_the_base_commit`, `app::tests::settings_round_trip_and_report_the_key`, `store::settings::tests::*`; diff in 3D | pass | |
 | `TestAPIRunRoutes` |  | pass | |
-| `TestAPIUnexpectedHandlerErrorIsServerError` | `app::tests::unexpected_handler_error_is_server_error` (closed store; the player factory arrives in 3C) | pass | |
+| `TestAPIUnexpectedHandlerErrorIsServerError` |  | pass | `app::tests::unexpected_handler_error_is_server_error` (closed store), `app::turns::tests::api_unexpected_handler_error_is_server_error` (a failing player factory) |
 | `TestAPIValidationErrorsAreCleanAndSecretsAreNotSettings` | `app::tests::validation_errors_are_clean_and_secrets_are_not_settings`, `app::data::tests::api_validation_errors_are_clean` (projects and sessions), `app::data::tests::session_creation_errors_follow_go` | pass | |
 | `TestAgentConfigChangesAreDetected` |  | pass | |
 | `TestAnIdleTurnIsStoppedAndFailsTheRun` |  | pass | |
@@ -66,7 +66,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestGitShimInAFolderWithCmdMetacharactersIsRefused` |  | pass (windows only) | |
 | `TestGitRunRefusesUnsafeCommitMessageToGitShim` |  | pass (windows only) | |
 | `TestRunGHRefusesUnsafePRTitleToGhShim` |  | pass (windows only) | |
-| `TestImagesAreNotStoredWhenTheSessionIsBusy` |  | pass | |
+| `TestImagesAreNotStoredWhenTheSessionIsBusy` |  | pass | `app::turns::tests::images_are_not_stored_when_the_session_is_busy` |
 | `TestIsolatedSessionsGetSeparateWorktreesOutsideTheProject` |  | pass | |
 | `TestIsolatedSessionsRunTurnsInParallelWithoutTouchingEachOther` |  | pass | |
 | `TestKeepClosesEverySessionOnTheLosingWorktreeAndCannotRunTwice` |  | pass | |
@@ -100,26 +100,26 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestSamePathTreatsShortAndLongWindowsNamesAsOne` |  | skip (windows only) | |
 | `TestSearchIsBoundedSafeAndCancellable` | `store::search::tests::search_is_bounded_safe_and_cancellable`, `store::search::tests::a_search_past_its_time_is_partial`, `store::search::tests::a_dropped_guard_cancels`, `app::data::tests::search_route_answers_like_go` | pass | |
 | `TestSearchSessionsFindsTitlesPromptsAndAssistantText` | `store::search::tests::search_sessions_finds_titles_prompts_and_assistant_text` | pass | |
-| `TestSessionCancelImmediatelyReleasesWriterAndCanRestart` |  | pass | |
-| `TestSessionCancelIsBoundedWhenTheAgentNeverReturns` |  | pass | |
-| `TestSessionCleanupFailureBlocksProjectUntilExplicitConfirmation` |  | pass | |
-| `TestSessionCloseCancelsRunningTurnsAndRefusesNewOnes` |  | pass | |
-| `TestSessionCompletedPlayerIsEvictedAndReconstructedForNextTurn` |  | pass | |
-| `TestSessionConcurrentTurnsAndSameProjectSessionsAreBlocked` |  | pass | |
+| `TestSessionCancelImmediatelyReleasesWriterAndCanRestart` |  | pass | `app::manager::tests::session_cancel_immediately_releases_writer_and_can_restart` |
+| `TestSessionCancelIsBoundedWhenTheAgentNeverReturns` |  | pass | `app::manager::tests::session_cancel_is_bounded_when_the_agent_never_returns` (extra: `a_stuck_send_blocks_the_session_until_it_returns`) |
+| `TestSessionCleanupFailureBlocksProjectUntilExplicitConfirmation` |  | pass | `app::manager::tests::session_cleanup_failure_blocks_project_until_explicit_confirmation` |
+| `TestSessionCloseCancelsRunningTurnsAndRefusesNewOnes` |  | pass | `app::manager::tests::session_close_cancels_running_turns_and_refuses_new_ones` |
+| `TestSessionCompletedPlayerIsEvictedAndReconstructedForNextTurn` |  | pass | `app::manager::tests::session_completed_player_is_evicted_and_reconstructed_for_next_turn` |
+| `TestSessionConcurrentTurnsAndSameProjectSessionsAreBlocked` |  | pass | `app::manager::tests::session_concurrent_turns_and_same_project_sessions_are_blocked` |
 | `TestSessionDisconnectReconnectReplaysAndTurnContinues` |  | pass | partly (PR 3B, the replay): `app::hub::tests::reconnect_replays_after_the_last_seq`, `app::hub::tests::records_published_during_replay_are_sent_once`; the turn in PR 3C |
-| `TestSessionErrorWithoutTerminalEventMarksSessionError` |  | pass | |
-| `TestSessionHeartbeatExceptionCancelsTurnEvenIfReportingFails` |  | pass | |
-| `TestSessionImmediateCancelCleanupFailureIsDurableAndBlocked` |  | pass | |
-| `TestSessionInterruptedRestartRequiresStoppedProcessConfirmation` |  | pass | |
-| `TestSessionLostLeaseStopsRunningTurn` |  | pass | |
-| `TestSessionMissingProjectIsValidationFailureBeforePlayerStarts` |  | pass | |
-| `TestSessionPermissionAndCancelAreSessionScoped` |  | pass | |
-| `TestSessionPromptValidation` |  | pass | |
-| `TestSessionRestartRestoresPlayerStateAndBackendID` |  | pass | |
-| `TestSessionSendErrorAndPanicBecomeTurnFailures` | 2 | pass | |
+| `TestSessionErrorWithoutTerminalEventMarksSessionError` |  | pass | `app::manager::tests::session_error_without_terminal_event_marks_session_error` |
+| `TestSessionHeartbeatExceptionCancelsTurnEvenIfReportingFails` |  | pass | `app::manager::tests::session_heartbeat_exception_cancels_turn_even_if_reporting_fails` |
+| `TestSessionImmediateCancelCleanupFailureIsDurableAndBlocked` |  | pass | `app::manager::tests::session_immediate_cancel_cleanup_failure_is_durable_and_blocked` |
+| `TestSessionInterruptedRestartRequiresStoppedProcessConfirmation` |  | pass | `app::manager::tests::session_interrupted_restart_requires_stopped_process_confirmation` |
+| `TestSessionLostLeaseStopsRunningTurn` |  | pass | `app::manager::tests::session_lost_lease_stops_running_turn` |
+| `TestSessionMissingProjectIsValidationFailureBeforePlayerStarts` |  | pass | `app::manager::tests::session_missing_project_is_validation_failure_before_player_starts` |
+| `TestSessionPermissionAndCancelAreSessionScoped` |  | pass | `app::manager::tests::session_permission_and_cancel_are_session_scoped` |
+| `TestSessionPromptValidation` |  | pass | `app::manager::tests::session_prompt_validation` |
+| `TestSessionRestartRestoresPlayerStateAndBackendID` |  | pass | `app::manager::tests::session_restart_restores_player_state_and_backend_id` |
+| `TestSessionSendErrorAndPanicBecomeTurnFailures` | 2 | pass | `app::manager::tests::session_send_error_and_panic_become_turn_failures` |
 | `TestSessionSlowSubscriberCannotStallTurnAndCanReplay` |  | pass | `app::hub::tests::slow_subscriber_cannot_stall_publishing_and_can_replay`, `app::hub::tests::the_queue_holds_128_records`, `app::events::tests::slow_subscriber_is_closed_and_can_replay`; parity `TestAppEventsSlowSubscriberIsClosed` (PR 3B; with a running turn in PR 3C) |
 | `TestSessionSubscribeRejectsOffsetsBeyondJournal` |  | pass | `app::hub::tests::subscribe_rejects_offsets_beyond_journal` (PR 3B) |
-| `TestSessionUnchangedHistoryDoesNotSnapshotEachTextDelta` |  | pass | |
+| `TestSessionUnchangedHistoryDoesNotSnapshotEachTextDelta` |  | pass | `app::manager::tests::session_unchanged_history_does_not_snapshot_each_text_delta` |
 | `TestStoreAppendDoesNotBlockOnPlantedTranscriptFIFO` |  | not run (!windows) | `store::tests::append_does_not_block_on_planted_transcript_fifo` |
 | `TestStoreAppendDoesNotFollowHardlinkedTranscript` |  | pass | `store::tests::append_does_not_follow_hardlinked_transcript` |
 | `TestStoreAppendDoesNotFollowPlantedTranscriptSymlink` |  | skip | `store::tests::append_does_not_follow_planted_transcript_symlink` |
@@ -275,64 +275,64 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestApprovedCommandStreamsOutput` |  | pass | |
-| `TestAskModeWritePausesUntilApproved` |  | pass | |
-| `TestBadToolAndEscapeAreToolFailuresNotTurnCrashes` |  | pass | |
-| `TestCancelDuringCommandKillsItAndRecordsCancellation` |  | pass | |
-| `TestCancelDuringModelCatalog` |  | pass | |
-| `TestCancelDuringRetryBackoffPreventsSecondRequest` |  | pass | |
-| `TestCancelPendingPermissionPreservesValidFollowupHistory` |  | pass | |
-| `TestCatalogFiltersToolsAndStreamPostsContract` |  | pass | |
-| `TestCatalogIsCachedAcrossNewClients` |  | pass | |
-| `TestCatalogOutputLimitIsUsedInsteadOf2048` |  | pass | |
-| `TestClientReadsKeyFromKeyringLazily` |  | pass | |
-| `TestConcurrentRequestIsRefused` |  | pass | |
-| `TestConcurrentSendIsRefused` |  | pass | |
-| `TestContextEstimateUsesReportedPromptTokens` |  | pass | |
-| `TestContextIncludesProjectInstructions` |  | pass | |
-| `TestCredentialsUseKeyringNames` |  | pass | |
-| `TestDecodeBlobFallsBackToUTF8` |  | pass (windows only) | |
-| `TestDeniedCommandReturnsResultToModelWithoutExecution` |  | pass | |
-| `TestExternalCancelStopsConsumptionDuringIdleRead` |  | pass | |
-| `TestFailedCommandCleanupEndsTheTurnAndIsReported` |  | pass | |
-| `TestFragmentedCallsEditThenFollowupWithUsage` |  | pass | |
-| `TestHTTPErrorExplainsReasonAndRedactsActualKey` |  | pass | |
-| `TestHiddenPromptRefusesNonTerminal` |  | pass | |
-| `TestIdleReadTimeoutFailsTheStream` |  | pass | |
-| `TestImagesStayReferencesInHistoryAndBecomeDataURLsInRequests` |  | pass | |
-| `TestLargeInstructionFilesFitFresh32kContext` |  | pass | |
-| `TestLengthRecoveryDiscardsPartialToolsThenAcceptsSmallerWrite` |  | pass | |
-| `TestMalformedNestedStreamBecomesNormalizedError` |  | pass | |
-| `TestMalformedToolArgumentsAreToolFailures` |  | pass | |
-| `TestMissingKeyFailsBeforeNetwork` |  | pass | |
-| `TestMissingModelInCatalogIsTurnError` |  | pass | |
-| `TestMissingOrDuplicateCallIdentityIsRejected` |  | pass | |
-| `TestOldTurnsSummarizedWithoutBreakingToolGroups` |  | pass | |
-| `TestOnlyStoredAttachmentsAreEverRead` |  | pass | |
-| `TestOnlyTheLatestImagesAreSentAgain` |  | pass | |
-| `TestPermissionAnsweredFromAnotherGoroutine` |  | pass | |
-| `TestPersistedSnapshotRestoresHistoryUsageWithoutCredentials` |  | pass | |
-| `TestPromptMeasurementSurvivesPlayerEvictionAndRestore` |  | pass | |
-| `TestPyDumpsMatchesPythonJSON` |  | pass | |
-| `TestReasoningDetailsAreMergedIntoHistory` |  | pass | |
-| `TestRedactAndRetryAfter` |  | pass | |
-| `TestRedirectIsRefused` |  | pass | |
-| `TestRestoreRejectsInvalidState` |  | pass | |
-| `TestRestoreRepairsUnansweredToolsWithoutReexecuting` |  | pass | |
-| `TestResumeIsExplicitlyUnsupportedUntilSessionStorage` |  | pass | |
-| `TestRetriesTransientHTTPOnlyBeforeAnyStreamedChunk` |  | pass | |
-| `TestSSECommentsMultilineUsageAndDone` |  | pass | |
-| `TestSSEMidstreamErrorIsNotSuccess` |  | pass | |
-| `TestSSETruncatedOrInvalidStreamIsError` |  | pass | |
-| `TestSaveKeyInteractive` |  | pass | |
+| `TestApprovedCommandStreamsOutput` |  | pass | `openrouter::player::tests::approved_command_streams_output` |
+| `TestAskModeWritePausesUntilApproved` |  | pass | `openrouter::player::tests::ask_mode_write_pauses_until_approved` |
+| `TestBadToolAndEscapeAreToolFailuresNotTurnCrashes` |  | pass | `openrouter::player::tests::bad_tool_and_escape_are_tool_failures_not_turn_crashes` |
+| `TestCancelDuringCommandKillsItAndRecordsCancellation` |  | pass | `openrouter::player::tests::cancel_during_command_kills_it_and_records_cancellation` |
+| `TestCancelDuringModelCatalog` |  | pass | `openrouter::client::tests::cancel_during_model_catalog` |
+| `TestCancelDuringRetryBackoffPreventsSecondRequest` |  | pass | `openrouter::client::tests::cancel_during_retry_backoff_prevents_second_request` |
+| `TestCancelPendingPermissionPreservesValidFollowupHistory` |  | pass | `openrouter::player::tests::cancel_pending_permission_preserves_valid_followup_history` |
+| `TestCatalogFiltersToolsAndStreamPostsContract` |  | pass | `openrouter::client::tests::catalog_filters_tools_and_stream_posts_contract` |
+| `TestCatalogIsCachedAcrossNewClients` |  | pass | `openrouter::client::tests::catalog_is_cached_across_new_clients` |
+| `TestCatalogOutputLimitIsUsedInsteadOf2048` |  | pass | `openrouter::player::tests::catalog_output_limit_is_used_instead_of_2048` |
+| `TestClientReadsKeyFromKeyringLazily` |  | pass | `openrouter::client::tests::client_reads_key_lazily` (a fake key source; extras: `request_debug_hides_the_key`, `debug_output_hides_secrets`) |
+| `TestConcurrentRequestIsRefused` |  | pass | `openrouter::client::tests::concurrent_request_is_refused` |
+| `TestConcurrentSendIsRefused` |  | pass | `openrouter::player::tests::concurrent_send_is_refused` |
+| `TestContextEstimateUsesReportedPromptTokens` |  | pass | `openrouter::player::tests::context_estimate_uses_reported_prompt_tokens` |
+| `TestContextIncludesProjectInstructions` |  | pass | `openrouter::player::tests::context_includes_project_instructions` |
+| `TestCredentialsUseKeyringNames` |  | pass | Not in this PR: the names are `orchestra_platform::keys::SERVICE`/`ACCOUNT` (PR 1D) and the keyring parity tests; `SetKey`/`KeyPresent` come with the `openrouter-key` command |
+| `TestDecodeBlobFallsBackToUTF8` |  | pass (windows only) | `orchestra_platform::keys::windows::tests::decode_blob_falls_back_to_utf8` (Windows) |
+| `TestDeniedCommandReturnsResultToModelWithoutExecution` |  | pass | `openrouter::player::tests::denied_command_returns_result_to_model_without_execution` |
+| `TestExternalCancelStopsConsumptionDuringIdleRead` |  | pass | `openrouter::client::tests::external_cancel_stops_consumption_during_idle_read` |
+| `TestFailedCommandCleanupEndsTheTurnAndIsReported` |  | pass | `openrouter::player::tests::failed_command_cleanup_ends_the_turn_and_is_reported` |
+| `TestFragmentedCallsEditThenFollowupWithUsage` |  | pass | `openrouter::player::tests::fragmented_calls_edit_then_followup_with_usage` |
+| `TestHTTPErrorExplainsReasonAndRedactsActualKey` |  | pass | `openrouter::client::tests::http_error_explains_reason_and_redacts_actual_key` |
+| `TestHiddenPromptRefusesNonTerminal` |  | pass | Not yet: the `openrouter-key` command is not ported |
+| `TestIdleReadTimeoutFailsTheStream` |  | pass | `openrouter::client::tests::idle_read_timeout_fails_the_stream` |
+| `TestImagesStayReferencesInHistoryAndBecomeDataURLsInRequests` |  | pass | `openrouter::images::tests::images_stay_references_in_history_and_become_data_urls_in_requests` |
+| `TestLargeInstructionFilesFitFresh32kContext` |  | pass | `openrouter::player::tests::large_instruction_files_fit_fresh_32k_context` |
+| `TestLengthRecoveryDiscardsPartialToolsThenAcceptsSmallerWrite` |  | pass | `openrouter::player::tests::length_recovery_discards_partial_tools_then_accepts_smaller_write` |
+| `TestMalformedNestedStreamBecomesNormalizedError` |  | pass | `openrouter::player::tests::malformed_nested_stream_becomes_normalized_error` |
+| `TestMalformedToolArgumentsAreToolFailures` |  | pass | `openrouter::player::tests::malformed_tool_arguments_are_tool_failures` |
+| `TestMissingKeyFailsBeforeNetwork` |  | pass | `openrouter::client::tests::missing_key_fails_before_network` |
+| `TestMissingModelInCatalogIsTurnError` |  | pass | `openrouter::player::tests::missing_model_in_catalog_is_turn_error` |
+| `TestMissingOrDuplicateCallIdentityIsRejected` |  | pass | `openrouter::player::tests::missing_or_duplicate_call_identity_is_rejected` |
+| `TestOldTurnsSummarizedWithoutBreakingToolGroups` |  | pass | `openrouter::player::tests::old_turns_summarized_without_breaking_tool_groups` |
+| `TestOnlyStoredAttachmentsAreEverRead` |  | pass | `openrouter::images::tests::only_stored_attachments_are_ever_read` |
+| `TestOnlyTheLatestImagesAreSentAgain` |  | pass | `openrouter::images::tests::only_the_latest_images_are_sent_again` |
+| `TestPermissionAnsweredFromAnotherGoroutine` |  | pass | `openrouter::player::tests::permission_answered_from_another_thread` |
+| `TestPersistedSnapshotRestoresHistoryUsageWithoutCredentials` |  | pass | `openrouter::player::tests::persisted_snapshot_restores_history_usage_without_credentials` |
+| `TestPromptMeasurementSurvivesPlayerEvictionAndRestore` |  | pass | `openrouter::player::tests::prompt_measurement_survives_player_eviction_and_restore` |
+| `TestPyDumpsMatchesPythonJSON` |  | pass | `openrouter::json::tests::py_dumps_matches_python_json` |
+| `TestReasoningDetailsAreMergedIntoHistory` |  | pass | `openrouter::player::tests::reasoning_details_are_merged_into_history` |
+| `TestRedactAndRetryAfter` |  | pass | `openrouter::client::tests::redact_hides_the_key_and_bearer_credentials`, `openrouter::retry_after::tests::retry_after_matches_go` (18 headers measured with Go; hexadecimal differs, pending PORTING row) |
+| `TestRedirectIsRefused` |  | pass | `openrouter::client::tests::redirect_is_refused` |
+| `TestRestoreRejectsInvalidState` |  | pass | `openrouter::player::tests::restore_rejects_invalid_state` |
+| `TestRestoreRepairsUnansweredToolsWithoutReexecuting` |  | pass | `openrouter::player::tests::restore_repairs_unanswered_tools_without_reexecuting` |
+| `TestResumeIsExplicitlyUnsupportedUntilSessionStorage` |  | pass | `openrouter::player::tests::resume_is_explicitly_unsupported_until_session_storage` |
+| `TestRetriesTransientHTTPOnlyBeforeAnyStreamedChunk` |  | pass | `openrouter::client::tests::retries_transient_http_only_before_any_streamed_chunk` |
+| `TestSSECommentsMultilineUsageAndDone` |  | pass | `openrouter::client::tests::sse_comments_multiline_usage_and_done` |
+| `TestSSEMidstreamErrorIsNotSuccess` |  | pass | `openrouter::client::tests::sse_midstream_error_is_not_success` |
+| `TestSSETruncatedOrInvalidStreamIsError` |  | pass | `openrouter::client::tests::sse_truncated_or_invalid_stream_is_error` |
+| `TestSaveKeyInteractive` |  | pass | Not yet: the `openrouter-key` command is not ported |
 | `TestSecurityAddLineQuotesEachField` |  | pass | `keys::keychain_text::tests::the_save_command_quotes_like_go` |
 | `TestSecurityAddLineRefusesLineBreaksAndNUL` |  | pass | `keys::keychain_text::tests::the_save_command_refuses_line_breaks_and_nul` |
-| `TestStepLimitFinishesWithError` |  | pass | |
-| `TestStreamFailureDoesNotExecutePartialToolCall` |  | pass | |
-| `TestSummariesNeverCarryLocalImagePaths` |  | pass | |
-| `TestSummaryAlsoRespectsSmallModelOutputCeiling` |  | pass | |
-| `TestWindowsVaultReadsPythonCompoundTargetAndKeepsOtherUser` |  | pass (windows only) | |
-| `TestWindowsVaultUsesPythonKeyringLayout` |  | pass (windows only) | |
+| `TestStepLimitFinishesWithError` |  | pass | `openrouter::player::tests::step_limit_finishes_with_error` |
+| `TestStreamFailureDoesNotExecutePartialToolCall` |  | pass | `openrouter::player::tests::stream_failure_does_not_execute_partial_tool_call` |
+| `TestSummariesNeverCarryLocalImagePaths` |  | pass | `openrouter::images::tests::summaries_never_carry_local_image_paths` |
+| `TestSummaryAlsoRespectsSmallModelOutputCeiling` |  | pass | `openrouter::player::tests::summary_also_respects_small_model_output_ceiling` |
+| `TestWindowsVaultReadsPythonCompoundTargetAndKeepsOtherUser` |  | pass (windows only) | `orchestra_platform::keys::windows::tests::reads_compound_target_and_keeps_other_user` (Windows) |
+| `TestWindowsVaultUsesPythonKeyringLayout` |  | pass (windows only) | `orchestra_platform::keys::windows::tests::uses_python_keyring_layout` (Windows) |
 
 ## `internal/players`
 

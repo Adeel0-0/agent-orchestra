@@ -170,7 +170,7 @@ fn is_regular_no_follow(path: &Path) -> bool {
 }
 
 /// A folder that is not a link, a junction or another reparse point.
-fn is_plain_dir(path: &Path) -> bool {
+pub(crate) fn is_plain_dir(path: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return false;
     };

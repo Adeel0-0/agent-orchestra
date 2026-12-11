@@ -75,6 +75,19 @@ pub fn decode(input: &[u8]) -> Result<Arg, DecodeError> {
     Ok(value)
 }
 
+/// Reads the first JSON value of `input`, as one call of Go's `json.Decoder.Decode`
+/// does, and returns it with the number of bytes it took (with the white space before
+/// it). What follows is not looked at.
+///
+/// # Errors
+///
+/// [`DecodeError`] when `input` doesn't start with a JSON value.
+pub fn decode_prefix(input: &[u8]) -> Result<(Arg, usize), DecodeError> {
+    let mut d = Decoder { input, pos: 0 };
+    let value = d.value(0)?;
+    Ok((value, d.pos))
+}
+
 struct Decoder<'a> {
     input: &'a [u8],
     pos: usize,

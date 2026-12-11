@@ -209,3 +209,22 @@ fn deep_nesting_is_refused_without_overflow() {
     let objects = format!("{}1{}", "{\"a\":".repeat(201), "}".repeat(201));
     assert!(decode(objects.as_bytes()).is_err());
 }
+
+/// Rust only: `decode_prefix` reads one value and says where it ended (leading space
+/// included), leaving what follows alone; the OpenRouter catalog and tool arguments
+/// use it as Go's `json.Decoder` does.
+#[test]
+fn decode_prefix_reads_one_value_and_leaves_the_rest() {
+    let input = b"  {\"a\":1} tail";
+    let (value, used) = decode_prefix(input).unwrap();
+    assert_eq!(
+        value,
+        Arg::Object([("a".to_owned(), Arg::Number("1".to_owned()))].into())
+    );
+    assert_eq!(&input[..used], b"  {\"a\":1}");
+    let (value, used) = decode_prefix(b"[1][2]").unwrap();
+    assert_eq!(used, 3);
+    assert!(matches!(value, Arg::Array(_)));
+    assert!(decode_prefix(b"tail").is_err());
+    assert!(decode_prefix(b"").is_err());
+}

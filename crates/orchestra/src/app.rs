@@ -15,9 +15,13 @@
 //! PR 3C-1 adds the data endpoints (`data.rs`): players, projects, listing and
 //! creating sessions (without starting a turn), search and attachments.
 //!
+//! PR 3C-4 adds the session manager (`manager.rs`) and the turn routes (`turns.rs`):
+//! sending a message, cancelling a turn (or confirming a blocked session's leftover
+//! processes are stopped) and answering a permission request.
+//!
 //! Every other route is matched and method-checked like Go, then answers
-//! `501 {"error":"Not available in the Rust server yet"}` until its PR: messages,
-//! cancel and permissions (3C-2), isolated sessions, runs, review and diff (3D).
+//! `501 {"error":"Not available in the Rust server yet"}` until its PR: isolated
+//! sessions, runs, review and diff (3D).
 //!
 //! The store and the other ported modules stay blocking: handlers call them through
 //! `tokio::task::spawn_blocking`, never on the async runtime.
@@ -30,12 +34,14 @@ mod gitread;
 mod gohttp;
 mod httptime;
 mod hub;
+mod manager;
 mod routes;
 mod security;
 mod serve_content;
 pub mod server;
 #[cfg(test)]
 mod test_dir;
+mod turns;
 mod ui;
 
 use std::fmt;
@@ -49,6 +55,7 @@ use crate::store::{Store, StoreError};
 pub use data::PlayerHealth;
 pub use errors::ApiError;
 pub use gohttp::{Headers, Request, Response};
+pub use manager::Factory;
 pub use ui::{
     BOOTSTRAP_TTL, BootstrapTokens, MAX_BOOTSTRAP_NONCES, RandomError, UiAssetsMissing, Web,
     content_type, token_urlsafe,
@@ -57,6 +64,7 @@ pub use ui::{
 use body::read_body;
 use events::{Streams, Upgrade};
 use hub::Hub;
+use manager::Manager;
 use routes::{Route, match_route, method_allowed};
 use security::{Head, Security, is_websocket};
 
@@ -111,6 +119,9 @@ pub struct AppConfig {
     pub web: Option<Web>,
     /// Where handler failures are logged; `None` drops them.
     pub log: Option<Log>,
+    /// Builds each turn's player (Go's `Factory`); `None` makes every turn fail with
+    /// an internal error.
+    pub factory: Option<Factory>,
 }
 
 /// Why [`App::new`] refused its configuration.
@@ -148,6 +159,8 @@ struct Inner {
     store: Arc<Mutex<Option<Store>>>,
     /// The session event subscribers.
     hub: Arc<Hub>,
+    /// The turns.
+    manager: Arc<Manager>,
     /// The open event streams.
     streams: Streams,
     token: String,
@@ -189,10 +202,19 @@ impl App {
         if let Some(web) = &cfg.web {
             web.check().map_err(NewAppError::UiAssetsMissing)?;
         }
+        let store = Arc::new(Mutex::new(Some(cfg.store)));
+        let hub = Arc::new(Hub::new());
+        let manager = Arc::new(Manager::new(
+            Arc::clone(&store),
+            Arc::clone(&hub),
+            cfg.factory,
+            cfg.log.clone(),
+        ));
         Ok(Self {
             inner: Arc::new(Inner {
-                store: Arc::new(Mutex::new(Some(cfg.store))),
-                hub: Arc::new(Hub::new()),
+                store,
+                hub,
+                manager,
                 streams: Streams::new(),
                 security: Security::new(cfg.port, &token, cfg.web.is_some()),
                 token,
@@ -224,8 +246,9 @@ impl App {
         &self.inner.bootstrap
     }
 
-    /// Closes the store (Go's `Close`, for the parts ported so far): subscribers are
-    /// dropped and new event streams refused first, without waiting for open ones
+    /// Closes the store (Go's `Close`, for the parts ported so far): running turns are
+    /// cancelled and waited for, then subscribers are dropped and new event streams
+    /// refused, without waiting for open ones
     /// ([`App::close_streams`] waits). Later requests that need the store fail with a
     /// 500. It blocks: call it off the async runtime.
     ///
@@ -233,6 +256,9 @@ impl App {
     ///
     /// The store's close error. Closing twice is fine.
     pub fn close(&self) -> Result<(), StoreError> {
+        // Go: Manager.Close first, which cancels running turns and waits for their
+        // cleanup.
+        self.inner.manager.close();
         self.close_hub();
         let store = self
             .inner
@@ -325,6 +351,11 @@ impl App {
                     Route::ProjectSearch(pid) => self.search(&call, pid, resp).await,
                     Route::SessionAttachment(sid, name) => {
                         self.attachment(&call, sid, name, resp).await
+                    }
+                    Route::SessionMessages(sid) => self.messages(&call, sid, body, resp).await,
+                    Route::SessionCancel(sid) => self.cancel(&call, sid, body, resp).await,
+                    Route::SessionPermission(sid, rid) => {
+                        self.permission(&call, sid, rid, body, resp).await
                     }
                     Route::Shell => {
                         resp.set_header("Content-Type", "text/html; charset=utf-8");

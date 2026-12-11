@@ -41,6 +41,7 @@ pub use codex::{
 };
 pub use codexapp::{CodexAppPlayer, DialFn, RpcConn, new_codex_app, new_codex_player};
 pub use context::Context;
+pub(crate) use jsonvalues::format_g;
 pub use jsonvalues::{dumps_json, py_str};
 pub use mapper::{Mapper, MapperBase};
 
@@ -299,6 +300,8 @@ pub enum NewPlayerError {
     Folder(String),
     /// The registry has no player with this id (Go: `registry.Get`).
     Unknown(String),
+    /// Another reason, in Go's words (OpenRouter's checks).
+    Other(String),
 }
 
 impl fmt::Display for NewPlayerError {
@@ -310,7 +313,9 @@ impl fmt::Display for NewPlayerError {
                 "refusing to resume: saved session id {} is not a plain id",
                 orchestra_platform::go_quote(id)
             ),
-            Self::Folder(reason) | Self::Unknown(reason) => f.write_str(reason),
+            Self::Folder(reason) | Self::Unknown(reason) | Self::Other(reason) => {
+                f.write_str(reason)
+            }
         }
     }
 }
@@ -358,7 +363,7 @@ fn permission_or_edit(p: &str) -> &str {
 
 #[cfg(test)]
 #[path = "players/players_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "players/mappers_tests.rs"]

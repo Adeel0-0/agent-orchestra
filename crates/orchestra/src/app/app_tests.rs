@@ -72,6 +72,7 @@ impl Fixture {
             folder_picker: None,
             web: None,
             log: None,
+            factory: None,
         };
         edit(&mut cfg);
         let app = App::new(cfg).unwrap_or_else(|err| panic!("{err}"));
@@ -610,6 +611,7 @@ fn ui_missing_assets_are_refused() {
         folder_picker: None,
         web: Some(only_index),
         log: None,
+        factory: None,
     })
     .err();
     assert!(
@@ -648,6 +650,7 @@ fn new_rejects_bad_port_and_token() {
             folder_picker: None,
             web: None,
             log: None,
+            factory: None,
         })
         .err()
         .map(|e| e.to_string());
@@ -664,6 +667,7 @@ fn new_rejects_bad_port_and_token() {
         folder_picker: None,
         web: None,
         log: None,
+        factory: None,
     })
     .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(app.token().len(), 43);
