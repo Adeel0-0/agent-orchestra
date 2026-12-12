@@ -82,7 +82,19 @@ pub fn decode(input: &[u8]) -> Result<Arg, DecodeError> {
 ///
 /// [`DecodeError`] when `input` doesn't start with one JSON value.
 pub fn decode_prefix(input: &[u8]) -> Result<Arg, DecodeError> {
-    Decoder { input, pos: 0 }.value(0)
+    decode_first(input).map(|(value, _)| value)
+}
+
+/// [`decode_prefix`], with the number of bytes the value took (including the white
+/// space before it), so the caller can look at what follows.
+///
+/// # Errors
+///
+/// [`DecodeError`] when `input` doesn't start with one JSON value.
+pub fn decode_first(input: &[u8]) -> Result<(Arg, usize), DecodeError> {
+    let mut d = Decoder { input, pos: 0 };
+    let value = d.value(0)?;
+    Ok((value, d.pos))
 }
 
 struct Decoder<'a> {

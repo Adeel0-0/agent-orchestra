@@ -3,10 +3,15 @@
 //! tools.
 
 mod client;
+mod images;
 mod isprint;
+mod player;
 mod proxy;
 mod pyjson;
 #[cfg(test)]
 mod test_server;
 
 pub use client::{Client, ClientError, DEFAULT_BASE_URL, Error, reset_catalog_cache};
+pub use player::{
+    Backend, Config, DISPLAY_NAME, LOGIN_HINT, MAX_STEPS, PLAYER_ID, Player, new_player,
+};

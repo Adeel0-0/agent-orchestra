@@ -29,6 +29,7 @@ pub use antigravity::{
     ANTIGRAVITY_DISPLAY_NAME, ANTIGRAVITY_EXECUTABLE, ANTIGRAVITY_ID, ANTIGRAVITY_INSTALL_HINT,
     ANTIGRAVITY_LOGIN_HINT, AntigravityBackend, AntigravityMapper, new_antigravity,
 };
+pub(crate) use claude::base64;
 pub use claude::{
     CLAUDE_DISPLAY_NAME, CLAUDE_EXECUTABLE, CLAUDE_ID, CLAUDE_INSTALL_HINT, CLAUDE_LOGIN_CHECK,
     CLAUDE_LOGIN_HINT, ClaudeBackend, ClaudeMapper, new_claude,
@@ -299,6 +300,8 @@ pub enum NewPlayerError {
     Folder(String),
     /// The registry has no player with this id (Go: `registry.Get`).
     Unknown(String),
+    /// Another reason the player can't be made, in Go's words (OpenRouter's checks).
+    Invalid(String),
 }
 
 impl fmt::Display for NewPlayerError {
@@ -310,7 +313,9 @@ impl fmt::Display for NewPlayerError {
                 "refusing to resume: saved session id {} is not a plain id",
                 orchestra_platform::go_quote(id)
             ),
-            Self::Folder(reason) | Self::Unknown(reason) => f.write_str(reason),
+            Self::Folder(reason) | Self::Unknown(reason) | Self::Invalid(reason) => {
+                f.write_str(reason)
+            }
         }
     }
 }

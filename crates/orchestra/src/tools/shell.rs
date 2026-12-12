@@ -91,6 +91,16 @@ impl ShellError {
         }
     }
 
+    /// Go's plain `proctree.ErrUnconfirmed`, for tests of callers.
+    #[cfg(test)]
+    pub(crate) fn unconfirmed_for_test() -> Self {
+        Self {
+            message: UNCONFIRMED.to_owned(),
+            cancelled: false,
+            unconfirmed: true,
+        }
+    }
+
     /// The run was cancelled (Go: `errors.Is(err, context.Canceled)`).
     pub fn is_cancelled(&self) -> bool {
         self.cancelled
