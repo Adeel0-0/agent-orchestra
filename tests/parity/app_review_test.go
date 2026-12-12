@@ -66,10 +66,13 @@ func inner(v string) string {
 }
 
 func (s *reviewServer) hide(text string) string {
-	// Config errors name the file by its resolved path, lower-cased on Windows.
-	text = strings.ReplaceAll(text, inner(strings.ToLower(project(s))), "{folder}")
-	for _, p := range [][2]string{{strings.Trim(s.folder, `"`), "{folder}"}, {inner(s.data), "{data}"}, {inner(s.remote), "{remote}"}} {
-		text = strings.ReplaceAll(text, p[0], p[1])
+	// Error texts can name a folder by its resolved path: CI's temporary folder has a
+	// short Windows name (RUNNER~1). Config errors also lower-case it on Windows.
+	for _, p := range [][2]string{{project(s), "{folder}"}, {s.data, "{data}"}, {s.remote, "{remote}"}} {
+		for _, form := range rootForms(p[0]) {
+			text = strings.ReplaceAll(text, form, p[1])
+			text = strings.ReplaceAll(text, strings.ToLower(form), p[1])
+		}
 	}
 	text = reviewWorktree.ReplaceAllString(text, "${1}{id}")
 	text = reviewBranch.ReplaceAllString(text, "orchestra/{id}")
