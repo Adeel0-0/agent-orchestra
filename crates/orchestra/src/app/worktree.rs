@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use orchestra_platform::find;
 use orchestra_platform::gopath::{self, Style};
@@ -14,6 +15,7 @@ use super::ApiError;
 use super::gitrun::{GIT_TIMEOUT, GIT_WRITE_TIMEOUT, GitRunError, git_run};
 use super::manager::{open_runtime_lock, overlaps, within};
 use crate::core::model::random_hex;
+use crate::gitsync::parse_porcelain_z;
 use crate::store::normcase;
 use crate::tools::goos::go_text;
 
@@ -186,8 +188,7 @@ pub(crate) struct SessionRepo {
     pub(crate) worktree: String,
     /// `<project common git dir>/worktrees/<id>`.
     pub(crate) admin: String,
-    /// `orchestra/<id>`. Read by the review actions (PR 3D-2).
-    #[allow(dead_code)]
+    /// `orchestra/<id>`.
     pub(crate) branch: String,
 }
 
@@ -237,19 +238,84 @@ impl SessionRepo {
         ]
     }
 
-    /// Runs git in the worktree, pinned to its repository (Go: `git`). Used by the
-    /// review actions (PR 3D-2).
-    #[allow(dead_code)]
-    pub(crate) fn git(
-        &self,
-        timeout: std::time::Duration,
-        args: &[&str],
-    ) -> Result<String, GitRunError> {
+    /// Runs git in the worktree, pinned to its repository (Go: `git`).
+    pub(crate) fn git(&self, timeout: Duration, args: &[&str]) -> Result<String, GitRunError> {
         let pin = self.args();
         let mut all: Vec<&str> = pin.iter().map(String::as_str).collect();
         all.extend_from_slice(args);
         git_run(&self.worktree, timeout, &all)
     }
+
+    /// Refuses a worktree the agent switched to another branch (Go: `onBranch`).
+    ///
+    /// # Errors
+    ///
+    /// A 409 when `HEAD` isn't the session's branch, or can't be read.
+    pub(crate) fn on_branch(&self) -> Result<(), ApiError> {
+        let want = format!("refs/heads/{}", self.branch);
+        match self.git(GIT_TIMEOUT, &["symbolic-ref", "-q", "HEAD"]) {
+            Ok(head) if head.trim() == want => Ok(()),
+            _ => Err(ApiError::Conflict(format!(
+                "The session worktree is no longer on its branch {}; switch it back or discard the session",
+                self.branch
+            ))),
+        }
+    }
+}
+
+/// Runs one git command in a fixed repository (Go: `gitFn`): [`project_git`]'s, or a
+/// closure over [`SessionRepo::git`].
+pub(crate) type GitFn<'a> = dyn Fn(Duration, &[&str]) -> Result<String, GitRunError> + 'a;
+
+/// Git in the project folder, which belongs to the user (Go: `projectGit`).
+pub(crate) fn project_git(
+    project: &str,
+) -> impl Fn(Duration, &[&str]) -> Result<String, GitRunError> + '_ {
+    move |timeout, args| git_run(project, timeout, args)
+}
+
+/// The checked-out branch's name, or `HEAD` when detached (Go: `currentBranch`).
+///
+/// # Errors
+///
+/// Git's failure, for example in a repository without commits.
+pub(crate) fn current_branch(git: &GitFn<'_>) -> Result<String, GitRunError> {
+    let out = git(GIT_TIMEOUT, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    Ok(out.trim().to_owned())
+}
+
+/// Uncommitted changes, tracked and untracked, without Orchestra's own `.orchestra/`
+/// runtime folder (Go: `changedPaths`).
+///
+/// # Errors
+///
+/// Git's failure.
+pub(crate) fn changed_paths(git: &GitFn<'_>) -> Result<Vec<String>, GitRunError> {
+    let args = [
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--ignore-submodules=all",
+    ];
+    let mut paths = parse_porcelain_z(&git(GIT_TIMEOUT, &args)?);
+    paths.retain(|p| p != ".orchestra" && !p.starts_with(".orchestra/"));
+    Ok(paths)
+}
+
+/// How many commits `branch` has that `target` does not, both branch names (Go:
+/// `aheadCount`).
+///
+/// # Errors
+///
+/// Git's failure, or an answer that isn't a number.
+pub(crate) fn ahead_count(git: &GitFn<'_>, target: &str, branch: &str) -> Result<u32, GitRunError> {
+    let range = format!("refs/heads/{target}..refs/heads/{branch}");
+    let args = ["rev-list", "--count", "--end-of-options", &range];
+    let out = git(GIT_TIMEOUT, &args)?;
+    out.trim()
+        .parse()
+        .map_err(|err| GitRunError::Failed(format!("parsing {:?}: {err}", out.trim())))
 }
 
 /// Go's `samePath`: whether two paths name the same existing file or folder.

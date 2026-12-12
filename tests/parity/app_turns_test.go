@@ -74,19 +74,36 @@ func (s *turnServer) normalize(t *testing.T, ex appExchange) appExchange {
 	return s.norm.apply(t, ex)
 }
 
-// settle waits until no session of the project is running and returns the normalised
-// session list. A list that still shows a running session after turnSettleLimit is
+// activeStatus matches a session whose turn has not ended yet.
+var activeStatus = regexp.MustCompile(`"status":"(running|waiting_permission|cancelling)"`)
+
+// settle waits until no session of the project has an active turn and returns the
+// normalised session list. A list that still shows one after turnSettleLimit is
 // returned as it is, and the comparison reports it.
+//
+// Manager.run saves the final status shortly before it counts the turn as ended, and
+// until then a new message is still refused with 409, in Go as in Rust. The list can't
+// show that moment, but cancel waits for it. By then cancel changes nothing: the turn
+// no longer takes a cancel once its status is saved.
 func (s *turnServer) settle(t *testing.T) appExchange {
 	t.Helper()
 	deadline := time.Now().Add(turnSettleLimit)
 	for {
 		ex := s.send(t, "GET", req("GET", "/api/projects/"+s.project+"/sessions"))
-		if !strings.Contains(ex.Body, `"status":"running"`) || time.Now().After(deadline) {
+		if time.Now().After(deadline) {
 			return s.normalize(t, ex)
+		}
+		if !activeStatus.MatchString(ex.Body) {
+			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	for i, sid := range s.sessions {
+		if ex := s.send(t, "POST", req("POST", "/api/sessions/"+sid+"/cancel")); ex.Status != "200 OK" {
+			t.Errorf("%s: waiting for the turn of session %d to end answered %s %s", s.tool, i, ex.Status, ex.Body)
+		}
+	}
+	return s.normalize(t, s.send(t, "GET", req("GET", "/api/projects/"+s.project+"/sessions")))
 }
 
 var journalSeq = regexp.MustCompile(`, "seq": ([0-9]+)`)
@@ -261,7 +278,7 @@ func TestAppTurnsMatch(t *testing.T) {
 		var want, got appExchange
 		if tc.settle {
 			want, got = ref.settle(t), cand.settle(t)
-			sawSettled[tc.name] = !strings.Contains(want.Body, `"status":"running"`)
+			sawSettled[tc.name] = !activeStatus.MatchString(want.Body)
 		} else {
 			want, got = ref.exchange(t, tc), cand.exchange(t, tc)
 		}

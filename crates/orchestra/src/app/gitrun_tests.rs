@@ -71,6 +71,19 @@ fn durations_read_like_go() {
     assert_eq!(texts, ["10s", "2m0s", "1h0m0s", "0s", "1m30s"]);
 }
 
+/// An argument with a NUL byte can't be passed to a program: Go's `EINVAL` text (seen
+/// in `TestAppReviewMatches`, "commit NUL").
+#[test]
+fn a_nul_byte_is_go_s_invalid_argument() {
+    if !have_git("a_nul_byte_is_go_s_invalid_argument") {
+        return;
+    }
+    let err = git_run(".", GIT_TIMEOUT, &["log", "a\0b"]).unwrap_err();
+    let text = err.to_string();
+    assert!(text.starts_with("git log failed: fork/exec "), "{text}");
+    assert!(text.ends_with(": invalid argument"), "{text}");
+}
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .arg("-C")

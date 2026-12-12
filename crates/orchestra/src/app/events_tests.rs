@@ -213,7 +213,7 @@ impl Served {
         let listener = reserve_listener().unwrap();
         let port = listener.local_addr().unwrap().port();
         let app = App::new(AppConfig {
-            store: Store::open(&self.data).unwrap(),
+            store: crate::store::tests::open_store(&self.data),
             port,
             token: TOKEN.to_owned(),
             player_health: None,

@@ -33,7 +33,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 |---|---:|---|---|
 | `TestAPIDiffAgainstSavedBaseListsUntracked` |  | pass | `app::data::tests::api_diff_against_saved_base_lists_untracked` (extra: a base git doesn't know gives Go's 400) |
 | `TestAPIHostOriginTokenAndForwardingRestrictions` | `app::tests::host_origin_token_and_forwarding_restrictions`, `app::tests::token_must_match_exactly_and_be_ascii`; parity `TestAppServerMatches` (PR 3A) | pass | |
-| `TestAPIIsolatedSessionReviewRoutes` |  | pass | partly (PR 3D-1): `app::data::tests::a_git_project_gives_the_base_commit` (create), `app::data::tests::isolated_diff_reads_the_worktree` (diff of a merged session); review routes in 3D-2 |
+| `TestAPIIsolatedSessionReviewRoutes` |  | pass | `app::review::tests::api_isolated_session_review_routes` (creating and the diff: `app::data::tests::a_git_project_gives_the_base_commit`, `app::data::tests::isolated_diff_reads_the_worktree`; extras: `discard_needs_a_real_true`, `verify_answers_at_once_and_close_waits_for_it`, `an_unknown_session_is_not_found`; parity `TestAppReviewMatches`) |
 | `TestAPIMessagesCancelAndPermissionRoutes` |  | pass | `app::turns::tests::api_messages_cancel_and_permission_routes` (extras: `turn_route_bodies_are_checked_like_go`, `titles_are_the_first_line_cut_to_60_characters`); parity `TestAppTurnsMatch` |
 | `TestAPIMessagesWithImages` |  | pass | `app::turns::tests::api_messages_with_images` |
 | `TestAPIPlayersCombinesHealthAndCatalog` | `app::data::tests::api_players_combines_health_and_catalog`, `app::data::tests::players_catalog_is_escaped_like_go`, `app::tests::settings_round_trip_and_report_the_key` (`openrouter_key_present`) | pass | |
@@ -46,26 +46,26 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestAttachmentsAreCheckedStoredAndServedByName` | `store::attachments::tests::attachments_are_checked_stored_and_served_by_name`, `app::data::tests::attachments_are_served_by_name_only` | pass | |
 | `TestAttachmentsRejectWrongTypesSizesAndCounts` | `store::attachments::tests::attachments_reject_wrong_types_sizes_and_counts`, `store::attachments::tests::one_bad_image_stores_nothing` | pass | |
 | `TestCancelRunStopsTheRunningTurn` |  | pass | |
-| `TestCleanupThatCannotBeSavedKeepsTheProjectBlocked` |  | pass | |
-| `TestCommitRefusesANestedRepositoryTheAgentCreated` |  | pass | |
-| `TestCommitThenMergeBackClosesTheSession` |  | pass | |
-| `TestConfirmIsRefusedWhileAStuckAgentIsStillRunning` |  | pass | |
-| `TestConfirmIsRefusedWhileVerifyRuns` |  | pass | |
-| `TestCrashDuringCleanupKeepsTheProjectBlocked` |  | pass | |
-| `TestCrashDuringVerifyKeepsTheFolderBlocked` |  | pass | |
-| `TestDelayedConfirmationCannotReleaseANewTurn` |  | pass | |
-| `TestDiscardNeedsConfirmationAndRemovesWorktreeAndBranch` |  | pass | |
-| `TestDiscardStillWorksAfterTheGitLinkWasForged` |  | pass | partly (PR 3D-1): `app::worktree::tests::remove_worktree_reports_or_deletes_a_damaged_folder`; Discard in 3D-2 |
+| `TestCleanupThatCannotBeSavedKeepsTheProjectBlocked` |  | pass | `app::manager::tests::recovery::cleanup_that_cannot_be_saved_keeps_the_project_blocked` |
+| `TestCommitRefusesANestedRepositoryTheAgentCreated` |  | pass | `app::manager::review::tests::commit_refuses_a_nested_repository_the_agent_created` |
+| `TestCommitThenMergeBackClosesTheSession` |  | pass | `app::manager::review::tests::commit_then_merge_back_closes_the_session` |
+| `TestConfirmIsRefusedWhileAStuckAgentIsStillRunning` |  | pass | `app::manager::tests::a_stuck_send_blocks_the_session_until_it_returns` |
+| `TestConfirmIsRefusedWhileVerifyRuns` |  | pass | `app::manager::verify::tests::confirm_is_refused_while_verify_runs` |
+| `TestCrashDuringCleanupKeepsTheProjectBlocked` |  | pass | `app::manager::tests::recovery::crash_during_cleanup_keeps_the_project_blocked` |
+| `TestCrashDuringVerifyKeepsTheFolderBlocked` |  | pass | `app::manager::verify::tests::crash_during_verify_keeps_the_folder_blocked` |
+| `TestDelayedConfirmationCannotReleaseANewTurn` |  | pass | `app::manager::tests::recovery::delayed_confirmation_cannot_release_a_new_turn` |
+| `TestDiscardNeedsConfirmationAndRemovesWorktreeAndBranch` |  | pass | `app::manager::review::tests::discard_needs_confirmation_and_removes_worktree_and_branch` |
+| `TestDiscardStillWorksAfterTheGitLinkWasForged` |  | pass | `app::manager::review::tests::discard_still_works_after_the_git_link_was_forged` (and `app::worktree::tests::remove_worktree_reports_or_deletes_a_damaged_folder`) |
 | `TestEveryTurnEndingStaysBlockedUntilCleanupIsSaved` | 4 | pass | `store::tests::every_turn_ending_stays_blocked_until_cleanup_is_saved` (all 4 cases) |
 | `TestFallbackIsRefusedAfterAgentConfigChanges` |  | pass | |
-| `TestForgedGitLinkInWorktreeIsRefused` |  | pass | partly (PR 3D-1): `app::data::tests::diff_refuses_a_forged_git_link` (through the diff, the filter never runs), `app::worktree::tests::session_repo_refuses_a_changed_link`; Commit and ReviewState in 3D-2 |
+| `TestForgedGitLinkInWorktreeIsRefused` |  | pass | `app::manager::review::tests::forged_git_link_in_worktree_is_refused` (and `app::data::tests::diff_refuses_a_forged_git_link`, `app::worktree::tests::session_repo_refuses_a_changed_link`) |
 | `TestGitDiffDrainsLargeOutputAndReportsExplicitCap` |  | pass | `app::gitrun::tests::git_diff_drains_large_output_and_reports_explicit_cap`, `app::gitread::tests::real_git_output_is_capped_and_truncated` |
 | `TestGitErrorsHideCredentialsInURLs` |  | pass | `app::gitrun::tests::git_errors_hide_credentials_in_urls` (more inputs run through Go's regexp; extras: `errors_show_the_last_line_git_printed`, `durations_read_like_go`, `git_run_never_runs_hooks`, `git_run_returns_output_or_the_last_error_line`, `git_run_times_out_as_a_conflict`) |
-| `TestGitAndGhShimsStillRunWithPlainArguments` |  | pass (windows only) | |
-| `TestGitReadRefusesUnsafeArgumentToGitShim` |  | pass (windows only) | |
-| `TestGitShimInAFolderWithCmdMetacharactersIsRefused` |  | pass (windows only) | |
-| `TestGitRunRefusesUnsafeCommitMessageToGitShim` |  | pass (windows only) | |
-| `TestRunGHRefusesUnsafePRTitleToGhShim` |  | pass (windows only) | |
+| `TestGitAndGhShimsStillRunWithPlainArguments` |  | pass (windows only) | `app::gh::tests::shims::git_and_gh_shims_still_run_with_plain_arguments` |
+| `TestGitReadRefusesUnsafeArgumentToGitShim` |  | pass (windows only) | `app::gh::tests::shims::git_read_refuses_unsafe_argument_to_git_shim` |
+| `TestGitShimInAFolderWithCmdMetacharactersIsRefused` |  | pass (windows only) | `app::gh::tests::shims::git_shim_in_a_folder_with_cmd_metacharacters_is_refused` |
+| `TestGitRunRefusesUnsafeCommitMessageToGitShim` |  | pass (windows only) | `app::gh::tests::shims::git_run_refuses_unsafe_commit_message_to_git_shim` |
+| `TestRunGHRefusesUnsafePRTitleToGhShim` |  | pass (windows only) | `app::gh::tests::shims::run_gh_refuses_unsafe_pr_title_to_gh_shim` (extras: `app::gh::tests::a_missing_gh_is_a_bad_request`, `gh_runs_in_the_folder_without_prompts`, `a_failing_gh_shows_its_last_line_without_credentials`, `a_gh_that_runs_out_of_time_is_a_conflict`) |
 | `TestImagesAreNotStoredWhenTheSessionIsBusy` |  | pass | `app::turns::tests::images_are_not_stored_when_the_session_is_busy` |
 | `TestIsolatedSessionsGetSeparateWorktreesOutsideTheProject` |  | pass | `app::manager::isolated::tests::isolated_sessions_get_separate_worktrees_outside_the_project` (extras: `a_refused_isolated_session_leaves_nothing_behind`; `app::worktree::tests::create_worktree_checks_out_the_base_on_its_own_branch`, `create_worktree_refuses_like_go`, `session_repo_opens_a_worktree_git_made`, `gitdir_reads_relative_and_bare_paths`, `remove_worktree_without_force_keeps_unmerged_work`, `same_folder_compares_cleaned_paths`) |
 | `TestIsolatedSessionsRunTurnsInParallelWithoutTouchingEachOther` |  | pass | `app::manager::isolated::tests::isolated_sessions_run_turns_in_parallel_without_touching_each_other` |
@@ -77,26 +77,26 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestLiveDisconnectReplayRestartAndFollowupOverRealSockets` |  | pass | partly (PR 3B, the socket parts): `app::events::tests::disconnect_replay_and_restart`, `app::events::tests::replay_then_live_and_client_close_is_echoed`; parity `TestAppEventsReplayAndLiveMatch`, `TestAppEventsReplayCrossesPages`. Turns, players and the backend id in PR 3C |
 | `TestLiveShutdownClosesSubscribersWithTryAgainLater` |  | pass | `app::events::tests::shutdown_closes_subscribers_with_try_again_later`, `app::hub::tests::close_drops_subscribers`; parity `TestAppEventsShutdownClosesWithTryAgainLater` (PR 3B; the running turn in PR 3C) |
 | `TestLiveWebSocketBoundary` |  | pass | `app::events::tests::websocket_boundary_refusals`, `app::events::tests::websocket_boundary_accepts`, `app::events::tests::websocket_boundary_protocol_checks`, `app::events::tests::handshake_checks_match_coder_websocket`, `app::events::tests::after_is_the_first_query_value_parsed_as_go_does`, `app::events::tests::subprotocol_is_the_first_orchestra_token_as_sent`; parity `TestAppEventsHandshakeMatches` (PR 3B) |
-| `TestMergeRefusesAWorktreeSwitchedToAnotherBranch` |  | pass | |
-| `TestMergeRefusesUncommittedWorkDirtyProjectAndConflicts` |  | pass | |
+| `TestMergeRefusesAWorktreeSwitchedToAnotherBranch` |  | pass | `app::manager::review::tests::merge_refuses_a_worktree_switched_to_another_branch` |
+| `TestMergeRefusesUncommittedWorkDirtyProjectAndConflicts` |  | pass | `app::manager::review::tests::merge_refuses_uncommitted_work_dirty_project_and_conflicts` |
 | `TestOnlyOneRunAtATimePerProject` |  | pass | |
-| `TestOpenPRPushesBranchAndCallsGH` |  | pass | |
+| `TestOpenPRPushesBranchAndCallsGH` |  | pass | `app::manager::review::tests::open_pr_pushes_branch_and_calls_gh` |
 | `TestParseRunRequestValidates` |  | pass | |
 | `TestParseVerdictAndStopRule` |  | pass | |
-| `TestPendingCleanupNeverReopensAClosedSession` | 2 | pass | `store::tests::pending_cleanup_never_reopens_a_closed_session` (both cases; store part only, the confirmation through the session manager comes with the manager) |
+| `TestPendingCleanupNeverReopensAClosedSession` | 2 | pass | `app::manager::tests::recovery::confirming_never_reopens_a_closed_session` (both cases; the store part: `store::tests::pending_cleanup_never_reopens_a_closed_session`) |
 | `TestQuotaErrorFallsOverToTheNextAgentInTheSameWorktree` |  | pass | |
 | `TestRaceDoesNotCountAnEntrantWhoseCleanupFailed` |  | pass | |
 | `TestRaceRunsEntrantsInParallelVerifiesAndKeepsOne` |  | pass | |
-| `TestRealCLIPlayerCleanupDecidesWhetherTheProjectIsBlocked` |  | pass | |
+| `TestRealCLIPlayerCleanupDecidesWhetherTheProjectIsBlocked` |  | pass | `app::manager::tests::recovery::real_cli_player_cleanup_decides_whether_the_project_is_blocked` |
 | `TestRelayFailsWhenTheReviewersCleanupFails` |  | pass | |
 | `TestRelayLoopsUntilTheReviewerApproves` |  | pass | |
 | `TestRelayRefusesToStartTheReviewerAfterAgentConfigChanges` |  | pass | |
 | `TestRelayStopsAfterMaxRoundsWithoutApproval` |  | pass | |
-| `TestReviewActionsNeedAnIdleIsolatedSession` |  | pass | |
-| `TestReviewActionsNeverRunHooksTheAgentWrote` |  | pass | |
-| `TestReviewHoldsResolveALinkedDataFolder` |  | pass | |
+| `TestReviewActionsNeedAnIdleIsolatedSession` |  | pass | `app::manager::review::tests::review_actions_need_an_idle_isolated_session` |
+| `TestReviewActionsNeverRunHooksTheAgentWrote` |  | pass | `app::manager::review::tests::review_actions_never_run_hooks_the_agent_wrote` |
+| `TestReviewHoldsResolveALinkedDataFolder` |  | pass | `app::manager::review::tests::review_holds_resolve_a_linked_data_folder` |
 | `TestReviewPromptStaysUnderThePromptLimit` |  | pass | |
-| `TestReviewStateReportsBranchAheadAndDirty` |  | pass | |
+| `TestReviewStateReportsBranchAheadAndDirty` |  | pass | `app::manager::review::tests::review_state_reports_branch_ahead_and_dirty` |
 | `TestSamePathTreatsShortAndLongWindowsNamesAsOne` |  | skip (windows only) | `orchestra_platform::find::windows::tests::same_file_following_treats_short_and_long_names_as_one` (Windows); `find::tests::same_existing_file_compares_the_files` (all systems) |
 | `TestSearchIsBoundedSafeAndCancellable` | `store::search::tests::search_is_bounded_safe_and_cancellable`, `store::search::tests::a_search_past_its_time_is_partial`, `store::search::tests::a_dropped_guard_cancels`, `app::data::tests::search_route_answers_like_go` | pass | |
 | `TestSearchSessionsFindsTitlesPromptsAndAssistantText` | `store::search::tests::search_sessions_finds_titles_prompts_and_assistant_text` | pass | |
@@ -145,14 +145,14 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestUINativePickerRequiresAPIAuth` | `app::tests::ui_native_picker_requires_api_auth` | pass | |
 | `TestUINonceIsSingleUseAndRequiresExactOrigin` | `app::tests::ui_nonce_is_single_use_and_requires_exact_origin` | pass | |
 | `TestUIStaticShellIsPublicButNeverContainsLaunchToken` | `app::tests::ui_static_shell_is_public_but_never_contains_launch_token`; parity `TestAppServerMatches/ui` | pass | |
-| `TestUnsavedCleanupFailureStillBlocksAndCanBeConfirmed` | 2 | pass | |
+| `TestUnsavedCleanupFailureStillBlocksAndCanBeConfirmed` | 2 | pass | `app::manager::tests::recovery::unsaved_cleanup_failure_still_blocks_and_can_be_confirmed` |
 | `TestVerdictMustBeTheLastLineOutsideCode` |  | pass | |
-| `TestVerifyCleanupFailureKeepsTheWriterLock` |  | pass | |
-| `TestVerifyCleanupThatCannotBeSavedKeepsTheBlock` |  | pass | |
-| `TestVerifyRunsProjectCommandInSessionFolderAndPublishesResult` |  | pass | |
-| `TestVerifyStopsWhatItsCommandLeftRunning` |  | not run (!windows) | |
-| `TestVerifyThatCannotConfirmCleanupBlocksTheSession` |  | pass | |
-| `TestVerifyThatCannotSaveItsCleanupRecordDoesNotRun` |  | pass | |
+| `TestVerifyCleanupFailureKeepsTheWriterLock` |  | pass | `app::manager::verify::tests::verify_cleanup_failure_keeps_the_writer_lock` |
+| `TestVerifyCleanupThatCannotBeSavedKeepsTheBlock` |  | pass | `app::manager::verify::tests::verify_cleanup_that_cannot_be_saved_keeps_the_block` |
+| `TestVerifyRunsProjectCommandInSessionFolderAndPublishesResult` |  | pass | `app::manager::verify::tests::verify_runs_project_command_in_session_folder_and_publishes_result` (extra: `results_read_as_in_go`) |
+| `TestVerifyStopsWhatItsCommandLeftRunning` |  | not run (!windows) | `app::manager::verify::tests::verify_stops_what_its_command_left_running` (Linux and macOS only, as in Go) |
+| `TestVerifyThatCannotConfirmCleanupBlocksTheSession` |  | pass | `app::manager::verify::tests::verify_that_cannot_confirm_cleanup_blocks_the_session` |
+| `TestVerifyThatCannotSaveItsCleanupRecordDoesNotRun` |  | pass | `app::manager::verify::tests::verify_that_cannot_save_its_cleanup_record_does_not_run` |
 | `TestWebSocketUnauthenticatedOrCrossOriginIsRejectedBeforeAccept` | `app::tests::websocket_unauthenticated_or_cross_origin_is_rejected`, `app::security::tests::is_websocket_follows_go` | pass | over real sockets (PR 3B): `app::events::tests::websocket_boundary_refusals` |
 
 ## `internal/bus`

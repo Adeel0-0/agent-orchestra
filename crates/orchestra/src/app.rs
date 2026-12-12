@@ -19,9 +19,11 @@
 //! sending a message, cancelling a turn (or confirming a blocked session's leftover
 //! processes are stopped) and answering a permission request.
 //!
-//! Every other route is matched and method-checked like Go, then answers
-//! `501 {"error":"Not available in the Rust server yet"}` until its PR: isolated
-//! sessions, runs, review and diff (3D).
+//! PR 3D-1 adds isolated sessions and the diff route; PR 3D-2 the review route
+//! (`review.rs`): commit, discard, merge, pull request and verify.
+//!
+//! The run routes are matched and method-checked like Go, then answer
+//! `501 {"error":"Not available in the Rust server yet"}` until PR 3D-3.
 //!
 //! The store and the other ported modules stay blocking: handlers call them through
 //! `tokio::task::spawn_blocking`, never on the async runtime.
@@ -30,12 +32,14 @@ mod body;
 mod data;
 mod errors;
 mod events;
+mod gh;
 mod gitread;
 mod gitrun;
 mod gohttp;
 mod httptime;
 mod hub;
 mod manager;
+mod review;
 mod routes;
 mod security;
 mod serve_content;
@@ -48,6 +52,7 @@ mod worktree;
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use axum::body::Bytes;
 
@@ -75,6 +80,9 @@ pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 
 /// The largest bootstrap exchange body (Go's `maxBootstrapBytes`).
 pub const MAX_BOOTSTRAP_BYTES: usize = 1024;
+
+/// How long closing the app waits for background review jobs (Go's `jobsShutdownWait`).
+const JOBS_SHUTDOWN_WAIT: Duration = Duration::from_secs(15);
 
 /// The body of routes that are matched but not ported yet.
 const NOT_PORTED: &str = r#"{"error":"Not available in the Rust server yet"}"#;
@@ -251,7 +259,8 @@ impl App {
     /// Closes the store (Go's `Close`, for the parts ported so far): running turns are
     /// cancelled and waited for, then subscribers are dropped and new event streams
     /// refused, without waiting for open ones
-    /// ([`App::close_streams`] waits). Later requests that need the store fail with a
+    /// ([`App::close_streams`] waits), and a running Verify gets 15 s to record its
+    /// result. Later requests that need the store fail with a
     /// 500. It blocks: call it off the async runtime.
     ///
     /// # Errors
@@ -262,6 +271,13 @@ impl App {
         // cleanup.
         self.inner.manager.close();
         self.close_hub();
+        // A Verify that is still running then can't save its end, so its folder stays
+        // blocked until the user confirms.
+        if !self.inner.manager.wait_jobs(JOBS_SHUTDOWN_WAIT)
+            && let Some(log) = &self.inner.log
+        {
+            log("orchestra app: background jobs still running at shutdown");
+        }
         let store = self
             .inner
             .store
@@ -357,6 +373,7 @@ impl App {
                     Route::SessionMessages(sid) => self.messages(&call, sid, body, resp).await,
                     Route::SessionCancel(sid) => self.cancel(&call, sid, body, resp).await,
                     Route::SessionDiff(sid) => self.diff(sid, resp).await,
+                    Route::SessionReview(sid) => self.review(&call, sid, body, resp).await,
                     Route::SessionPermission(sid, rid) => {
                         self.permission(&call, sid, rid, body, resp).await
                     }

@@ -321,6 +321,22 @@ for a message, no title from the prompt, a second turn in a busy session, an ans
 that isn't journalled, a cancelled turn that ends idle, and a failure without its
 reason.
 
+`TestAppReviewMatches` (`app_review_test.go`, PR 3D-2) covers the review route of
+isolated sessions: the review state, commit, discard, merge, pull request and verify,
+with bad bodies, unknown and plain sessions, uncommitted work, a conflict, a nested
+repository, a worktree on another branch, with a changed `.git` link or deleted, and
+requests sent while Verify or a turn runs. Each tool gets its own git project, made
+with the same commit dates. Nothing outside the test's folders is reached: the remote
+is a bare repository there, and a made-up `gh` that only prints its arguments comes
+first on `PATH`. The user's and the system's git settings are ignored. At the end it
+compares the sessions' journals, the project's files, branches and merge message, and
+what was pushed. Besides ids and times it hides each server's own folders (`{folder}`,
+`{data}`, `{remote}`), worktree names (`{id}`), the hashes of commits the servers made
+(`{commit}`, `{merged}`) and Verify's duration (`{seconds}`). Without git it is skipped
+by name, or fails when `CI` is set. `TestReviewTestsCatchBrokenTools` makes sure it
+catches 9 broken Go tools, such as a merge over uncommitted work, a failed merge that
+isn't aborted, and Verify reading the worktree's own command.
+
 ```powershell
 cargo build -p orchestra --example app_tool --locked
 $env:PARITY_CANDIDATE_APP = (Resolve-Path target\debug\examples\app_tool.exe).Path

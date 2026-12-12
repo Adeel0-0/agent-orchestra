@@ -483,6 +483,36 @@ impl Store {
         Ok(())
     }
 
+    /// Removes the record from [`Store::begin_cleanup`] once the cleanup was confirmed,
+    /// without changing the session's status (Go: `EndCleanup`).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sql`].
+    pub fn end_cleanup(&mut self, sid: &str) -> Result<(), StoreError> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM cleanup_pending WHERE session_id=?", [sid])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Marks every open session working in `worktree` as `status` (`merged` or
+    /// `discarded`): the folder is gone, so none of them can run again (Go:
+    /// `CloseSessionsIn`).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sql`].
+    pub fn close_sessions_in(&mut self, worktree: &str, status: &str) -> Result<(), StoreError> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE sessions SET status=?,updated=? WHERE worktree=? AND status NOT IN (?,?)",
+            params![status, now(), worktree, "merged", "discarded"],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Whether the session is one of [`Store::blocked_sessions`].
     ///
     /// # Errors
@@ -885,4 +915,4 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 #[path = "store_tests.rs"]
-mod tests;
+pub(crate) mod tests;
