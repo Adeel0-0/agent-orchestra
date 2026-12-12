@@ -42,6 +42,11 @@ pub(crate) fn git_project(dir: &Path) -> PathBuf {
     let project = dir.join("project");
     fs::create_dir_all(&project).unwrap();
     git(&project, &["init", "-q", "-b", "main"]);
+    // Go's fixture sets GIT_CONFIG_NOSYSTEM with t.Setenv, so the app's own git calls
+    // skip Git for Windows' system `core.autocrlf=true` too. Rust can't set the
+    // process environment (that needs `unsafe`), so the repository turns it off
+    // instead; worktrees share this setting.
+    git(&project, &["config", "core.autocrlf", "false"]);
     write_file(&project.join("greeting.txt"), "hello\n");
     git(&project, &["add", "."]);
     git(&project, &["commit", "-q", "-m", "first"]);

@@ -153,15 +153,20 @@ fn start_runs_the_daemon_until_stopped() {
     let cursor = fs::read_to_string(temp.0.join(".orchestra").join("daemon_cursor.json")).unwrap();
     assert_eq!(cursor, "{\"offset\": 0}");
 
-    // Go's pyList(nil) is [].
+    // Go's pyList(nil) is []. A fresh workspace: re-taking the lock the first call
+    // just released can fail while another test is starting a process, because the
+    // child holds a copy of the lock file's descriptor until it runs its program (Go's
+    // fork has the same window).
+    let temp = TempDir::new("start-no-paths");
     let cfg = Config {
+        workspace_root: temp.text(),
         watch_paths: None,
-        ..cfg
+        ..Config::default()
     };
     let stop = StopSignal::new();
     stop.stop();
-    let (code, out, _) = start_in(&cfg, stop);
-    assert_eq!(code, 0);
+    let (code, out, err) = start_in(&cfg, stop);
+    assert_eq!(code, 0, "{err}");
     assert_eq!(
         out,
         "[ORCHESTRA] Agent Orchestra Conductor started (watching [])...\n"
