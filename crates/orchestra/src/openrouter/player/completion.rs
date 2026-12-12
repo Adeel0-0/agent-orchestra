@@ -39,7 +39,8 @@ impl Player {
     pub(super) fn compact(&self, ctx: &Context, turn: &mut Totals) -> Result<bool, TurnError> {
         let (context_length, output_limit) = self.limits();
         let reserve = or_int(output_limit, 8192).min(1024.max(floor_div(context_length, 8)));
-        let budget = (context_length - reserve) as f64 * 0.85;
+        // Go's int arithmetic wraps.
+        let budget = context_length.wrapping_sub(reserve) as f64 * 0.85;
         if self.estimate_tokens(&self.messages(), true) as f64 <= budget {
             return Ok(false);
         }
@@ -62,7 +63,9 @@ impl Player {
                 Arg::String(py_dumps(&history_arg(&without_images(older)), false)),
             ),
         ];
-        if self.estimate_tokens(&messages, false) + 1024.min(or_int(output_limit, 1024))
+        if self
+            .estimate_tokens(&messages, false)
+            .wrapping_add(1024.min(or_int(output_limit, 1024)))
             > context_length
         {
             return Err(fail(
@@ -114,7 +117,7 @@ impl Player {
     ) -> Result<(Args, bool), TurnError> {
         let (context_length, output_limit) = self.limits();
         let estimated = self.estimate_tokens(messages, with_tools);
-        let available = 1.max(context_length - estimated - 128);
+        let available = 1.max(context_length.wrapping_sub(estimated).wrapping_sub(128));
         let ceiling = or_int(output_limit, 8192.min(floor_div(context_length, 2)));
         let mut max_tokens = ceiling.min(available);
         if !with_tools {

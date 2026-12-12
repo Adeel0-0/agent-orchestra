@@ -177,10 +177,13 @@ pub(super) fn arg_to_value(v: &Arg) -> Value {
     match v {
         Arg::Null => Value::Null,
         Arg::Bool(b) => Value::Bool(*b),
-        // A number past f64's range: Go keeps the text, which can't be read back.
-        Arg::Number(s) => {
-            Value::Number(go_parse_float(s).unwrap_or_else(|| s.parse().unwrap_or(0.0)))
-        }
+        // A number past f64's range: Go keeps its text; here it is clamped to the
+        // largest finite value so events and snapshots stay encodable (PORTING.md).
+        Arg::Number(s) => Value::Number(
+            go_parse_float(s)
+                .or_else(|| s.parse::<f64>().ok())
+                .map_or(0.0, |f| f.clamp(-f64::MAX, f64::MAX)),
+        ),
         #[allow(clippy::cast_precision_loss)] // Go's float64(n)
         Arg::Int(i) => Value::Number(*i as f64),
         Arg::Float(f) => Value::Number(*f),

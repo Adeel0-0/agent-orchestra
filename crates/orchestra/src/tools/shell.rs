@@ -91,6 +91,19 @@ impl ShellError {
         }
     }
 
+    /// A caller's helper thread couldn't start, so no command was started. The text
+    /// is worded like the shell's own helper-thread failures.
+    pub(crate) fn helper_thread(role: &str, err: &std::io::Error) -> Self {
+        Self {
+            message: format!(
+                "could not start the command's {role} thread: {}",
+                go_os(err)
+            ),
+            cancelled: false,
+            unconfirmed: false,
+        }
+    }
+
     /// Go's plain `proctree.ErrUnconfirmed`, for tests of callers.
     #[cfg(test)]
     pub(crate) fn unconfirmed_for_test() -> Self {

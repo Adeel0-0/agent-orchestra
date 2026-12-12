@@ -7,7 +7,6 @@
 //! read are Go's, word for word.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -641,6 +640,8 @@ approval unless full mode is selected. Never read or print credentials. Explain 
     }
 
     /// Runs a command, cancelling it when `ctx` is (the shell takes a [`Cancel`]).
+    /// A watcher thread passes the cancellation on; if it can't start, the command is
+    /// not run (Go's `exec.CommandContext` has no such case).
     fn run_command(
         &self,
         ctx: &Context,
@@ -648,25 +649,29 @@ approval unless full mode is selected. Never read or print credentials. Explain 
         timeout: Option<&Arg>,
         on_output: &mut dyn FnMut(&str),
     ) -> Result<ToolResult, ShellError> {
+        /// Wakes the watcher however the run ends, also on a panic.
+        struct Done(Context);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                self.0.cancel();
+            }
+        }
         let cancel = Cancel::new();
-        let done = AtomicBool::new(false);
+        // The watcher waits on a child: it wakes when the turn is cancelled (then
+        // `ctx` is cancelled too) or when the run is over.
+        let finished = ctx.child();
         std::thread::scope(|scope| {
-            let watcher = std::thread::Builder::new()
+            std::thread::Builder::new()
                 .name("openrouter-cancel".to_owned())
                 .spawn_scoped(scope, || {
-                    while !done.load(Ordering::SeqCst) {
-                        if ctx.wait_timeout(POLL) {
-                            cancel.cancel();
-                            return;
-                        }
+                    finished.wait();
+                    if ctx.is_cancelled() {
+                        cancel.cancel();
                     }
-                });
-            if watcher.is_err() && ctx.is_cancelled() {
-                cancel.cancel();
-            }
-            let result = self.shell.run(&cancel, command, timeout, on_output);
-            done.store(true, Ordering::SeqCst);
-            result
+                })
+                .map_err(|err| ShellError::helper_thread("cancel watcher", &err))?;
+            let _done = Done(finished.clone());
+            self.shell.run(&cancel, command, timeout, on_output)
         })
     }
 }

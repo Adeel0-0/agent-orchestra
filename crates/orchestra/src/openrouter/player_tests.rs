@@ -1347,3 +1347,62 @@ fn os_name_is_gos() {
         assert_eq!(os_name(), want);
     }
 }
+
+#[test]
+fn a_negative_catalog_context_length_is_a_budget_error_like_go() {
+    // Measured with Go 1.27.2: no request is made. Go's int arithmetic wraps; Rust must
+    // not panic on it.
+    for cl in ["-9223372036854775808", "-5", "0"] {
+        let client = scripted_with(
+            vec![text("done", None)],
+            32000,
+            Some(Box::new(move || {
+                vec![obj([("id", s("test/tools")), ("context_length", s(cl))])]
+            })),
+        );
+        let r = send(&new_player(&temp_dir(), &client, ""), "hi");
+        assert_eq!(client.count(), 0, "{cl}");
+        assert_eq!(stop_reason(r.last()), "error", "{cl}");
+        assert_eq!(
+            r.of(ERROR)[0].str("message"),
+            "Prompt or project instructions exceed the available context budget.",
+            "{cl}"
+        );
+    }
+}
+
+#[test]
+fn numbers_past_f64_range_stay_encodable() {
+    // Go keeps such numbers as text; Rust events and snapshots hold f64, so they are
+    // clamped to the largest finite value rather than becoming unencodable ±Inf.
+    for (text, want) in [("1e400", f64::MAX), ("-1e400", -f64::MAX), ("1e-400", 0.0)] {
+        let v = arg_to_value(&num(text));
+        assert_eq!(v, Value::Number(want), "{text}");
+        let mut out = String::new();
+        assert!(gojson::encode_compact(&v, true, &mut out).is_ok(), "{text}");
+    }
+}
+
+#[test]
+fn context_arithmetic_wraps_like_go() {
+    // Measured with Go 1.27.2: with an output limit, `context_length - reserve` wraps
+    // to a large budget, so the turn runs with max_tokens 8192.
+    let client = scripted_with(
+        vec![text("done", None)],
+        32000,
+        Some(Box::new(|| {
+            vec![obj([
+                ("id", s("test/tools")),
+                ("context_length", s("-9223372036854775808")),
+                (
+                    "top_provider",
+                    Arg::Object(obj([("max_completion_tokens", num("8192"))])),
+                ),
+            ])]
+        })),
+    );
+    let r = send(&new_player(&temp_dir(), &client, ""), "hi");
+    assert_eq!(stop_reason(r.last()), "end_turn", "events {:?}", r.events);
+    assert_eq!(client.count(), 1);
+    assert_eq!(client.request(0).get("max_tokens"), Some(&Arg::Int(8192)));
+}
