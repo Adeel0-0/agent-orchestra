@@ -170,6 +170,12 @@ func turnCases() []turnCase {
 		{"images bad item", `{"prompt":"echo hi","images":[{"data":"x"}]}`},
 	} {
 		cases = append(cases, step("message "+e.name, "POST", jsonBody("POST", msg, e.body)))
+		if e.name == "long prompt" {
+			// 100001 bytes is under the 262144-byte limit, so this starts a turn. Wait for
+			// it: the image checks below come after the busy check, so a turn still
+			// running on one server would answer 409 there and 400 on the other.
+			cases = append(cases, settled("after long prompt"))
+		}
 	}
 	cases = append(cases,
 		step("message text body", "POST", reqBody("POST", msg, prompt("echo hi"), "Content-Type: text/plain")),
