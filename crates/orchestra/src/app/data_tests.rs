@@ -53,8 +53,8 @@ fn add_project(f: &Fixture, quoted: &str) -> String {
     text(&field(&json(&r), "id"))
 }
 
-/// Go: `TestAPIProjectSessionSettingsAndDiffEndpoints` (projects and sessions; the
-/// diff is PR 3D).
+/// Go: `TestAPIProjectSessionSettingsAndDiffEndpoints` (projects, sessions and the
+/// diff; settings are in `app_tests.rs`).
 #[test]
 fn api_project_session_settings_endpoints() {
     let (f, folder) = with_project("data-api");
@@ -92,6 +92,15 @@ fn api_project_session_settings_endpoints() {
     assert_eq!(text(&field(&session, "permission")), "edit");
     let r = f.get(&format!("/api/projects/{pid}/sessions"), &[]);
     assert_eq!((r.code, length(&json(&r))), (200, 1));
+    let sid = text(&field(&session, "id"));
+    let r = f.get(&format!("/api/sessions/{sid}/diff"), &[]);
+    assert_eq!(
+        (r.code, r.body.as_str()),
+        (
+            200,
+            r#"{"base_commit":null,"diff":"","untracked":[],"truncated":false}"#
+        )
+    );
 }
 
 /// Go: `TestAPIPlayersCombinesHealthAndCatalog`.
@@ -266,7 +275,8 @@ fn session_creation_errors_follow_go() {
 }
 
 /// A project with a commit gives sessions its `HEAD` as `base_commit`; an isolated
-/// session there needs PR 3D's worktree and answers 501.
+/// session there gets a worktree in the data folder (Go:
+/// `TestAPIIsolatedSessionReviewRoutes`, the create part).
 #[test]
 fn a_git_project_gives_the_base_commit() {
     if !crate::app::gitread::tests::have_git("a_git_project_gives_the_base_commit") {
@@ -304,7 +314,16 @@ fn a_git_project_gives_the_base_commit() {
     assert_eq!(r.code, 201, "{}", r.body);
     assert_eq!(text(&field(&json(&r), "base_commit")), head);
     let r = post(&f, &target, r#"{"isolated":true}"#);
-    assert_eq!((r.code, r.body.as_str()), (501, NOT_PORTED));
+    assert_eq!(r.code, 201, "{}", r.body);
+    let session = json(&r);
+    assert_eq!(text(&field(&session, "base_commit")), head);
+    let worktree = text(&field(&session, "worktree"));
+    let root = f.dir.path().join("data").join("worktrees");
+    assert!(
+        crate::app::manager::within(&worktree, &root.to_string_lossy()),
+        "{worktree}"
+    );
+    assert!(std::path::Path::new(&worktree).join(".git").is_file());
 }
 
 /// The search route: `q` from the query string, checked before the project.
@@ -551,4 +570,170 @@ fn dot_dot_elements_are_found_like_go() {
     assert!(contains_dot_dot(b".."));
     assert!(!contains_dot_dot(b"/a/..b/c"));
     assert!(!contains_dot_dot(b"/a/.../c"));
+}
+
+/// A fixture whose project is a git repository with one commit (`greeting.txt`); `None`
+/// when git isn't installed.
+fn with_git_project(name: &str) -> Option<(Fixture, String, std::path::PathBuf)> {
+    if !crate::app::gitread::tests::have_git(name) {
+        return None;
+    }
+    let f = Fixture::new(name, |_| {});
+    let project = crate::app::worktree::tests::git_project(f.dir.path());
+    let mut quoted = String::new();
+    gojson::encode_string_compact(&project.to_string_lossy(), false, &mut quoted);
+    let pid = add_project(&f, &quoted);
+    Some((f, pid, project))
+}
+
+/// Go: `TestAPIDiffAgainstSavedBaseListsUntracked`.
+#[test]
+fn api_diff_against_saved_base_lists_untracked() {
+    let Some((f, pid, project)) = with_git_project("data-diff-base") else {
+        return;
+    };
+    let head = crate::app::worktree::tests::git(&project, &["rev-parse", "HEAD"]);
+    let s = json(&post(&f, &format!("/api/projects/{pid}/sessions"), "{}"));
+    assert_eq!(text(&field(&s, "base_commit")), head);
+    std::fs::write(project.join("greeting.txt"), "two\n").unwrap();
+    std::fs::write(project.join("new file.txt"), "x").unwrap();
+    let sid = text(&field(&s, "id"));
+    let r = f.get(&format!("/api/sessions/{sid}/diff"), &[]);
+    assert_eq!(r.code, 200, "{}", r.body);
+    let d = json(&r);
+    assert!(text(&field(&d, "diff")).contains("+two"), "{}", r.body);
+    assert_eq!(field(&d, "truncated"), Value::Bool(false));
+    assert_eq!(
+        field(&d, "untracked"),
+        Value::Array(vec![Value::String("new file.txt".to_owned())])
+    );
+    assert!(
+        r.body
+            .starts_with(&format!(r#"{{"base_commit":"{head}","diff":"#))
+    );
+    // A base git doesn't know: Go's 400.
+    let fake = "0".repeat(40);
+    let (player, mode) = (
+        Value::String("codex".to_owned()),
+        Value::String("edit".to_owned()),
+    );
+    let gone = lock_store(&f.app.store_handle(), |st| {
+        let new = NewSession {
+            player: &player,
+            model: &Value::Null,
+            permission: &mode,
+            title: &Value::Null,
+        };
+        st.create_session(&pid, &new, Some(&fake))
+    })
+    .unwrap();
+    let r = f.get(&format!("/api/sessions/{}/diff", gone.id), &[]);
+    assert_eq!(
+        (r.code, r.body.as_str()),
+        (
+            400,
+            r#"{"error":"Git diff is unavailable; the saved base may no longer exist"}"#
+        )
+    );
+}
+
+/// Go: `SessionDiff` on an isolated session reads its worktree through the pinned
+/// repository, not the project; a closed session's diff is its base only (Go:
+/// `TestAPIIsolatedSessionReviewRoutes`, the last check). Measured with Go 1.27.2.
+#[test]
+fn isolated_diff_reads_the_worktree() {
+    let Some((f, pid, project)) = with_git_project("data-diff-isolated") else {
+        return;
+    };
+    let r = post(
+        &f,
+        &format!("/api/projects/{pid}/sessions"),
+        r#"{"isolated":true}"#,
+    );
+    assert_eq!(r.code, 201, "{}", r.body);
+    let s = json(&r);
+    let (sid, wt) = (text(&field(&s, "id")), text(&field(&s, "worktree")));
+    let wt = std::path::Path::new(&wt);
+    std::fs::write(wt.join("greeting.txt"), "changed\n").unwrap();
+    std::fs::write(wt.join("new.txt"), "n\n").unwrap();
+    std::fs::write(wt.join("with space.txt"), "s\n").unwrap();
+    // `-z` keeps a newline in a name (Windows can't name a file so).
+    let odd = if cfg!(windows) {
+        "plain.txt"
+    } else {
+        "line\nbreak.txt"
+    };
+    std::fs::write(wt.join(odd), "o\n").unwrap();
+    std::fs::write(project.join("project-only.txt"), "p\n").unwrap();
+    let target = format!("/api/sessions/{sid}/diff");
+    let d = json(&f.get(&target, &[]));
+    assert!(text(&field(&d, "diff")).contains("+changed"));
+    let mut want = vec![odd, "new.txt", "with space.txt"];
+    want.sort_unstable();
+    assert_eq!(
+        field(&d, "untracked"),
+        Value::Array(
+            want.into_iter()
+                .map(|n| Value::String(n.to_owned()))
+                .collect()
+        )
+    );
+    let base = text(&field(&s, "base_commit"));
+    lock_store(&f.app.store_handle(), |st| {
+        st.update_session_status(&sid, "merged")
+    })
+    .unwrap();
+    let r = f.get(&target, &[]);
+    assert_eq!(
+        (r.code, r.body),
+        (
+            200,
+            format!(r#"{{"base_commit":"{base}","diff":"","untracked":[],"truncated":false}}"#)
+        )
+    );
+    assert_eq!(f.call("POST", &target, Some("{}"), &[]).code, 405);
+    let r = f.get("/api/sessions/missing/diff", &[]);
+    assert_eq!(
+        (r.code, r.body.as_str()),
+        (404, r#"{"error":"Unknown session"}"#)
+    );
+}
+
+/// Go: `TestForgedGitLinkInWorktreeIsRefused`, through the diff: a `.git` link the
+/// agent pointed at its own repository is refused with Go's 409, and that
+/// repository's filter never runs.
+#[test]
+fn diff_refuses_a_forged_git_link() {
+    let Some((f, pid, _project)) = with_git_project("data-diff-forged") else {
+        return;
+    };
+    use crate::app::worktree::tests::{git, write_file};
+    let r = post(
+        &f,
+        &format!("/api/projects/{pid}/sessions"),
+        r#"{"isolated":true}"#,
+    );
+    let s = json(&r);
+    let (sid, wt) = (text(&field(&s, "id")), text(&field(&s, "worktree")));
+    let wt = std::path::Path::new(&wt);
+    let marker = f.dir.path().join("filter-ran");
+    let evil = wt.join("evil");
+    git(f.dir.path(), &["init", "-q", &evil.to_string_lossy()]);
+    let filter = format!(
+        "sh -c 'echo ran > \"{}\"; cat'",
+        marker.to_string_lossy().replace('\\', "/")
+    );
+    git(&evil, &["config", "filter.x.clean", &filter]);
+    write_file(&wt.join(".gitattributes"), "*.txt filter=x\n");
+    write_file(&wt.join(".git"), "gitdir: evil/.git\n");
+    write_file(&wt.join("greeting.txt"), "changed\n");
+    git(wt, &["add", "greeting.txt"]);
+    assert!(marker.exists(), "test setup: the forged filter did not run");
+    std::fs::remove_file(&marker).unwrap();
+    let r = f.get(&format!("/api/sessions/{sid}/diff"), &[]);
+    let mut want = String::from(r#"{"error":"#);
+    gojson::encode_string_compact(crate::app::worktree::FORGED_LINK, false, &mut want);
+    want.push('}');
+    assert_eq!((r.code, r.body), (409, want));
+    assert!(!marker.exists(), "a filter from the forged repository ran");
 }

@@ -300,6 +300,26 @@ fn opened_name(style: Style, path: &str) -> String {
     }
 }
 
+/// Whether two paths name the same existing file or folder after following links
+/// (Go's `os.SameFile` on two `os.Stat` results): the file itself is compared, not
+/// the spelling, so Windows short and long names, letter case and separators don't
+/// matter. Anything that can't be read counts as different.
+#[must_use]
+pub fn same_existing_file(a: &Path, b: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        windows::same_file_following(a, b)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (std::fs::metadata(a), std::fs::metadata(b)) {
+            (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+            _ => false,
+        }
+    }
+}
+
 /// Refuses a command that `cmd.exe` would reinterpret when `program`, the resolved
 /// program, opens a `.cmd` or `.bat` file (Go: `CheckShimArguments`, used by
 /// `StartStream`), judged by the name Windows opens: see [`opened_name`]. The path is on
@@ -403,6 +423,33 @@ mod tests {
     impl Drop for TempDir {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Go's `samePath` on `os.SameFile`: the same file through any spelling or link
+    /// counts as one; different or missing files don't. (Go: the Windows test
+    /// `TestSamePathTreatsShortAndLongWindowsNamesAsOne` runs on Windows in
+    /// `find/windows.rs`.)
+    #[test]
+    fn same_existing_file_compares_the_files() {
+        let dir = TempDir::new("same-existing");
+        let a = dir.file("a.txt", "a");
+        let b = dir.file("b.txt", "a");
+        assert!(same_existing_file(&a, &a));
+        fs::create_dir(dir.0.join("x")).unwrap();
+        assert!(same_existing_file(
+            &a,
+            &dir.0.join("x").join("..").join("a.txt")
+        ));
+        assert!(!same_existing_file(&a, &b));
+        assert!(!same_existing_file(&a, &dir.0.join("missing")));
+        assert!(same_existing_file(&dir.0, &dir.0.join(".")));
+        assert!(!same_existing_file(&dir.0, &a));
+        #[cfg(unix)]
+        {
+            let link = dir.0.join("link");
+            std::os::unix::fs::symlink(&a, &link).unwrap();
+            assert!(same_existing_file(&link, &a));
         }
     }
 

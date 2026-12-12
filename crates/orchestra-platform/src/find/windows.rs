@@ -24,12 +24,32 @@ pub(super) fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Whether two paths name the same existing file after following links (Go's
+/// `os.SameFile` on two `os.Stat` results). Anything that can't be read counts as
+/// different.
+pub(super) fn same_file_following(a: &Path, b: &Path) -> bool {
+    match (file_id_with(a, true), file_id_with(b, true)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// The volume serial number and file index of `path`, without following a link.
 fn file_id(path: &Path) -> io::Result<(u32, u32, u32)> {
+    file_id_with(path, false)
+}
+
+/// [`file_id`], following links when `follow` is set.
+fn file_id_with(path: &Path, follow: bool) -> io::Result<(u32, u32, u32)> {
+    let flags = if follow {
+        FILE_FLAG_BACKUP_SEMANTICS
+    } else {
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+    };
     let file: File = OpenOptions::new()
         .access_mode(0)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .custom_flags(flags)
         .open(path)?;
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the file is open for the length of the call, and `info` is a writable
@@ -177,5 +197,38 @@ mod tests {
         assert!(same_file(&a, &a));
         assert!(!same_file(&a, &b));
         assert!(!same_file(&a, &temp.0.join("missing")));
+        assert!(same_file_following(&a, &a));
+        assert!(!same_file_following(&a, &b));
+        assert!(!same_file_following(&a, &temp.0.join("missing")));
+    }
+
+    /// Go: `TestSamePathTreatsShortAndLongWindowsNamesAsOne`. GitHub's Windows runners
+    /// have 8.3 short names in the temp path, while git records the long form in
+    /// worktree links.
+    #[test]
+    fn same_file_following_treats_short_and_long_names_as_one() {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+
+        let temp = TempDir::new("short");
+        let long = temp.0.join("A folder with a long name");
+        std::fs::create_dir(&long).unwrap();
+        let from: Vec<u16> = long.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut buf = [0u16; 1024];
+        // SAFETY: `from` is NUL-terminated and outlives the call, and `buf` is writable
+        // for the length passed.
+        let n = unsafe { GetShortPathNameW(from.as_ptr(), buf.as_mut_ptr(), 1024) } as usize;
+        if n == 0 || n >= buf.len() {
+            eprintln!("skipped: 8.3 short names are disabled on this volume");
+            return;
+        }
+        let short = PathBuf::from(OsString::from_wide(&buf[..n]));
+        if short == long {
+            eprintln!("skipped: no distinct short name on this volume");
+            return;
+        }
+        assert!(same_file_following(&short, &long), "{short:?} {long:?}");
+        assert!(!same_file_following(&long, &temp.0));
     }
 }

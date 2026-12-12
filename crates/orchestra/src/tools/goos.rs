@@ -17,7 +17,7 @@ const BACKUP_SEMANTICS: u32 = 0x0200_0000;
 /// Go's text for a system error: the Windows message, or on Linux and macOS the
 /// system's message with its first letter lowercased, as Go's error tables are made
 /// (`mkerrors.sh`: "Bad" becomes "bad", but "STREAM" stays).
-pub(super) fn go_text(err: &io::Error) -> String {
+pub(crate) fn go_text(err: &io::Error) -> String {
     let text = os_message(err);
     if cfg!(windows) || err.raw_os_error().is_none() {
         return text;

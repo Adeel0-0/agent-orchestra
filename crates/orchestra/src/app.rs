@@ -31,6 +31,7 @@ mod data;
 mod errors;
 mod events;
 mod gitread;
+mod gitrun;
 mod gohttp;
 mod httptime;
 mod hub;
@@ -43,6 +44,7 @@ pub mod server;
 mod test_dir;
 mod turns;
 mod ui;
+mod worktree;
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -354,6 +356,7 @@ impl App {
                     }
                     Route::SessionMessages(sid) => self.messages(&call, sid, body, resp).await,
                     Route::SessionCancel(sid) => self.cancel(&call, sid, body, resp).await,
+                    Route::SessionDiff(sid) => self.diff(sid, resp).await,
                     Route::SessionPermission(sid, rid) => {
                         self.permission(&call, sid, rid, body, resp).await
                     }

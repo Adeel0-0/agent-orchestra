@@ -13,7 +13,7 @@
 
 mod args;
 mod fs;
-mod goos;
+pub(crate) mod goos;
 mod paths;
 mod policy;
 mod realpath;

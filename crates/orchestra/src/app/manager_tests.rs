@@ -258,7 +258,7 @@ impl players::Snapshotter for ControlledPlayer {
 }
 
 /// A player handed out by the fixture's factory.
-struct Shared(Arc<ControlledPlayer>);
+pub(crate) struct Shared(pub(crate) Arc<ControlledPlayer>);
 
 impl Player for Shared {
     fn id(&self) -> &str {
