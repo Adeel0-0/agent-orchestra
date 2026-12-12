@@ -166,6 +166,7 @@ fn git_run_times_out_as_a_conflict() {
         return;
     }
     let dir = TestDir::new("gitrun-timeout");
+    fs::create_dir_all(dir.path()).unwrap();
     let err = git_run(
         &dir.path().to_string_lossy(),
         Duration::ZERO,
@@ -178,6 +179,44 @@ fn git_run_times_out_as_a_conflict() {
             "git status timed out after 0s".to_owned()
         ))
     );
+}
+
+/// Go's `gitRun` checks its context after `cmd.Run`, and `Start` refuses a context
+/// that has already ended: with no time left git never starts, and the result is the
+/// timeout however git would have ended. Measured with Go 1.27.2: three runs in a
+/// missing folder, and `init -q made`, all give `git <subcommand> timed out after 0s`
+/// and nothing is made. (Go also gives the timeout, not `git is not installed`, when
+/// git isn't on PATH; that case needs a changed PATH, which a Rust test can't set.)
+#[test]
+fn no_time_left_is_a_timeout_and_git_never_starts() {
+    if !have_git("no_time_left_is_a_timeout_and_git_never_starts") {
+        return;
+    }
+    let dir = TestDir::new("gitrun-no-time");
+    fs::create_dir_all(dir.path()).unwrap();
+    let missing = dir.path().join("missing");
+    for _ in 0..100 {
+        let err = git_run(&missing.to_string_lossy(), Duration::ZERO, &["status"]).unwrap_err();
+        assert_eq!(
+            err,
+            GitRunError::Api(ApiError::Conflict(
+                "git status timed out after 0s".to_owned()
+            ))
+        );
+    }
+    for _ in 0..20 {
+        let err = git_run(
+            &dir.path().to_string_lossy(),
+            Duration::ZERO,
+            &["init", "-q", "made"],
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            GitRunError::Api(ApiError::Conflict("git init timed out after 0s".to_owned()))
+        );
+        assert!(!dir.path().join("made").exists(), "git started");
+    }
 }
 
 /// Go: `TestGitDiffDrainsLargeOutputAndReportsExplicitCap` (`gitRead`, used by the

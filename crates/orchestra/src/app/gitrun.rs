@@ -171,6 +171,18 @@ pub(crate) fn go_seconds(d: Duration) -> String {
 /// (Windows) or the time ran out, or `git is not installed`; [`GitRunError::Failed`]
 /// when git failed.
 pub(crate) fn git_run(cwd: &str, timeout: Duration, args: &[&str]) -> Result<String, GitRunError> {
+    // Go's `context.WithTimeout` at the start. Go checks the context after `cmd.Run`,
+    // so once this has passed the result is the timeout however git ended, and its
+    // `Start` refuses a context that has already ended, so git never starts.
+    let deadline = Instant::now().checked_add(timeout);
+    let expired = || deadline.is_some_and(|d| Instant::now() >= d);
+    let timed_out = || {
+        GitRunError::Api(ApiError::Conflict(format!(
+            "git {} timed out after {}",
+            first_subcommand(args),
+            go_seconds(timeout)
+        )))
+    };
     let hooks = format!("core.hooksPath={DEV_NULL}");
     let mut argv = vec![
         "-c",
@@ -187,6 +199,9 @@ pub(crate) fn git_run(cwd: &str, timeout: Duration, args: &[&str]) -> Result<Str
     ];
     argv.extend_from_slice(args);
     let Some(git) = find::resolve("git") else {
+        if expired() {
+            return Err(timed_out());
+        }
         return Err(GitRunError::Api(ApiError::Request(
             "git is not installed".to_owned(),
         )));
@@ -195,15 +210,15 @@ pub(crate) fn git_run(cwd: &str, timeout: Duration, args: &[&str]) -> Result<Str
         find::check_shim_command(&git, "git", &argv)
             .map_err(|err| GitRunError::Api(ApiError::Conflict(err.to_string())))?;
     }
-    let ran = run(&git, &argv, timeout)
-        .map_err(|err| GitRunError::Failed(git_error_text(args, "", &err)))?;
-    if ran.timed_out {
-        return Err(GitRunError::Api(ApiError::Conflict(format!(
-            "git {} timed out after {}",
-            first_subcommand(args),
-            go_seconds(timeout)
-        ))));
+    if expired() {
+        return Err(timed_out());
     }
+    let left = deadline.map_or(timeout, |d| d.saturating_duration_since(Instant::now()));
+    let ran = run(&git, &argv, left);
+    if expired() || ran.as_ref().is_ok_and(|ran| ran.timed_out) {
+        return Err(timed_out());
+    }
+    let ran = ran.map_err(|err| GitRunError::Failed(git_error_text(args, "", &err)))?;
     match ran.failure {
         None => Ok(decode_replace(&ran.stdout)),
         Some(reason) => Err(GitRunError::Failed(git_error_text(
