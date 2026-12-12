@@ -15,7 +15,7 @@ const REOPEN_WAIT: Duration = Duration::from_secs(5);
 /// another test was starting a child; the reopen alone failed. A lock the store
 /// really keeps would still fail here after [`REOPEN_WAIT`]. The test of the lock
 /// itself (`second_server_on_same_data_dir_is_refused`) never retries.
-fn open_store(data: &Path) -> Store {
+pub(crate) fn open_store(data: &Path) -> Store {
     let deadline = std::time::Instant::now() + REOPEN_WAIT;
     loop {
         match Store::open(data) {
@@ -87,6 +87,17 @@ impl Fixture {
         )
         .unwrap();
         sid
+    }
+
+    /// Another session like `from`, last updated at time 0.
+    fn copy_session(&mut self, from: &str, sid: &str, worktree: Option<&str>, status: &str) {
+        self.store()
+            .connection()
+            .execute(
+                "INSERT INTO sessions SELECT ?,project_id,player,model,title,?,backend_session_id,?,created,0,permission,base_commit FROM sessions WHERE id=?",
+                params![sid, worktree, status, from],
+            )
+            .unwrap();
     }
 
     fn status(&mut self, sid: &str) -> String {
@@ -298,8 +309,8 @@ fn second_server_on_same_data_dir_is_refused() {
     );
     f.store.take().unwrap().close().unwrap();
     // Closing released the OS lock.
-    Store::open(&f.data).unwrap().close().unwrap();
-    f.store = Some(Store::open(&f.data).unwrap());
+    open_store(&f.data).close().unwrap();
+    f.store = Some(open_store(&f.data));
 }
 
 /// Go: `TestEveryTurnEndingStaysBlockedUntilCleanupIsSaved`, all 4 cases.
@@ -332,8 +343,8 @@ fn every_turn_ending_stays_blocked_until_cleanup_is_saved() {
 }
 
 /// Go: the store part of `TestPendingCleanupNeverReopensAClosedSession` (both cases).
-/// The confirmation step needs the session manager, which isn't ported yet; here
-/// `end_turn` with the same status confirms it, as the manager does.
+/// The confirmation through the session manager is in `app/manager/recovery_tests.rs`;
+/// here `end_turn` with the same status confirms it, as the manager does.
 #[test]
 fn pending_cleanup_never_reopens_a_closed_session() {
     for status in ["merged", "discarded"] {
@@ -376,6 +387,67 @@ fn only_a_clean_end_removes_the_cleanup_record() {
     f.store().end_turn(&sid, "idle", true).unwrap();
     assert!(!f.store().blocked(&sid).unwrap());
     assert!(f.store().begin_cleanup("unknown").is_err());
+}
+
+/// Go: `EndCleanup` removes only this session's record and keeps the status, also when
+/// the status alone still blocks the session.
+#[test]
+fn end_cleanup_removes_the_record_and_keeps_the_status() {
+    let mut f = Fixture::new("end-cleanup");
+    let sid = f.session();
+    f.store().begin_cleanup(&sid).unwrap();
+    f.store().end_cleanup("unknown").unwrap();
+    assert!(f.store().blocked(&sid).unwrap());
+    f.store().end_cleanup(&sid).unwrap();
+    f.store().end_cleanup(&sid).unwrap();
+    assert!(!f.store().blocked(&sid).unwrap());
+    assert_eq!(f.status(&sid), "idle");
+    f.store().end_turn(&sid, "cleanup_failed", false).unwrap();
+    f.store().end_cleanup(&sid).unwrap();
+    assert_eq!(f.status(&sid), "cleanup_failed");
+    assert!(f.store().blocked(&sid).unwrap());
+}
+
+/// Go: `EndCleanup` and `EndTurn` unblock one session, never another one.
+#[test]
+fn ending_one_cleanup_keeps_the_others() {
+    let mut f = Fixture::new("other-cleanup");
+    let sid = f.session();
+    for other in ["second", "third"] {
+        f.copy_session(&sid, other, None, "idle");
+        f.store().begin_cleanup(other).unwrap();
+    }
+    f.store().begin_cleanup(&sid).unwrap();
+    f.store().end_cleanup(&sid).unwrap();
+    assert!(f.store().blocked("second").unwrap());
+    f.store().end_turn("second", "idle", true).unwrap();
+    assert!(!f.store().blocked("second").unwrap());
+    assert!(f.store().blocked("third").unwrap());
+}
+
+/// Go: `CloseSessionsIn` closes the open sessions of one worktree, and never changes a
+/// session that is already merged or discarded.
+#[test]
+fn close_sessions_in_closes_only_open_sessions_of_the_worktree() {
+    let mut f = Fixture::new("close-sessions");
+    let first = f.session();
+    f.copy_session(&first, "open", Some("/wt/a"), "idle");
+    f.copy_session(&first, "failed", Some("/wt/a"), "cleanup_failed");
+    f.copy_session(&first, "merged", Some("/wt/a"), "merged");
+    f.copy_session(&first, "elsewhere", Some("/wt/b"), "idle");
+    f.copy_session(&first, "plain", None, "idle");
+    f.store().close_sessions_in("/wt/a", "discarded").unwrap();
+    for (sid, want, changed) in [
+        ("open", "discarded", true),
+        ("failed", "discarded", true),
+        ("merged", "merged", false),
+        ("elsewhere", "idle", false),
+        ("plain", "idle", false),
+    ] {
+        let session = f.store().session(sid).unwrap();
+        assert_eq!(session.status, want, "{sid}");
+        assert_eq!(session.updated > 0.0, changed, "{sid}");
+    }
 }
 
 /// Go: `Append` records the backend session id only for a non-empty string, and an

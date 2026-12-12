@@ -7,8 +7,9 @@
 //! project with an interrupted turn or a failed cleanup stays blocked until the user
 //! confirms its leftover processes are stopped; the engine's writer lock is claimed,
 //! renewed every 30 s and released around every turn (kept and extended when cleanup
-//! failed). Isolated sessions and their diff are in `manager/isolated.rs`; runs and review
-//! holds arrive in PR 3D.
+//! failed). Isolated sessions and their diff are in `manager/isolated.rs`, the folder
+//! holds of review actions in `manager/hold.rs`, the actions in `manager/review.rs` and
+//! Verify in `manager/verify.rs`; runs arrive in PR 3D-3.
 //!
 //! Everything here blocks: the app calls it through `spawn_blocking`. Each turn runs on
 //! its own threads: a coordinator, the player's send and a heartbeat. They are all
@@ -26,6 +27,7 @@ use std::time::Duration;
 use orchestra_platform::gopath::{self, Style};
 
 use super::errors::ApiError;
+use super::gh::run_gh;
 use super::hub::{Hub, SharedStore, Snapshots};
 use super::{CallbackError, Log};
 use crate::core::bus::LockManager;
@@ -110,6 +112,8 @@ struct State {
     permissions: HashMap<String, HashSet<String>>,
     leases: HashMap<String, Lease>,
     snap_rev: HashMap<String, i64>,
+    /// Folders held by a running review action, by session.
+    holds: HashMap<String, Vec<String>>,
 }
 
 /// The session manager (Go: `Manager`).
@@ -131,6 +135,14 @@ pub(crate) struct Manager {
     state: Mutex<State>,
     /// Starts threads (tests replace it).
     spawn: SpawnFn,
+    /// Background review jobs (Verify).
+    jobs: Arc<Jobs>,
+    /// How long Verify's command may run (Go: `verifyTimeout`).
+    verify_timeout: Duration,
+    /// Runs Verify's command (tests replace it).
+    run_verify: VerifyRunner,
+    /// Runs the GitHub CLI (tests replace it).
+    pr_command: PrCommand,
 }
 
 /// Starts a thread.
@@ -217,6 +229,10 @@ impl Manager {
             start_mu: Mutex::new(()),
             state: Mutex::new(State::default()),
             spawn: spawn_thread,
+            jobs: Arc::default(),
+            verify_timeout: DEFAULT_VERIFY_TIME,
+            run_verify: verify::default_runner(),
+            pr_command: Arc::new(run_gh),
         }
     }
 
@@ -465,6 +481,12 @@ impl Manager {
                 "Another session is running in this project or an overlapping folder",
             ));
         }
+        let mut held = state.holds.values().flatten();
+        if held.any(|path| overlaps(cwd, path)) {
+            return Err(conflict(
+                "A review action (commit, merge, verify...) is running in this folder",
+            ));
+        }
         Ok(())
     }
 
@@ -538,6 +560,9 @@ impl Manager {
             if !blocked {
                 return Ok(());
             }
+            if self.holding(sid) {
+                return Err(conflict(REVIEW_ACTION_RUNNING));
+            }
             if !confirm_stopped {
                 return Err(conflict(
                     "Stop leftover processes, then repeat cancel with confirm_stopped=true",
@@ -573,6 +598,9 @@ impl Manager {
                     "The agent is still stopping. Wait and try again. If it never stops, restart Orchestra, then confirm.",
                 ));
             }
+        }
+        if self.holding(sid) {
+            return Err(conflict(REVIEW_ACTION_RUNNING)); // its cleanup is still to come
         }
         if !with_store(&self.store, |store| store.blocked(sid))? {
             return Ok(()); // not blocked: another confirmation came first
@@ -734,12 +762,20 @@ impl Snapshots for Manager {
 }
 
 mod folders;
+mod hold;
 mod isolated;
+mod jobs;
+mod review;
 mod turn;
+mod verify;
 
 use folders::resolve_loose;
 pub(crate) use folders::{open_runtime_lock, overlaps, within};
+use hold::REVIEW_ACTION_RUNNING;
+use jobs::Jobs;
+use review::PrCommand;
 use turn::TurnJob;
+use verify::{DEFAULT_VERIFY_TIME, VerifyRunner};
 
 #[cfg(test)]
 #[path = "manager_tests.rs"]

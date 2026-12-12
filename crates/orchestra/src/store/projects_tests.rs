@@ -37,7 +37,7 @@ impl Layout {
 
     pub(crate) fn reopen(&mut self) {
         self.store.take().unwrap().close().unwrap();
-        self.store = Some(Store::open(&self.data).unwrap());
+        self.store = Some(crate::store::tests::open_store(&self.data));
     }
 
     /// `AddProject(project)`.

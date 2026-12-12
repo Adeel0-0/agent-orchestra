@@ -47,6 +47,11 @@ pub(crate) fn git_project(dir: &Path) -> PathBuf {
     // process environment (that needs `unsafe`), so the repository turns it off
     // instead; worktrees share this setting.
     git(&project, &["config", "core.autocrlf", "false"]);
+    // Likewise Go's fixture gives the app's own commits and merges an identity in the
+    // environment; here it is the repository's. No signing with the machine's key.
+    git(&project, &["config", "user.name", "Test"]);
+    git(&project, &["config", "user.email", "test@example.com"]);
+    git(&project, &["config", "commit.gpgsign", "false"]);
     write_file(&project.join("greeting.txt"), "hello\n");
     git(&project, &["add", "."]);
     git(&project, &["commit", "-q", "-m", "first"]);
@@ -369,4 +374,16 @@ fn a_worktree_whose_runtime_folder_fails_is_removed() {
     let folder = Path::new(&worktree_root(&l.data)).join("p1");
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
     assert_eq!(git(project, &["branch", "--list", "orchestra/*"]), "");
+}
+
+/// Go's `changedPaths`: Orchestra's own runtime folder is never the user's uncommitted
+/// work, also when an agent deleted the `.gitignore` that hides it. A name that only
+/// starts the same is.
+#[test]
+fn changed_paths_leaves_out_the_runtime_folder() {
+    let answer =
+        "?? .orchestra/writer.lock\0?? .orchestra\0?? .orchestra-notes\0 M src/.orchestra/x\0";
+    let git = |_: Duration, _: &[&str]| Ok(answer.to_owned());
+    let want = vec![".orchestra-notes".to_owned(), "src/.orchestra/x".to_owned()];
+    assert_eq!(changed_paths(&git), Ok(want));
 }

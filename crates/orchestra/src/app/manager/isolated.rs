@@ -123,4 +123,4 @@ fn as_strs(args: &[String]) -> Vec<&str> {
 
 #[cfg(test)]
 #[path = "isolated_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -8,7 +8,7 @@
 //! [`super::worktree::SessionRepo`]).
 
 use std::fmt;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
@@ -214,7 +214,14 @@ pub(crate) fn git_run(cwd: &str, timeout: Duration, args: &[&str]) -> Result<Str
         return Err(timed_out());
     }
     let left = deadline.map_or(timeout, |d| d.saturating_duration_since(Instant::now()));
-    let ran = run(&git, &argv, left);
+    let ran = run(&Launch {
+        program: &git,
+        argv: &argv,
+        cwd: None,
+        env: &[("GIT_TERMINAL_PROMPT", "0"), ("GIT_EDITOR", "true")],
+        stdout_limit: GIT_OUTPUT_LIMIT,
+        timeout: left,
+    });
     if expired() || ran.as_ref().is_ok_and(|ran| ran.timed_out) {
         return Err(timed_out());
     }
@@ -229,38 +236,60 @@ pub(crate) fn git_run(cwd: &str, timeout: Duration, args: &[&str]) -> Result<Str
     }
 }
 
-/// What one run produced.
-struct Ran {
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
-    timed_out: bool,
-    /// Go's `cmd.Run` error text, when it failed.
-    failure: Option<String>,
+/// What to run: a program found on `PATH`, with stdin empty.
+pub(super) struct Launch<'a> {
+    pub(super) program: &'a Path,
+    pub(super) argv: &'a [&'a str],
+    /// The folder to run in; `None` is this process's own.
+    pub(super) cwd: Option<&'a str>,
+    /// Variables added to this process's environment.
+    pub(super) env: &'a [(&'a str, &'a str)],
+    /// How much of stdout is kept (stderr keeps 64 KiB).
+    pub(super) stdout_limit: usize,
+    pub(super) timeout: Duration,
 }
 
-/// Starts `program` and waits for it, `timeout` at most, keeping capped output.
-fn run(program: &Path, argv: &[&str], timeout: Duration) -> Result<Ran, String> {
-    let mut child = Command::new(program)
-        .args(argv)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_EDITOR", "true")
+/// What one run produced.
+pub(super) struct Ran {
+    pub(super) stdout: Vec<u8>,
+    pub(super) stderr: Vec<u8>,
+    pub(super) timed_out: bool,
+    /// Go's `cmd.Run` error text, when it failed.
+    pub(super) failure: Option<String>,
+}
+
+/// Starts the program and waits for it, its timeout at most, keeping capped output.
+/// The error is Go's text for a program that couldn't be started.
+pub(super) fn run(launch: &Launch<'_>) -> Result<Ran, String> {
+    let program = launch.program;
+    let mut command = Command::new(program);
+    if let Some(cwd) = launch.cwd {
+        command.current_dir(cwd);
+    }
+    let mut child = command
+        .args(launch.argv)
+        .envs(launch.env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|err| {
-            let reason = crate::tools::goos::go_text(&err);
+            // A NUL byte never reaches the system: Go's `EINVAL`.
+            let reason = match err.raw_os_error() {
+                None if err.kind() == ErrorKind::InvalidInput => "invalid argument".to_owned(),
+                _ => crate::tools::goos::go_text(&err),
+            };
             format!("fork/exec {}: {reason}", program.display())
         })?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("git has no output pipes".to_owned());
+        return Err("the program has no output pipes".to_owned());
     };
     let (done, finished) = mpsc::channel();
-    let out = keep(Pipe::Out(stdout), GIT_OUTPUT_LIMIT, done.clone());
+    let out = keep(Pipe::Out(stdout), launch.stdout_limit, done.clone());
     let err = keep(Pipe::Err(stderr), STDERR_LIMIT, done);
-    let (status, timed_out) = wait(&mut child, timeout);
+    let (status, timed_out) = wait(&mut child, launch.timeout);
     // Go's Wait fails when output stays open past WaitDelay.
     let deadline = Instant::now() + WAIT_DELAY;
     let mut closed = 0;

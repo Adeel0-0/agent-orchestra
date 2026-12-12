@@ -18,7 +18,7 @@ pub(crate) const MAX_MESSAGE_BYTES: usize = 32 << 20;
 
 /// An id from the path. Go compares the raw bytes with the stored ids, which are UTF-8,
 /// so bytes that aren't UTF-8 match nothing; a replaced text matches nothing either.
-fn path_id(bytes: &[u8]) -> String {
+pub(super) fn path_id(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 

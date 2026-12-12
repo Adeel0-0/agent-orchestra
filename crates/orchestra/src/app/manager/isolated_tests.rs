@@ -15,23 +15,33 @@ use crate::app::manager::{Factory, Manager, lock, with_store, within};
 use crate::app::test_dir::TestDir;
 use crate::app::worktree::tests::{git, git_project, write_file};
 use crate::gojson::Value;
-use crate::players::Player;
+use crate::players::{Map, Player};
 use crate::store::{NewSession, Session, Store};
 
 /// Go's `reviewFixture`: a real git project with a store and a manager whose factory
 /// hands every session its own controlled player.
-struct Review {
-    project: PathBuf,
-    data: PathBuf,
-    store: SharedStore,
-    manager: Arc<Manager>,
-    pid: String,
+pub(in crate::app::manager) struct Review {
+    pub(in crate::app::manager) project: PathBuf,
+    pub(in crate::app::manager) data: PathBuf,
+    pub(in crate::app::manager) store: SharedStore,
+    pub(in crate::app::manager) manager: Arc<Manager>,
+    pub(in crate::app::manager) pid: String,
     players: Arc<Mutex<HashMap<String, Arc<ControlledPlayer>>>>,
-    _dir: TestDir,
+    /// Recorded `gh` argument lists.
+    pub(in crate::app::manager) pr: Arc<Mutex<Vec<Vec<String>>>>,
+    pub(in crate::app::manager) dir: TestDir,
 }
 
 impl Review {
-    fn new(name: &str) -> Option<Self> {
+    pub(in crate::app::manager) fn new(name: &str) -> Option<Self> {
+        Self::with(name, |_| {})
+    }
+
+    /// A fixture whose manager `edit` changed, for example its Verify runner.
+    pub(in crate::app::manager) fn with(
+        name: &str,
+        edit: impl FnOnce(&mut Manager),
+    ) -> Option<Self> {
         if !have_git(name) {
             return None;
         }
@@ -42,8 +52,27 @@ impl Review {
         let path = Value::String(project.to_string_lossy().into_owned());
         let pid = store.add_project(&path).unwrap().id;
         let store: SharedStore = Arc::new(Mutex::new(Some(store)));
-        let players: Arc<Mutex<HashMap<String, Arc<ControlledPlayer>>>> = Arc::default();
-        let handed = Arc::clone(&players);
+        let mut f = Self {
+            project,
+            data,
+            manager: Arc::new(Manager::new(
+                Arc::clone(&store),
+                Arc::new(Hub::new()),
+                None,
+                None,
+            )),
+            store,
+            pid,
+            players: Arc::default(),
+            pr: Arc::default(),
+            dir,
+        };
+        f.manager = f.new_manager(edit);
+        Some(f)
+    }
+
+    fn new_manager(&self, edit: impl FnOnce(&mut Manager)) -> Arc<Manager> {
+        let handed = Arc::clone(&self.players);
         let factory: Factory = Arc::new(move |s: &Session, _cwd: &str| {
             let p = Arc::clone(
                 lock(&handed)
@@ -53,25 +82,79 @@ impl Review {
             let p: Box<dyn Player> = Box::new(Shared(p));
             Ok(p)
         });
-        let manager = Arc::new(Manager::new(
-            Arc::clone(&store),
+        let mut manager = Manager::new(
+            Arc::clone(&self.store),
             Arc::new(Hub::new()),
             Some(factory),
             None,
-        ));
-        Some(Self {
-            project,
-            data,
-            store,
-            manager,
-            pid,
-            players,
-            _dir: dir,
-        })
+        );
+        let pr = Arc::clone(&self.pr);
+        manager.pr_command = Arc::new(move |_cwd, args| {
+            lock(&pr).push(args.iter().map(|&a| a.to_owned()).collect());
+            Ok("https://github.com/example/repo/pull/7\n".to_owned())
+        });
+        edit(&mut manager);
+        Arc::new(manager)
+    }
+
+    /// Go's `restartManager`: reopens the store in `data` and a manager as a new server
+    /// would, with the real Verify runner. The old one can save nothing more.
+    pub(in crate::app::manager) fn restart_in(&mut self, data: PathBuf) {
+        lock(&self.store).take().unwrap().close().unwrap();
+        self.store = Arc::new(Mutex::new(Some(crate::store::tests::open_store(&data))));
+        self.data = data;
+        self.manager = self.new_manager(|_| {});
+    }
+
+    pub(in crate::app::manager) fn restart(&mut self) {
+        self.restart_in(self.data.clone());
+    }
+
+    pub(in crate::app::manager) fn sql(&self, sql: &str) {
+        let store = lock(&self.store);
+        let conn = store.as_ref().unwrap().connection();
+        conn.execute_batch(sql).unwrap();
+    }
+
+    /// A session that works in the project folder itself.
+    pub(in crate::app::manager) fn plain(&self) -> Session {
+        let (player, mode) = (
+            Value::String("codex".to_owned()),
+            Value::String("edit".to_owned()),
+        );
+        let new = NewSession {
+            player: &player,
+            model: &Value::Null,
+            permission: &mode,
+            title: &Value::Null,
+        };
+        with_store(&self.store, |s| s.create_session(&self.pid, &new, None)).unwrap()
+    }
+
+    /// The session's events of one kind, oldest first.
+    pub(in crate::app::manager) fn events(&self, sid: &str, kind: &str) -> Vec<Map> {
+        let records = with_store(&self.store, |s| s.events(sid, 0, 1000)).unwrap();
+        records
+            .iter()
+            .filter(|r| r.kind == kind)
+            .map(|r| {
+                let payload = crate::gojson::decode(r.payload.as_bytes()).unwrap();
+                payload.into_object().unwrap()
+            })
+            .collect()
+    }
+
+    pub(in crate::app::manager) fn blocked(&self, sid: &str) -> bool {
+        with_store(&self.store, |s| s.blocked(sid)).unwrap()
+    }
+
+    pub(in crate::app::manager) fn wait_jobs(&self) {
+        let limit = Duration::from_secs(60);
+        assert!(self.manager.wait_jobs(limit), "Verify is still running");
     }
 
     /// Go's `f.isolated`.
-    fn isolated(&self) -> Session {
+    pub(in crate::app::manager) fn isolated(&self) -> Session {
         let head = git(&self.project, &["rev-parse", "HEAD"]);
         self.create(&Value::String("codex".to_owned()), &head)
             .unwrap()
@@ -92,17 +175,17 @@ impl Review {
         Arc::clone(lock(&self.players).get(sid).unwrap())
     }
 
-    fn start(&self, sid: &str, prompt: &str) -> Result<(), ApiError> {
+    pub(in crate::app::manager) fn start(&self, sid: &str, prompt: &str) -> Result<(), ApiError> {
         self.manager
             .start(sid, &Value::String(prompt.to_owned()), &[])
     }
 
-    fn status(&self, sid: &str) -> String {
+    pub(in crate::app::manager) fn status(&self, sid: &str) -> String {
         with_store(&self.store, |s| s.session(sid)).unwrap().status
     }
 
     /// Go's `f.finishTurn`.
-    fn finish_turn(&self, sid: &str) {
+    pub(in crate::app::manager) fn finish_turn(&self, sid: &str) {
         self.player(sid).proceed.set();
         let until = Instant::now() + Duration::from_secs(5);
         while self.status(sid) != "idle" {
@@ -119,17 +202,18 @@ impl Review {
 impl Drop for Review {
     fn drop(&mut self) {
         self.manager.close();
+        self.manager.wait_jobs(Duration::from_secs(60));
         if let Some(store) = lock(&self.store).take() {
             let _ = store.close();
         }
     }
 }
 
-fn read(path: &Path) -> String {
+pub(in crate::app::manager) fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap()
 }
 
-fn worktree(s: &Session) -> PathBuf {
+pub(in crate::app::manager) fn worktree(s: &Session) -> PathBuf {
     PathBuf::from(s.worktree.clone().unwrap())
 }
 

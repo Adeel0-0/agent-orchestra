@@ -639,7 +639,7 @@ fn new_rejects_bad_port_and_token() {
             "Launch token must contain at least 24 ASCII characters",
         ),
     ] {
-        let store = Store::open(&root.join("data")).unwrap();
+        let store = crate::store::tests::open_store(&root.join("data"));
         let err = App::new(AppConfig {
             store,
             port,
@@ -656,7 +656,7 @@ fn new_rejects_bad_port_and_token() {
         .map(|e| e.to_string());
         assert_eq!(err.as_deref(), Some(want));
     }
-    let store = Store::open(&root.join("data")).unwrap();
+    let store = crate::store::tests::open_store(&root.join("data"));
     let app = App::new(AppConfig {
         store,
         port: TEST_PORT,

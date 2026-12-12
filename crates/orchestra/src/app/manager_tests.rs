@@ -50,7 +50,7 @@ impl Gate {
     }
 
     /// Waits up to 30 s: for a gate the test sets only after a slow step.
-    fn wait_long(&self) {
+    pub(crate) fn wait_long(&self) {
         let until = Instant::now() + Duration::from_secs(30);
         while !self.is_set() {
             assert!(Instant::now() < until, "timed out waiting for gate");
@@ -67,6 +67,9 @@ impl Gate {
     }
 }
 
+#[path = "manager/recovery_tests.rs"]
+mod recovery;
+
 type CustomSend =
     Box<dyn Fn(&Context, &str, players::Emit<'_>) -> Result<(), SendError> + Send + Sync>;
 
@@ -79,6 +82,8 @@ pub(crate) struct ControlledPlayer {
     pub(crate) permission: Mutex<bool>,
     inner: Mutex<Inner>,
     send: Mutex<Option<CustomSend>>,
+    /// Go's `onCleanup`: runs at the start of a cleanup.
+    on_cleanup: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     /// Go's `seeingPlayer`: accepts images and records them.
     pub(crate) seeing: bool,
     pub(crate) got: Mutex<Vec<Image>>,
@@ -101,6 +106,7 @@ impl ControlledPlayer {
             permission: Mutex::new(false),
             inner: Mutex::new(Inner::default()),
             send: Mutex::new(None),
+            on_cleanup: Mutex::new(None),
             seeing: false,
             got: Mutex::new(Vec::new()),
         })
@@ -114,6 +120,10 @@ impl ControlledPlayer {
 
     pub(crate) fn set_send(&self, f: CustomSend) {
         *lock(&self.send) = Some(f);
+    }
+
+    fn set_on_cleanup(&self, f: Box<dyn Fn() + Send + Sync>) {
+        *lock(&self.on_cleanup) = Some(f);
     }
 
     pub(crate) fn set_cleanup_err(&self, err: &str) {
@@ -198,6 +208,9 @@ impl Player for ControlledPlayer {
     }
 
     fn cleanup(&self) -> Result<(), CleanupError> {
+        if let Some(hook) = &*lock(&self.on_cleanup) {
+            hook();
+        }
         match &lock(&self.inner).cleanup_err {
             Some(err) => Err(CleanupError::Start(err.clone())),
             None => Ok(()),
@@ -789,7 +802,7 @@ fn session_interrupted_restart_requires_stopped_process_confirmation() {
     f.manager.close();
     let store = lock(&f.store).take().unwrap();
     store.close().unwrap();
-    *lock(&f.store) = Some(Store::open(&f.data).unwrap());
+    *lock(&f.store) = Some(crate::store::tests::open_store(&f.data));
     f.new_manager();
     assert!(is_conflict(
         &f.start_err(&f.sid, &s("resume without inspection"))
@@ -876,9 +889,9 @@ fn session_cancel_is_bounded_when_the_agent_never_returns() {
     assert!(is_conflict(&f.start_err(&f.sid, &s("unsafe retry"))));
 }
 
-/// Rust only: a send that never returns after a cancel is stuck; its cleanup isn't
-/// asked for, the session is blocked, and confirming waits until it returns (Go's
-/// `ErrSendStuck` path).
+/// Go: `TestConfirmIsRefusedWhileAStuckAgentIsStillRunning`. A send that never returns
+/// after a cancel is stuck; its cleanup isn't asked for, the session is blocked, and
+/// confirming waits until it returns (Go's `ErrSendStuck` path).
 #[test]
 fn a_stuck_send_blocks_the_session_until_it_returns() {
     let f = Fixture::with("stuck", |m| {
@@ -898,6 +911,7 @@ fn a_stuck_send_blocks_the_session_until_it_returns() {
         err.to_string().starts_with("The agent is still stopping"),
         "{err}"
     );
+    assert!(is_conflict(&f.start_err(&f.sid, &s("beside the agent"))));
     release.set();
     eventually("the stuck send to return", || {
         f.manager.cancel(&f.sid, true).is_ok()
