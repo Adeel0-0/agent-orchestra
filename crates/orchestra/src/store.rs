@@ -24,6 +24,7 @@ use crate::gojson::{self, UnsupportedNumber, Value};
 mod attachments;
 mod folder;
 mod projects;
+mod runs;
 mod search;
 mod settings;
 pub use attachments::Attachment;
@@ -34,9 +35,13 @@ pub(crate) use folder::{normcase, resolve_strict};
 pub(crate) use projects::ProjectFolder;
 pub(crate) use projects::py_strip;
 pub use projects::{NewSession, Project};
-#[cfg(test)]
-pub(crate) use search::matching_started;
+pub use runs::{
+    RUN_CANCELLED, RUN_DONE, RUN_FAILED, RUN_INTERRUPTED, RUN_KEEPING, RUN_KEPT, RUN_RUNNING, Run,
+    RunMember, RunRound, RunState, VerifyOutcome,
+};
 pub use search::{CancelOnDrop, SearchHit, SearchResult, SearchStop};
+#[cfg(test)]
+pub(crate) use search::{SEARCH_TIMEOUT, matching_started};
 pub(crate) use search::{check_query, fold_key, search_in};
 pub use settings::{DEFAULT_PLAYERS, PERMISSION_MODES, Settings};
 
@@ -382,22 +387,6 @@ impl Store {
             }
             self.repair(&id)?;
         }
-        Ok(())
-    }
-
-    /// Go's `interruptRuns`: runs that were running when the server stopped.
-    fn interrupt_runs(&mut self) -> Result<(), StoreError> {
-        let tx = self.conn.transaction()?;
-        tx.execute(
-            "UPDATE runs SET status=?,updated=? WHERE status=?",
-            params!["interrupted", now(), "running"],
-        )?;
-        // A Keep cut short by a restart: the race finished, so it can be kept again.
-        tx.execute(
-            "UPDATE runs SET status=?,updated=? WHERE status=?",
-            params!["done", now(), "keeping"],
-        )?;
-        tx.commit()?;
         Ok(())
     }
 

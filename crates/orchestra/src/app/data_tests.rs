@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use super::super::tests::{Fixture, Reply};
 use super::*;
+use crate::gojson;
 use crate::gojson::{Value, decode};
 
 fn json(r: &Reply) -> Value {
@@ -382,13 +383,17 @@ fn search_route_answers_like_go() {
 /// match must not hold up other API calls, and stops at the 3 s deadline.
 #[test]
 fn a_long_search_does_not_block_other_calls() {
+    use std::time::{Duration, Instant};
+    const PATIENCE: Duration = Duration::from_secs(60);
+
     let (f, folder) = with_project("data-search-slow");
     let pid = add_project(&f, &folder);
     let r = post(&f, &format!("/api/projects/{pid}/sessions"), "{}");
     let sid = text(&field(&json(&r), "id"));
+    let q = "needle of the long search";
     let ev: std::collections::BTreeMap<String, Value> = [
         ("type".to_owned(), Value::String("text.delta".to_owned())),
-        ("text".to_owned(), Value::String("a".repeat(8 << 20))),
+        ("text".to_owned(), Value::String(format!("a {q}"))),
     ]
     .into();
     f.rt.block_on(
@@ -397,19 +402,17 @@ fn a_long_search_does_not_block_other_calls() {
     )
     .unwrap();
     let f = Arc::new(f);
-    let q = format!("{}b", "a".repeat(199));
-    let target = format!("/api/projects/{pid}/search?q={q}");
-    // Told when the search has read the event (under the store lock) and starts
-    // matching it (without the lock); no fixed sleep, so a slow machine can't fail it.
-    let matching = crate::store::matching_started::watch(&q);
-    let started = std::time::Instant::now();
+    let target = format!("/api/projects/{pid}/search?q={}", q.replace(' ', "+"));
+    // The match is as long as this test wants, so no machine is too slow or too fast.
+    let matching = crate::store::matching_started::watch(q);
     let searching = {
         let f = Arc::clone(&f);
-        std::thread::spawn(move || (f.get(&target, &[]), started.elapsed()))
+        std::thread::spawn(move || f.get(&target, &[]))
     };
-    matching
-        .recv_timeout(std::time::Duration::from_secs(60))
+    let held = matching
+        .recv_timeout(PATIENCE)
         .expect("the search never started matching");
+    let since = Instant::now();
     let (tx, rx) = std::sync::mpsc::channel();
     {
         let f = Arc::clone(&f);
@@ -418,20 +421,18 @@ fn a_long_search_does_not_block_other_calls() {
             let _ = tx.send(r.code);
         });
     }
-    // The match itself runs until the 3 s deadline (in a debug build); the other call
-    // must answer while it does.
-    let code = rx.recv_timeout(std::time::Duration::from_millis(1000));
+    // The search is still matching here: a call that needed it to end would never answer.
+    let code = rx.recv_timeout(PATIENCE);
     assert_eq!(code, Ok(200), "GET /api/projects waited for the search");
-    let (r, took) = searching.join().unwrap();
-    assert_eq!(r.code, 200, "{}", r.body);
-    // Partial only if the match outlasted the 3 s deadline, which depends on the
-    // machine; the store test checks the deadline itself.
-    assert!(
-        r.body == r#"{"hits":[],"partial":true}"# || r.body == r#"{"hits":[],"partial":false}"#,
-        "{}",
-        r.body
+    // Past the search's deadline, the match gives up, though its text does match.
+    let deadline = crate::store::SEARCH_TIMEOUT + Duration::from_millis(100);
+    std::thread::sleep(deadline.saturating_sub(since.elapsed()));
+    drop(held);
+    let r = searching.join().unwrap();
+    assert_eq!(
+        (r.code, r.body.as_str()),
+        (200, r#"{"hits":[],"partial":true}"#)
     );
-    assert!(took < std::time::Duration::from_secs(6), "took {took:?}");
 }
 
 /// Review M2: Go resolves a new project's folder before it takes the database, so a

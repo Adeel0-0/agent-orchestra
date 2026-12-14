@@ -293,7 +293,8 @@ impl Served {
 /// Sends `req` and reads the answer's head; the connection stays open.
 fn handshake(port: u16, req: &str) -> (String, Ws) {
     let mut conn = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    conn.set_read_timeout(Some(Duration::from_secs(15)))
+    // Only so that a hang fails: a busy machine may need long to replay a big journal.
+    conn.set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
     conn.write_all(req.as_bytes()).unwrap();
     let mut r = BufReader::new(conn);

@@ -337,6 +337,17 @@ by name, or fails when `CI` is set. `TestReviewTestsCatchBrokenTools` makes sure
 catches 9 broken Go tools, such as a merge over uncommitted work, a failed merge that
 isn't aborted, and Verify reading the worktree's own command.
 
+`TestAppRunsMatch` (`app_runs_test.go`, PR 3D-3) covers races and relays: every refused
+request, relays with several rounds, fallbacks, failures, agent settings in the folder
+and very long tasks, diffs and reviews, and races that are kept, refused, cancelled and
+cut short by a shutdown. An agent's model is its script (see `scriptedPlayer` in
+`apptool`). After each run it compares the run and the journals of its sessions, which
+hold the prompts the relay wrote, and at the end the project's files, branches and
+`.orchestra/events.jsonl` and the stored rows of the `runs` table.
+`TestRunTestsCatchBrokenTools` makes sure it catches 15 broken Go tools, such as a
+missing verdict that approves, a reviewer that waits for the user, entrants that run one
+after another, and a fallback started beside agent settings.
+
 ```powershell
 cargo build -p orchestra --example app_tool --locked
 $env:PARITY_CANDIDATE_APP = (Resolve-Path target\debug\examples\app_tool.exe).Path

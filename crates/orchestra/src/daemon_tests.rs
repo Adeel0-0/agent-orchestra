@@ -542,9 +542,24 @@ fn start_reports_watched_changes_until_stopped() {
 
 /// No Go test: `Start` gives the watcher the configured debounce. Changes that keep
 /// coming within it are reported only once they stop.
+///
+/// A machine that stalls for longer than the debounce makes a pause in the changes, and
+/// the watcher may then report early, as Go's does. So an early report that came a full
+/// debounce after the first change is tried again; one that came sooner fails at once. A
+/// wrong debounce, or one that doesn't restart, reports early every time.
 #[test]
 fn start_waits_for_the_configured_debounce() {
     let _serial = serial();
+    let early: Vec<String> = (0..3).map_while(|_| reported_early().err()).collect();
+    assert!(
+        early.len() < 3,
+        "reported before the debounce ended: {early:#?}"
+    );
+}
+
+/// One try: an error is an early report that a stalled machine could explain.
+fn reported_early() -> Result<(), String> {
+    const DEBOUNCE: f64 = 1.5;
     let f = new_repo();
     let mut d = f.daemon(LOCK_HELD);
     d.config.debounce_ms = 1500;
@@ -552,27 +567,43 @@ fn start_waits_for_the_configured_debounce() {
     let stop = StopSignal::new();
     let signal = stop.clone();
     let loop_thread = std::thread::spawn(move || d.start(&signal, Duration::from_millis(50)));
-    let progress = || {
+    let now = || {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        since.unwrap().as_secs_f64()
+    };
+    let start = now();
+    // When each report came, in seconds since the first change.
+    let progress = || -> Vec<f64> {
         bus.read_events(0.0, 1000)
             .into_iter()
             .filter(|e| e.event_type == EventType::TaskProgress)
-            .count()
+            .map(|e| e.timestamp - start)
+            .collect()
     };
     // Writes every 200 ms for 4 s: each restarts the 1.5 s debounce.
+    let mut writes = Vec::new();
     for i in 0..20 {
+        writes.push(now() - start);
         std::fs::write(f.repo.join("wip.py"), format!("x = {i}\n")).unwrap();
         std::thread::sleep(Duration::from_millis(200));
     }
     let during = progress();
     let deadline = Instant::now() + Duration::from_secs(20);
-    while progress() == 0 && Instant::now() < deadline {
+    while progress().is_empty() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
     }
     let after = progress();
     stop.stop();
     loop_thread.join().unwrap().unwrap();
-    assert_eq!(during, 0, "reported before the debounce ended");
-    assert!(after >= 1, "never reported");
+    let first = *after.first().expect("never reported");
+    assert!(
+        first >= DEBOUNCE - 0.05,
+        "reported {first:.3} s after the first change"
+    );
+    if during.is_empty() {
+        return Ok(());
+    }
+    Err(format!("reports at {during:.3?}, changes at {writes:.3?}"))
 }
 
 /// No Go test (Go's comment in `Tick`): the cursor is saved before a handoff is

@@ -5,7 +5,7 @@
 //! `GET /api/sessions/<sid>/attachments/<name>`.
 //!
 //! An isolated session (`"isolated": true` on a project with a commit) needs the
-//! session manager's worktree (PR 3D) and answers 501 until then.
+//! session manager's worktree (`manager/isolated.rs`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -20,7 +20,7 @@ use super::{
     write_json,
 };
 use crate::gobytes::trim_space;
-use crate::gojson::{self, Value};
+use crate::gojson::{Fields, Value};
 use crate::store::{
     MAX_IMAGE_BYTES, NewSession, Project, ProjectFolder, SearchResult, SearchStop, Session,
     StoreError, check_query, py_strip, search_in,
@@ -63,72 +63,9 @@ fn option_text(text: Option<&String>) -> Value {
     text.map_or(Value::Null, |t| Value::String(t.clone()))
 }
 
-fn encode_error(err: impl std::fmt::Display) -> ApiError {
-    ApiError::Internal(err.to_string())
-}
-
-/// Go's `json.Marshal` of a struct field list, without HTML escaping (`writeJSON`).
-struct Fields(String);
-
-impl Fields {
-    fn new() -> Self {
-        Self(String::from("{"))
-    }
-
-    fn key(&mut self, key: &str) {
-        if self.0.len() > 1 {
-            self.0.push(',');
-        }
-        gojson::encode_string_compact(key, false, &mut self.0);
-        self.0.push(':');
-    }
-
-    fn text(&mut self, key: &str, value: &str) {
-        self.key(key);
-        gojson::encode_string_compact(value, false, &mut self.0);
-    }
-
-    fn optional(&mut self, key: &str, value: Option<&str>) {
-        match value {
-            Some(value) => self.text(key, value),
-            None => {
-                self.key(key);
-                self.0.push_str("null");
-            }
-        }
-    }
-
-    fn number(&mut self, key: &str, value: f64) -> Result<(), ApiError> {
-        self.key(key);
-        gojson::encode_number(value, &mut self.0).map_err(encode_error)
-    }
-
-    fn texts(&mut self, key: &str, values: &[String]) {
-        self.key(key);
-        self.0.push('[');
-        for (i, value) in values.iter().enumerate() {
-            if i > 0 {
-                self.0.push(',');
-            }
-            gojson::encode_string_compact(value, false, &mut self.0);
-        }
-        self.0.push(']');
-    }
-
-    fn boolean(&mut self, key: &str, value: bool) {
-        self.key(key);
-        self.0.push_str(if value { "true" } else { "false" });
-    }
-
-    fn finish(mut self) -> String {
-        self.0.push('}');
-        self.0
-    }
-}
-
 /// Go's JSON for a `Project`.
 fn project_json(p: &Project) -> Result<String, ApiError> {
-    let mut f = Fields::new();
+    let mut f = Fields::new(false);
     f.text("id", &p.id);
     f.text("path", &p.path);
     f.text("name", &p.name);
@@ -138,7 +75,7 @@ fn project_json(p: &Project) -> Result<String, ApiError> {
 
 /// Go's JSON for a `Session`.
 fn session_json(s: &Session) -> Result<String, ApiError> {
-    let mut f = Fields::new();
+    let mut f = Fields::new(false);
     f.text("id", &s.id);
     f.text("project_id", &s.project_id);
     f.text("player", &s.player);
@@ -160,7 +97,7 @@ fn search_json(res: &SearchResult) -> String {
         .hits
         .iter()
         .map(|hit| {
-            let mut f = Fields::new();
+            let mut f = Fields::new(false);
             f.text("session_id", &hit.session_id);
             f.text("title", &hit.title);
             f.text("where", hit.place);
@@ -176,7 +113,7 @@ fn search_json(res: &SearchResult) -> String {
 }
 
 /// A JSON array of encoded items.
-fn json_list<T>(
+pub(super) fn json_list<T>(
     items: &[T],
     encode: fn(&T) -> Result<String, ApiError>,
 ) -> Result<String, ApiError> {
@@ -349,7 +286,7 @@ impl App {
         let sid = String::from_utf8_lossy(sid).into_owned();
         let manager = Arc::clone(&self.inner.manager);
         let d = blocking(move || manager.session_diff(&sid)).await??;
-        let mut f = Fields::new();
+        let mut f = Fields::new(false);
         f.optional(
             "base_commit",
             Some(d.base.as_str()).filter(|b| !b.is_empty()),
