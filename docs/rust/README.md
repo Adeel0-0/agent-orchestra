@@ -175,8 +175,10 @@ endpoints that need no sessions, runs or players: `/api/capabilities`, `/api/set
 and Go's header and idle timeouts; an upgraded WebSocket has no read deadline.
 `app/events.rs` and `app/hub.rs` (PR 3B) serve `/api/sessions/<sid>/events`: Go's
 handshake answers, journal replay after `?after=`, live records from a bounded queue of
-128, and close 1013 for a slow subscriber and at shutdown. The other routes answer 501
-until PRs 3C–3D (see `PORTING.md`). The store stays blocking: handlers call it through `spawn_blocking`, and
+128, and close 1013 for a slow subscriber and at shutdown. `app/data.rs`, `app/turns.rs`,
+`app/review.rs` and `app/runs.rs` have the other routes, and `app/manager.rs` the session
+manager behind them (turns, isolated sessions, review actions, races and relays). Every
+route Go serves is ported. The store stays blocking: handlers call it through `spawn_blocking`, and
 no lock is held across `.await`.
 
 The comparison suite runs a Go and a Rust **app tool** (`tests/parity/apptool` and the

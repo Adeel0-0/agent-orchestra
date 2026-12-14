@@ -31,8 +31,9 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead as _, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use orchestra::app::server::{reserve_listener, start};
@@ -41,7 +42,7 @@ use orchestra::gojson::{self, Value};
 use orchestra::players::{
     self, CleanupError, Context, Emit, Event, PermissionError, Player, SendError,
 };
-use orchestra::store::Store;
+use orchestra::store::{Session, Store};
 
 /// How many bootstrap nonces the tool prints.
 const NONCES: usize = 4;
@@ -106,8 +107,9 @@ fn run(
         web: ui.then(Web::embedded),
         log: None,
         factory: if agents {
-            Some(Arc::new(|_: &_, _: &str| {
-                Ok(Box::new(Scripted::default()) as Box<dyn Player>)
+            let turns = Turns::default();
+            Some(Arc::new(move |s: &Session, cwd: &str| {
+                Ok(Box::new(Scripted::new(s, cwd, &turns)) as Box<dyn Player>)
             }))
         } else {
             None
@@ -232,12 +234,21 @@ fn flood(app: &App, rest: &str) -> String {
     format!("flooded {last}")
 }
 
+/// Counts each session's scripted turns: every turn gets a new player.
+type Turns = Arc<Mutex<BTreeMap<String, usize>>>;
+
 /// The made-up agent of "agents" mode (Go's `scriptedPlayer` in `tests/parity/apptool`).
 /// It reads the prompt's first word: `echo <text>`, `ask`, `wait`, `fail` or `silent`;
-/// anything else just completes. It starts no processes.
-#[derive(Default)]
+/// anything else just completes. It starts no processes. In a run the session's model
+/// is the script instead; its steps are listed at Go's `scriptedPlayer`.
 struct Scripted {
     pending: Mutex<Option<Pending>>,
+    /// The turns of the session's script.
+    script: Option<Vec<String>>,
+    cwd: PathBuf,
+    session: String,
+    turns: Turns,
+    stuck: AtomicBool,
 }
 
 /// The waiting "ask": its answer, and a context woken when the answer arrives.
@@ -257,6 +268,121 @@ fn text(s: &str) -> Value {
     Value::String(s.to_owned())
 }
 
+fn cut(s: &str) -> (&str, &str) {
+    s.split_once(' ').unwrap_or((s, ""))
+}
+
+impl Scripted {
+    fn new(session: &Session, cwd: &str, turns: &Turns) -> Self {
+        let script = session
+            .model
+            .as_deref()
+            .and_then(|m| m.strip_prefix("script "));
+        Self {
+            pending: Mutex::default(),
+            script: script.map(|s| s.split('|').map(str::to_owned).collect()),
+            cwd: PathBuf::from(cwd),
+            session: session.id.clone(),
+            turns: Arc::clone(turns),
+            stuck: AtomicBool::new(false),
+        }
+    }
+
+    /// Asks for a permission and waits for the answer or a cancel.
+    fn ask(&self, ctx: &Context, emit: Emit<'_>) -> Result<(), SendError> {
+        let answer = Arc::new(Mutex::new(None));
+        let wake = ctx.child();
+        *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(Pending {
+            answer: Arc::clone(&answer),
+            wake: wake.clone(),
+        });
+        let input = BTreeMap::from([("path".to_owned(), text("a.txt"))]);
+        emit(event(
+            players::PERMISSION_REQUESTED,
+            [
+                ("request_id", text("req-1")),
+                ("tool", text("write_file")),
+                ("input", Value::Object(input)),
+                ("reason", text("scripted")),
+            ],
+        ));
+        wake.wait();
+        let answered = *answer.lock().unwrap_or_else(PoisonError::into_inner);
+        let allow = answered.ok_or(SendError::Cancelled)?;
+        emit(event(
+            players::TEXT_DELTA,
+            [("text", text(if allow { "allowed" } else { "denied" }))],
+        ));
+        Ok(())
+    }
+
+    /// Runs the script's next turn.
+    fn follow(&self, script: &[String], ctx: &Context, emit: Emit<'_>) -> Result<(), SendError> {
+        let turn = {
+            let mut turns = self.turns.lock().unwrap_or_else(PoisonError::into_inner);
+            let next = turns.entry(self.session.clone()).or_insert(0);
+            *next += 1;
+            *next - 1
+        };
+        for step in script[turn.min(script.len() - 1)].split(';') {
+            let (word, rest) = cut(step);
+            let (first, second) = cut(rest);
+            let count: usize = first.parse().unwrap_or(0);
+            let mut say = |s: &str| {
+                let said = text(&s.replace('~', "\n"));
+                emit(event(players::TEXT_DELTA, [("text", said)]));
+            };
+            match word {
+                "say" => say(rest),
+                "flood" => (0..count).for_each(|_| say(second)),
+                "write" => self.write(first, &format!("{second}\n"))?,
+                "files" => {
+                    for i in 0..count {
+                        self.write(&format!("many/file-{i:04}.txt"), "")?;
+                    }
+                }
+                "big" => {
+                    let lines: String = (0..count).map(|i| format!("line {i}\n")).collect();
+                    self.write("greeting.txt", &lines)?;
+                }
+                "ask" => self.ask(ctx, &mut *emit)?,
+                "quota" | "error" => {
+                    let kind = if word == "quota" { "quota" } else { "other" };
+                    emit(event(
+                        players::ERROR,
+                        [
+                            ("message", text(&format!("scripted {word}"))),
+                            ("kind", text(kind)),
+                            ("retryable", Value::Bool(false)),
+                        ],
+                    ));
+                    let stop = [("stop_reason", text("error"))];
+                    emit(event(players::TURN_COMPLETED, stop));
+                    return Ok(());
+                }
+                "fail" => return Err(SendError::Failed("scripted failure".to_owned())),
+                "wait" => {
+                    ctx.wait();
+                    return Err(SendError::Cancelled);
+                }
+                "stuck" => self.stuck.store(true, Ordering::SeqCst),
+                _ => {}
+            }
+        }
+        let stop = [("stop_reason", text("end_turn"))];
+        emit(event(players::TURN_COMPLETED, stop));
+        Ok(())
+    }
+
+    fn write(&self, name: &str, text: &str) -> Result<(), SendError> {
+        let path = self.cwd.join(name);
+        path.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&path, text))
+            .map_err(|err| SendError::Failed(err.to_string()))
+    }
+}
+
 impl Player for Scripted {
     fn id(&self) -> &str {
         "scripted"
@@ -267,36 +393,13 @@ impl Player for Scripted {
     }
 
     fn send(&self, ctx: &Context, prompt: &str, emit: Emit<'_>) -> Result<(), SendError> {
+        if let Some(script) = &self.script {
+            return self.follow(script, ctx, emit);
+        }
         let (word, rest) = prompt.split_once(' ').unwrap_or((prompt, ""));
         match word {
             "echo" => emit(event(players::TEXT_DELTA, [("text", text(rest))])),
-            "ask" => {
-                let answer = Arc::new(Mutex::new(None));
-                let wake = ctx.child();
-                *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(Pending {
-                    answer: Arc::clone(&answer),
-                    wake: wake.clone(),
-                });
-                let input = BTreeMap::from([("path".to_owned(), text("a.txt"))]);
-                emit(event(
-                    players::PERMISSION_REQUESTED,
-                    [
-                        ("request_id", text("req-1")),
-                        ("tool", text("write_file")),
-                        ("input", Value::Object(input)),
-                        ("reason", text("scripted")),
-                    ],
-                ));
-                wake.wait();
-                let answered = *answer.lock().unwrap_or_else(PoisonError::into_inner);
-                match answered {
-                    Some(allow) => emit(event(
-                        players::TEXT_DELTA,
-                        [("text", text(if allow { "allowed" } else { "denied" }))],
-                    )),
-                    None => return Err(SendError::Cancelled),
-                }
-            }
+            "ask" => self.ask(ctx, emit)?,
             "wait" => {
                 ctx.wait();
                 return Err(SendError::Cancelled);
@@ -333,6 +436,11 @@ impl Player for Scripted {
     }
 
     fn cleanup(&self) -> Result<(), CleanupError> {
+        if self.stuck.load(Ordering::SeqCst) {
+            return Err(CleanupError::Start(
+                "scripted process still running".to_owned(),
+            ));
+        }
         Ok(())
     }
 }

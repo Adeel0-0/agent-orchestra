@@ -420,19 +420,25 @@ func reviewSteps() []reviewStep {
 	return steps
 }
 
-func TestAppReviewMatches(t *testing.T) {
+// needGit skips the test without git, and makes the test's git and both tools' git
+// ignore the user's and the system's settings.
+func needGit(t *testing.T) {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		if os.Getenv("CI") != "" {
 			t.Fatal("git is not on PATH")
 		}
 		t.Skip("git is not on PATH")
 	}
-	refTool, candTool := appTools(t)
-	// The test's git and both tools' git ignore the user's and the system's settings.
 	config := filepath.Join(t.TempDir(), "gitconfig")
 	must(t, os.WriteFile(config, nil, 0o600))
 	t.Setenv("GIT_CONFIG_GLOBAL", config)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+}
+
+func TestAppReviewMatches(t *testing.T) {
+	needGit(t)
+	refTool, candTool := appTools(t)
 	fakeGH(t)
 	since := float64(time.Now().UnixNano()) / 1e9
 	ref, cand := startReview(t, refTool, since), startReview(t, candTool, since)
@@ -513,12 +519,26 @@ var brokenReviewTools = []broken{
 // The review test must notice a candidate tool with each of these mistakes (see
 // TestTurnTestsCatchBrokenTools).
 func TestReviewTestsCatchBrokenTools(t *testing.T) {
+	catchBrokenApps(t, "TestAppReviewMatches", "app_review_test.go", brokenReviewTools)
+}
+
+// catchBrokenApps runs the comparison test named test, which is in file, with each
+// broken app tool as the candidate, and fails for one it doesn't notice. The broken
+// tools run at the same time (as many as `go test -parallel` allows): each test run has
+// its own folders and ports, and CI's time for this package is limited.
+func catchBrokenApps(t *testing.T, test, file string, tools []broken) {
+	t.Helper()
 	skipWithoutOwnBuild(t)
 	if os.Getenv(candidateAppEnv) != "" {
 		t.Skip("broken app tools come from this checkout, so they are only compared with its own")
 	}
+	// This test program itself: `go test` would link it again for every tool.
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	run := func(candidate string) ([]byte, error) {
-		cmd := exec.Command("go", "test", "-count=1", "-run", "^TestAppReviewMatches$", ".")
+		cmd := exec.Command(self, "-test.count=1", "-test.timeout=10m", "-test.run", "^"+test+"$")
 		cmd.Env = append(os.Environ(), candidateAppEnv+"="+candidate, stopAtFirstEnv+"=1")
 		return cmd.CombinedOutput()
 	}
@@ -527,17 +547,18 @@ func TestReviewTestsCatchBrokenTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out, err := run(good); err != nil {
-		t.Fatalf("the review test fails even with an unbroken tool: %v%s", err, out)
+		t.Fatalf("%s fails even with an unbroken tool: %v%s", test, err, out)
 	}
-	for _, b := range brokenReviewTools {
+	for _, b := range tools {
 		t.Run(b.name, func(t *testing.T) {
+			t.Parallel()
 			bad := buildBrokenWith(t, b, buildAppTool)
 			out, err := run(bad)
 			if err == nil {
-				t.Fatalf("NOT CAUGHT: the review test passed with this mistake\n%s", out)
+				t.Fatalf("NOT CAUGHT: %s passed with this mistake\n%s", test, out)
 			}
-			if !strings.Contains(string(out), "--- FAIL: Test") || !strings.Contains(firstFailure(string(out)), "app_review_test.go:") {
-				t.Fatalf("the review test did not run properly:\n%s", out)
+			if !strings.Contains(string(out), "--- FAIL: Test") || !strings.Contains(firstFailure(string(out)), file+":") {
+				t.Fatalf("%s did not run properly:\n%s", test, out)
 			}
 			t.Logf("caught: %s", firstFailure(string(out)))
 		})

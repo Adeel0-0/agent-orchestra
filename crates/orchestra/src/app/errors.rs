@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::gojson::UnsupportedNumber;
 use crate::store::StoreError;
 
 /// What a handler can fail with. Each explicit kind becomes a JSON `{"error": ...}` with
@@ -55,5 +56,12 @@ impl From<StoreError> for ApiError {
             StoreError::NotFound(msg) => Self::NotFound(msg.to_owned()),
             other => Self::Internal(other.to_string()),
         }
+    }
+}
+
+/// Go's encoder fails on NaN and the infinities: an internal error.
+impl From<UnsupportedNumber> for ApiError {
+    fn from(err: UnsupportedNumber) -> Self {
+        Self::Internal(err.to_string())
     }
 }

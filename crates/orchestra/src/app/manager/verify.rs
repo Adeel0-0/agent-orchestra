@@ -17,7 +17,7 @@ use super::{ApiError, Manager, closed_status, error_map, event, panic_text, with
 use crate::core::config;
 use crate::gojson::Value;
 use crate::runner::{Command, Options, RunResult, Runner, Unconfirmed};
-use crate::store::py_strip;
+use crate::store::{VerifyOutcome, py_strip};
 
 /// Go's `defaultVerifyTime`.
 pub(super) const DEFAULT_VERIFY_TIME: Duration = Duration::from_secs(10 * 60);
@@ -62,6 +62,20 @@ impl Manager {
             job.run();
         }));
         Ok(())
+    }
+
+    /// Whether the session's project has a verify command (Go: `verifyConfigured`).
+    pub(super) fn verify_configured(&self, sid: &str) -> bool {
+        with_store(&self.store, |s| s.project(&s.session(sid)?.project_id))
+            .ok()
+            .and_then(|project| config::load(&project.path).ok())
+            .and_then(|cfg| cfg.pipeline.verify_command)
+            .is_some_and(|command| !py_strip(&command).is_empty())
+    }
+
+    /// Verifies on this thread, for a run. Errors as [`Manager::verify`].
+    pub(super) fn verify_now(self: &Arc<Self>, sid: &str) -> Result<VerifyOutcome, ApiError> {
+        Ok(self.start_verify(sid)?.run())
     }
 
     /// Go's `startVerify`: checks, holds the folder and publishes `verify.started`.
@@ -140,7 +154,7 @@ impl Manager {
 impl VerifyJob {
     /// Runs the command, unblocks or keeps blocking the folder, and publishes
     /// `verify.result`.
-    fn run(self) {
+    fn run(self) -> VerifyOutcome {
         let Self {
             manager: m,
             sid,
@@ -191,10 +205,14 @@ impl VerifyJob {
                         "output",
                         Value::String(output_tail(&res.stdout, &res.stderr)),
                     ),
-                    ("message", Value::String(message)),
+                    ("message", Value::String(message.clone())),
                 ],
             ),
         );
+        VerifyOutcome {
+            ok: res.success,
+            message,
+        }
     }
 }
 

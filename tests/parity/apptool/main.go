@@ -43,9 +43,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/Adeel0-0/agent-orchestra/internal/app"
 	"github.com/Adeel0-0/agent-orchestra/internal/players"
@@ -100,7 +102,7 @@ func run(data string, ui, picker, agents bool) error {
 		cfg.Web = webui.FS()
 	}
 	if agents {
-		cfg.Factory = func(app.Session, string) (players.Player, error) { return &scriptedPlayer{}, nil }
+		cfg.Factory = func(s app.Session, cwd string) (players.Player, error) { return newScripted(s, cwd), nil }
 	}
 	if picker {
 		cfg.FolderPicker = func(context.Context) (string, error) { return "/picked/folder", nil }
@@ -207,14 +209,47 @@ func command(a *app.App, line string) string {
 //	silent       returns without any event
 //
 // Anything else just completes. It starts no processes.
+//
+// Runs (races and relays) write their own prompts, so there the session's model is the
+// script: "script " and the turns, separated by "|" (the last one repeats), each a
+// list of steps separated by ";":
+//
+//	say <text>           sends <text> as a text.delta, with "~" for a line break
+//	flood <n> <text>     sends <text> n times, a text.delta each
+//	write <path> <text>  writes <text> and a line break to a file in the folder
+//	files <n>            writes n empty files, many/file-0000.txt and so on
+//	big <n>              writes n lines "line <number>" to greeting.txt
+//	ask                  as above, without completing
+//	quota, error         ends the turn with an error event of kind "quota" or "other"
+//	fail, wait           as above
+//	stuck                makes Cleanup fail from now on
 type scriptedPlayer struct {
+	session string
+	script  []string
+	cwd     string
+	stuck   atomic.Bool
 	mu      sync.Mutex
 	pending chan bool
 }
 
 func (p *scriptedPlayer) ID() string        { return "scripted" }
 func (p *scriptedPlayer) SessionID() string { return "" }
-func (p *scriptedPlayer) Cleanup() error    { return nil }
+func (p *scriptedPlayer) Cleanup() error {
+	if p.stuck.Load() {
+		return errors.New("scripted process still running")
+	}
+	return nil
+}
+
+func newScripted(s app.Session, cwd string) *scriptedPlayer {
+	p := &scriptedPlayer{session: s.ID, cwd: cwd}
+	if s.Model != nil {
+		if script, ok := strings.CutPrefix(*s.Model, "script "); ok {
+			p.script = strings.Split(script, "|")
+		}
+	}
+	return p
+}
 
 func (p *scriptedPlayer) AnswerPermission(id string, allow bool) error {
 	p.mu.Lock()
@@ -231,26 +266,16 @@ func (p *scriptedPlayer) AnswerPermission(id string, allow bool) error {
 }
 
 func (p *scriptedPlayer) Send(ctx context.Context, prompt string, emit func(players.Event)) error {
+	if p.script != nil {
+		return p.follow(ctx, emit)
+	}
 	word, rest, _ := strings.Cut(prompt, " ")
 	switch word {
 	case "echo":
 		emit(players.NewEvent(players.TextDelta, map[string]any{"text": rest}))
 	case "ask":
-		answer := make(chan bool, 1)
-		p.mu.Lock()
-		p.pending = answer
-		p.mu.Unlock()
-		emit(players.NewEvent(players.PermissionRequested, map[string]any{"request_id": "req-1",
-			"tool": "write_file", "input": map[string]any{"path": "a.txt"}, "reason": "scripted"}))
-		select {
-		case allow := <-answer:
-			text := "denied"
-			if allow {
-				text = "allowed"
-			}
-			emit(players.NewEvent(players.TextDelta, map[string]any{"text": text}))
-		case <-ctx.Done():
-			return ctx.Err()
+		if err := p.ask(ctx, emit); err != nil {
+			return err
 		}
 	case "wait":
 		<-ctx.Done()
@@ -262,4 +287,99 @@ func (p *scriptedPlayer) Send(ctx context.Context, prompt string, emit func(play
 	}
 	emit(players.NewEvent(players.TurnCompleted, map[string]any{"stop_reason": "end_turn"}))
 	return nil
+}
+
+// ask asks for a permission and waits for the answer or a cancel.
+func (p *scriptedPlayer) ask(ctx context.Context, emit func(players.Event)) error {
+	answer := make(chan bool, 1)
+	p.mu.Lock()
+	p.pending = answer
+	p.mu.Unlock()
+	emit(players.NewEvent(players.PermissionRequested, map[string]any{"request_id": "req-1",
+		"tool": "write_file", "input": map[string]any{"path": "a.txt"}, "reason": "scripted"}))
+	select {
+	case allow := <-answer:
+		text := "denied"
+		if allow {
+			text = "allowed"
+		}
+		emit(players.NewEvent(players.TextDelta, map[string]any{"text": text}))
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// turns counts each session's scripted turns: every turn gets a new player.
+var (
+	turnsMu sync.Mutex
+	turns   = map[string]int{}
+)
+
+// follow runs the script's next turn.
+func (p *scriptedPlayer) follow(ctx context.Context, emit func(players.Event)) error {
+	turnsMu.Lock()
+	turn := turns[p.session]
+	turns[p.session]++
+	turnsMu.Unlock()
+	steps := p.script[min(turn, len(p.script)-1)]
+	say := func(text string) {
+		emit(players.NewEvent(players.TextDelta, map[string]any{"text": strings.ReplaceAll(text, "~", "\n")}))
+	}
+	for _, step := range strings.Split(steps, ";") {
+		word, rest, _ := strings.Cut(step, " ")
+		first, second, _ := strings.Cut(rest, " ")
+		count, _ := strconv.Atoi(first)
+		var err error
+		switch word {
+		case "say":
+			say(rest)
+		case "flood":
+			for i := 0; i < count; i++ {
+				say(second)
+			}
+		case "write":
+			err = p.write(first, second+"\n")
+		case "files":
+			for i := 0; i < count && err == nil; i++ {
+				err = p.write(fmt.Sprintf("many/file-%04d.txt", i), "")
+			}
+		case "big":
+			var text strings.Builder
+			for i := 0; i < count; i++ {
+				fmt.Fprintf(&text, "line %d\n", i)
+			}
+			err = p.write("greeting.txt", text.String())
+		case "ask":
+			err = p.ask(ctx, emit)
+		case "quota", "error":
+			kind := "other"
+			if word == "quota" {
+				kind = "quota"
+			}
+			emit(players.NewEvent(players.Error, map[string]any{"message": "scripted " + word, "kind": kind, "retryable": false}))
+			emit(players.NewEvent(players.TurnCompleted, map[string]any{"stop_reason": "error"}))
+			return nil
+		case "fail":
+			err = errors.New("scripted failure")
+		case "wait":
+			<-ctx.Done()
+			err = ctx.Err()
+		case "stuck":
+			p.stuck.Store(true)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	emit(players.NewEvent(players.TurnCompleted, map[string]any{"stop_reason": "end_turn"}))
+	return nil
+}
+
+func (p *scriptedPlayer) write(name, text string) error {
+	path := filepath.Join(p.cwd, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(text), 0o600)
 }

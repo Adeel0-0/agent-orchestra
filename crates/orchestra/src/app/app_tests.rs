@@ -1,7 +1,7 @@
 //! The request handler, ported from Go's `internal/app/server_test.go` and
-//! `ui_test.go`. Each test names the Go test it matches. Routes not ported yet
-//! (`/api/projects` and the like) answer 501, so where Go checks a 200 from one of
-//! them these tests use `/api/settings` or `/api/capabilities`.
+//! `ui_test.go`. Each test names the Go test it matches. Where Go checks a 200 from
+//! `/api/projects` and the like, these tests use `/api/settings` or
+//! `/api/capabilities`, which were ported first.
 
 use std::borrow::Cow;
 use std::sync::Arc;

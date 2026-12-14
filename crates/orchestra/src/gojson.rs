@@ -18,6 +18,10 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 
+mod fields;
+
+pub(crate) use fields::Fields;
+
 /// Go's `maxNestingDepth` in `encoding/json`.
 const MAX_DEPTH: usize = 10_000;
 

@@ -9,7 +9,7 @@
 //! renewed every 30 s and released around every turn (kept and extended when cleanup
 //! failed). Isolated sessions and their diff are in `manager/isolated.rs`, the folder
 //! holds of review actions in `manager/hold.rs`, the actions in `manager/review.rs` and
-//! Verify in `manager/verify.rs`; runs arrive in PR 3D-3.
+//! Verify in `manager/verify.rs`, and races and relays in `manager/runs.rs`.
 //!
 //! Everything here blocks: the app calls it through `spawn_blocking`. Each turn runs on
 //! its own threads: a coordinator, the player's send and a heartbeat. They are all
@@ -43,6 +43,8 @@ const WRITER_LEASE_SECONDS: i64 = 120;
 const BLOCKED_LEASE_SECONDS: i64 = 86400;
 /// Go's `defaultHeartbeat`.
 const DEFAULT_HEARTBEAT: Duration = Duration::from_secs(30);
+/// Go's `defaultRunIdle`: a run's turn with no events this long is stopped.
+const DEFAULT_RUN_IDLE: Duration = Duration::from_secs(30 * 60);
 /// Go's `runtimeIgnore`, written to a new `.orchestra/.gitignore`.
 const RUNTIME_IGNORE: &str = "# Agent Orchestra runtime files (writer lock, events)\n*\n";
 
@@ -114,6 +116,8 @@ struct State {
     snap_rev: HashMap<String, i64>,
     /// Folders held by a running review action, by session.
     holds: HashMap<String, Vec<String>>,
+    /// Cancels each run's coordinator, by run.
+    runs: HashMap<String, Context>,
 }
 
 /// The session manager (Go: `Manager`).
@@ -131,11 +135,15 @@ pub(crate) struct Manager {
     /// Go's `startMu`: serializes starts and confirmations so the overlap check is
     /// atomic.
     start_mu: Mutex<()>,
+    /// Go's `runStartMu`: one run starts at a time.
+    run_start_mu: Mutex<()>,
+    /// How long a run's turn may go without an event (Go: `runIdle`).
+    run_idle: Duration,
     /// Go's `mu`: never held while calling out.
     state: Mutex<State>,
     /// Starts threads (tests replace it).
     spawn: SpawnFn,
-    /// Background review jobs (Verify).
+    /// Background jobs (Verify and run coordinators).
     jobs: Arc<Jobs>,
     /// How long Verify's command may run (Go: `verifyTimeout`).
     verify_timeout: Duration,
@@ -227,6 +235,8 @@ impl Manager {
             send_stop_limit: players::SEND_STOP_TIMEOUT,
             log,
             start_mu: Mutex::new(()),
+            run_start_mu: Mutex::new(()),
+            run_idle: DEFAULT_RUN_IDLE,
             state: Mutex::new(State::default()),
             spawn: spawn_thread,
             jobs: Arc::default(),
@@ -540,8 +550,6 @@ impl Manager {
     }
 
     /// Go's `Wait`: blocks until the session's current turn, if any, has fully ended.
-    /// Only tests use it until runs arrive (PR 3D).
-    #[cfg(test)]
     pub(crate) fn wait(&self, sid: &str) {
         let turn = self.state().turns.get(sid).cloned();
         if let Some(turn) = turn {
@@ -702,13 +710,17 @@ impl Manager {
         result
     }
 
-    /// Go's `Close` (the turn part): refuses new turns, then cancels running ones and
-    /// waits for their cleanup. The app drops subscribers itself. It blocks.
+    /// Go's `Close`: refuses new turns and runs, then cancels running ones and waits for
+    /// the turns' cleanup; run coordinators end as background jobs. The app drops
+    /// subscribers itself. It blocks.
     pub(crate) fn close(&self) {
         let running: Vec<String> = {
             let _start = lock(&self.start_mu);
             let mut state = self.state();
             state.closed = true;
+            for run in state.runs.values() {
+                run.cancel(); // run coordinators cancel their own turns
+            }
             state
                 .turns
                 .iter()
@@ -766,6 +778,7 @@ mod hold;
 mod isolated;
 mod jobs;
 mod review;
+mod runs;
 mod turn;
 mod verify;
 
@@ -774,6 +787,7 @@ pub(crate) use folders::{open_runtime_lock, overlaps, within};
 use hold::REVIEW_ACTION_RUNNING;
 use jobs::Jobs;
 use review::PrCommand;
+pub(crate) use runs::RunRequest;
 use turn::TurnJob;
 use verify::{DEFAULT_VERIFY_TIME, VerifyRunner};
 

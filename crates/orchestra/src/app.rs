@@ -22,8 +22,8 @@
 //! PR 3D-1 adds isolated sessions and the diff route; PR 3D-2 the review route
 //! (`review.rs`): commit, discard, merge, pull request and verify.
 //!
-//! The run routes are matched and method-checked like Go, then answer
-//! `501 {"error":"Not available in the Rust server yet"}` until PR 3D-3.
+//! PR 3D-3 adds runs (`runs.rs`, `manager/runs.rs`): races and relays of several
+//! sessions, with fallbacks for usage limits.
 //!
 //! The store and the other ported modules stay blocking: handlers call them through
 //! `tokio::task::spawn_blocking`, never on the async runtime.
@@ -41,6 +41,7 @@ mod hub;
 mod manager;
 mod review;
 mod routes;
+mod runs;
 mod security;
 mod serve_content;
 pub mod server;
@@ -83,9 +84,6 @@ pub const MAX_BOOTSTRAP_BYTES: usize = 1024;
 
 /// How long closing the app waits for background review jobs (Go's `jobsShutdownWait`).
 const JOBS_SHUTDOWN_WAIT: Duration = Duration::from_secs(15);
-
-/// The body of routes that are matched but not ported yet.
-const NOT_PORTED: &str = r#"{"error":"Not available in the Rust server yet"}"#;
 
 /// A blocking error from a callback, shown only in the log.
 pub type CallbackError = Box<dyn std::error::Error + Send + Sync>;
@@ -386,12 +384,13 @@ impl App {
                         self.serve_file(&call, name, resp);
                         Ok(())
                     }
-                    _ => {
-                        resp.set_header("Content-Type", "application/json");
-                        resp.status = 501;
-                        resp.body = Bytes::from_static(NOT_PORTED.as_bytes());
-                        Ok(())
+                    Route::ProjectRuns(pid) => self.runs(&call, pid, body, resp).await,
+                    Route::Run(id) => self.run(id, resp).await,
+                    Route::RunAction(id, action) => {
+                        self.run_action(&call, id, action, body, resp).await
                     }
+                    // Answered above.
+                    Route::Events(_) | Route::WebSocketElsewhere | Route::NotFound => Ok(()),
                 };
                 if let Err(err) = result {
                     self.fail(&call, &err, resp);

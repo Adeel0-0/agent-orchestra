@@ -38,14 +38,14 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestAPIMessagesWithImages` |  | pass | `app::turns::tests::api_messages_with_images` |
 | `TestAPIPlayersCombinesHealthAndCatalog` | `app::data::tests::api_players_combines_health_and_catalog`, `app::data::tests::players_catalog_is_escaped_like_go`, `app::tests::settings_round_trip_and_report_the_key` (`openrouter_key_present`) | pass | |
 | `TestAPIProjectSessionSettingsAndDiffEndpoints` | `app::data::tests::api_project_session_settings_endpoints` (with the diff, PR 3D-1), `app::data::tests::a_git_project_gives_the_base_commit`, `app::tests::settings_round_trip_and_report_the_key`, `store::settings::tests::*` | pass | |
-| `TestAPIRunRoutes` |  | pass | |
+| `TestAPIRunRoutes` |  | pass | `app::runs::tests::api_run_routes`; also `TestAppRunsMatch` |
 | `TestAPIUnexpectedHandlerErrorIsServerError` |  | pass | `app::tests::unexpected_handler_error_is_server_error` (closed store), `app::turns::tests::api_unexpected_handler_error_is_server_error` (a failing player factory) |
 | `TestAPIValidationErrorsAreCleanAndSecretsAreNotSettings` | `app::tests::validation_errors_are_clean_and_secrets_are_not_settings`, `app::data::tests::api_validation_errors_are_clean` (projects and sessions), `app::data::tests::session_creation_errors_follow_go` | pass | |
-| `TestAgentConfigChangesAreDetected` |  | pass | |
-| `TestAnIdleTurnIsStoppedAndFailsTheRun` |  | pass | |
+| `TestAgentConfigChangesAreDetected` |  | pass | `app::manager::runs::prompts::tests::agent_config_changes_are_detected` (extra with Go-measured results: `agent_config_names_are_matched_like_go`) |
+| `TestAnIdleTurnIsStoppedAndFailsTheRun` |  | pass | `app::manager::runs::tests::an_idle_turn_is_stopped_and_fails_the_run` (extra: `a_turn_that_keeps_reporting_is_not_idle`) |
 | `TestAttachmentsAreCheckedStoredAndServedByName` | `store::attachments::tests::attachments_are_checked_stored_and_served_by_name`, `app::data::tests::attachments_are_served_by_name_only` | pass | |
 | `TestAttachmentsRejectWrongTypesSizesAndCounts` | `store::attachments::tests::attachments_reject_wrong_types_sizes_and_counts`, `store::attachments::tests::one_bad_image_stores_nothing` | pass | |
-| `TestCancelRunStopsTheRunningTurn` |  | pass | |
+| `TestCancelRunStopsTheRunningTurn` |  | pass | `app::manager::runs::tests::cancel_run_stops_the_running_turn` (extra: `closing_the_manager_cancels_its_runs`) |
 | `TestCleanupThatCannotBeSavedKeepsTheProjectBlocked` |  | pass | `app::manager::tests::recovery::cleanup_that_cannot_be_saved_keeps_the_project_blocked` |
 | `TestCommitRefusesANestedRepositoryTheAgentCreated` |  | pass | `app::manager::review::tests::commit_refuses_a_nested_repository_the_agent_created` |
 | `TestCommitThenMergeBackClosesTheSession` |  | pass | `app::manager::review::tests::commit_then_merge_back_closes_the_session` |
@@ -57,7 +57,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestDiscardNeedsConfirmationAndRemovesWorktreeAndBranch` |  | pass | `app::manager::review::tests::discard_needs_confirmation_and_removes_worktree_and_branch` |
 | `TestDiscardStillWorksAfterTheGitLinkWasForged` |  | pass | `app::manager::review::tests::discard_still_works_after_the_git_link_was_forged` (and `app::worktree::tests::remove_worktree_reports_or_deletes_a_damaged_folder`) |
 | `TestEveryTurnEndingStaysBlockedUntilCleanupIsSaved` | 4 | pass | `store::tests::every_turn_ending_stays_blocked_until_cleanup_is_saved` (all 4 cases) |
-| `TestFallbackIsRefusedAfterAgentConfigChanges` |  | pass | |
+| `TestFallbackIsRefusedAfterAgentConfigChanges` |  | pass | `app::manager::runs::tests::fallback_is_refused_after_agent_config_changes` |
 | `TestForgedGitLinkInWorktreeIsRefused` |  | pass | `app::manager::review::tests::forged_git_link_in_worktree_is_refused` (and `app::data::tests::diff_refuses_a_forged_git_link`, `app::worktree::tests::session_repo_refuses_a_changed_link`) |
 | `TestGitDiffDrainsLargeOutputAndReportsExplicitCap` |  | pass | `app::gitrun::tests::git_diff_drains_large_output_and_reports_explicit_cap`, `app::gitread::tests::real_git_output_is_capped_and_truncated` |
 | `TestGitErrorsHideCredentialsInURLs` |  | pass | `app::gitrun::tests::git_errors_hide_credentials_in_urls` (more inputs run through Go's regexp; extras: `errors_show_the_last_line_git_printed`, `durations_read_like_go`, `git_run_never_runs_hooks`, `git_run_returns_output_or_the_last_error_line`, `git_run_times_out_as_a_conflict`) |
@@ -69,7 +69,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestImagesAreNotStoredWhenTheSessionIsBusy` |  | pass | `app::turns::tests::images_are_not_stored_when_the_session_is_busy` |
 | `TestIsolatedSessionsGetSeparateWorktreesOutsideTheProject` |  | pass | `app::manager::isolated::tests::isolated_sessions_get_separate_worktrees_outside_the_project` (extras: `a_refused_isolated_session_leaves_nothing_behind`; `app::worktree::tests::create_worktree_checks_out_the_base_on_its_own_branch`, `create_worktree_refuses_like_go`, `session_repo_opens_a_worktree_git_made`, `gitdir_reads_relative_and_bare_paths`, `remove_worktree_without_force_keeps_unmerged_work`, `same_folder_compares_cleaned_paths`) |
 | `TestIsolatedSessionsRunTurnsInParallelWithoutTouchingEachOther` |  | pass | `app::manager::isolated::tests::isolated_sessions_run_turns_in_parallel_without_touching_each_other` |
-| `TestKeepClosesEverySessionOnTheLosingWorktreeAndCannotRunTwice` |  | pass | |
+| `TestKeepClosesEverySessionOnTheLosingWorktreeAndCannotRunTwice` |  | pass | `app::manager::runs::tests::keep_closes_every_session_on_the_losing_worktree_and_cannot_run_twice` (extra: `a_failed_keep_can_be_repeated`) |
 | `TestLauncherRunUIOpensBrowserWithBootstrapURL` |  | pass | |
 | `TestLauncherRuntimeOwnsServerAndNonceNeverContainsAPIToken` |  | pass | |
 | `TestLauncherServePrintsURLAndTokenAndServesAPIOnly` | partly: `app::server::tests::serves_requests_over_http_and_stops`; printing in PR 3E | pass | |
@@ -79,23 +79,23 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestLiveWebSocketBoundary` |  | pass | `app::events::tests::websocket_boundary_refusals`, `app::events::tests::websocket_boundary_accepts`, `app::events::tests::websocket_boundary_protocol_checks`, `app::events::tests::handshake_checks_match_coder_websocket`, `app::events::tests::after_is_the_first_query_value_parsed_as_go_does`, `app::events::tests::subprotocol_is_the_first_orchestra_token_as_sent`; parity `TestAppEventsHandshakeMatches` (PR 3B) |
 | `TestMergeRefusesAWorktreeSwitchedToAnotherBranch` |  | pass | `app::manager::review::tests::merge_refuses_a_worktree_switched_to_another_branch` |
 | `TestMergeRefusesUncommittedWorkDirtyProjectAndConflicts` |  | pass | `app::manager::review::tests::merge_refuses_uncommitted_work_dirty_project_and_conflicts` |
-| `TestOnlyOneRunAtATimePerProject` |  | pass | |
+| `TestOnlyOneRunAtATimePerProject` |  | pass | `app::manager::runs::tests::only_one_run_at_a_time_per_project` |
 | `TestOpenPRPushesBranchAndCallsGH` |  | pass | `app::manager::review::tests::open_pr_pushes_branch_and_calls_gh` |
-| `TestParseRunRequestValidates` |  | pass | |
-| `TestParseVerdictAndStopRule` |  | pass | |
+| `TestParseRunRequestValidates` |  | pass | `app::manager::runs::request::tests::parse_run_request_validates` (extras: `each_mistake_has_gos_message`, `limits_are_in_bytes`) |
+| `TestParseVerdictAndStopRule` |  | pass | `app::manager::runs::prompts::tests::parse_verdict_and_stop_rule` (extra with Go-measured results: `verdict_lines_match_like_gos_regular_expression`) |
 | `TestPendingCleanupNeverReopensAClosedSession` | 2 | pass | `app::manager::tests::recovery::confirming_never_reopens_a_closed_session` (both cases; the store part: `store::tests::pending_cleanup_never_reopens_a_closed_session`) |
-| `TestQuotaErrorFallsOverToTheNextAgentInTheSameWorktree` |  | pass | |
-| `TestRaceDoesNotCountAnEntrantWhoseCleanupFailed` |  | pass | |
-| `TestRaceRunsEntrantsInParallelVerifiesAndKeepsOne` |  | pass | |
+| `TestQuotaErrorFallsOverToTheNextAgentInTheSameWorktree` |  | pass | `app::manager::runs::tests::quota_error_falls_over_to_the_next_agent_in_the_same_worktree` (extra: `a_quota_error_without_a_fallback_fails_the_run`) |
+| `TestRaceDoesNotCountAnEntrantWhoseCleanupFailed` |  | pass | `app::manager::runs::tests::race_does_not_count_an_entrant_whose_cleanup_failed` |
+| `TestRaceRunsEntrantsInParallelVerifiesAndKeepsOne` |  | pass | `app::manager::runs::tests::race_runs_entrants_in_parallel_verifies_and_keeps_one` |
 | `TestRealCLIPlayerCleanupDecidesWhetherTheProjectIsBlocked` |  | pass | `app::manager::tests::recovery::real_cli_player_cleanup_decides_whether_the_project_is_blocked` |
-| `TestRelayFailsWhenTheReviewersCleanupFails` |  | pass | |
-| `TestRelayLoopsUntilTheReviewerApproves` |  | pass | |
-| `TestRelayRefusesToStartTheReviewerAfterAgentConfigChanges` |  | pass | |
-| `TestRelayStopsAfterMaxRoundsWithoutApproval` |  | pass | |
+| `TestRelayFailsWhenTheReviewersCleanupFails` |  | pass | `app::manager::runs::tests::relay_fails_when_the_reviewers_cleanup_fails` |
+| `TestRelayLoopsUntilTheReviewerApproves` |  | pass | `app::manager::runs::tests::relay_loops_until_the_reviewer_approves` |
+| `TestRelayRefusesToStartTheReviewerAfterAgentConfigChanges` |  | pass | `app::manager::runs::tests::relay_refuses_to_start_the_reviewer_after_agent_config_changes` |
+| `TestRelayStopsAfterMaxRoundsWithoutApproval` |  | pass | `app::manager::runs::tests::relay_stops_after_max_rounds_without_approval` |
 | `TestReviewActionsNeedAnIdleIsolatedSession` |  | pass | `app::manager::review::tests::review_actions_need_an_idle_isolated_session` |
 | `TestReviewActionsNeverRunHooksTheAgentWrote` |  | pass | `app::manager::review::tests::review_actions_never_run_hooks_the_agent_wrote` |
 | `TestReviewHoldsResolveALinkedDataFolder` |  | pass | `app::manager::review::tests::review_holds_resolve_a_linked_data_folder` |
-| `TestReviewPromptStaysUnderThePromptLimit` |  | pass | |
+| `TestReviewPromptStaysUnderThePromptLimit` |  | pass | `app::manager::runs::prompts::tests::review_prompt_stays_under_the_prompt_limit` (extra: `prompts_read_like_go`) |
 | `TestReviewStateReportsBranchAheadAndDirty` |  | pass | `app::manager::review::tests::review_state_reports_branch_ahead_and_dirty` |
 | `TestSamePathTreatsShortAndLongWindowsNamesAsOne` |  | skip (windows only) | `orchestra_platform::find::windows::tests::same_file_following_treats_short_and_long_names_as_one` (Windows); `find::tests::same_existing_file_compares_the_files` (all systems) |
 | `TestSearchIsBoundedSafeAndCancellable` | `store::search::tests::search_is_bounded_safe_and_cancellable`, `store::search::tests::a_search_past_its_time_is_partial`, `store::search::tests::a_dropped_guard_cancels`, `app::data::tests::search_route_answers_like_go` | pass | |
@@ -146,7 +146,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestUINonceIsSingleUseAndRequiresExactOrigin` | `app::tests::ui_nonce_is_single_use_and_requires_exact_origin` | pass | |
 | `TestUIStaticShellIsPublicButNeverContainsLaunchToken` | `app::tests::ui_static_shell_is_public_but_never_contains_launch_token`; parity `TestAppServerMatches/ui` | pass | |
 | `TestUnsavedCleanupFailureStillBlocksAndCanBeConfirmed` | 2 | pass | `app::manager::tests::recovery::unsaved_cleanup_failure_still_blocks_and_can_be_confirmed` |
-| `TestVerdictMustBeTheLastLineOutsideCode` |  | pass | |
+| `TestVerdictMustBeTheLastLineOutsideCode` |  | pass | `app::manager::runs::prompts::tests::verdict_must_be_the_last_line_outside_code` |
 | `TestVerifyCleanupFailureKeepsTheWriterLock` |  | pass | `app::manager::verify::tests::verify_cleanup_failure_keeps_the_writer_lock` |
 | `TestVerifyCleanupThatCannotBeSavedKeepsTheBlock` |  | pass | `app::manager::verify::tests::verify_cleanup_that_cannot_be_saved_keeps_the_block` |
 | `TestVerifyRunsProjectCommandInSessionFolderAndPublishesResult` |  | pass | `app::manager::verify::tests::verify_runs_project_command_in_session_folder_and_publishes_result` (extra: `results_read_as_in_go`) |

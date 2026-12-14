@@ -464,17 +464,20 @@ fn is_bidi_control(c: char) -> bool {
 #[path = "search_tests.rs"]
 mod tests;
 
-/// A test hook: tells a test when a search for its query has read a session's texts
-/// and starts matching them, outside the store lock.
+/// A test hook: holds a search for a test's query where it has read a session's texts
+/// and is about to match them, outside the store lock, until the test lets it go on.
 #[cfg(test)]
 pub(crate) mod matching_started {
     use std::sync::mpsc::{Receiver, Sender, channel};
     use std::sync::{Mutex, PoisonError};
 
-    static WATCHERS: Mutex<Vec<(Vec<char>, Sender<()>)>> = Mutex::new(Vec::new());
+    /// Dropping it lets the search go on.
+    pub(crate) type Held = Sender<()>;
 
-    /// A receiver told each time a search for `q` starts matching a session.
-    pub(crate) fn watch(q: &str) -> Receiver<()> {
+    static WATCHERS: Mutex<Vec<(Vec<char>, Sender<Held>)>> = Mutex::new(Vec::new());
+
+    /// Gives a [`Held`] each time a search for `q` is about to match a session.
+    pub(crate) fn watch(q: &str) -> Receiver<Held> {
         let (tx, rx) = channel();
         let key = q.chars().map(super::fold_key).collect();
         WATCHERS
@@ -485,8 +488,19 @@ pub(crate) mod matching_started {
     }
 
     pub(super) fn tell(pattern: &[char]) {
-        let mut watchers = WATCHERS.lock().unwrap_or_else(PoisonError::into_inner);
-        // A watcher whose test has ended is dropped.
-        watchers.retain(|(key, tx)| key.as_slice() != pattern || tx.send(()).is_ok());
+        let watcher = WATCHERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(key, _)| key.as_slice() == pattern)
+            .map(|(_, tx)| tx.clone());
+        // Waits without the lock, so other tests' searches go on. A test that has ended
+        // holds nothing.
+        if let Some(tx) = watcher {
+            let (held, let_go) = channel();
+            if tx.send(held).is_ok() {
+                let _ = let_go.recv();
+            }
+        }
     }
 }
