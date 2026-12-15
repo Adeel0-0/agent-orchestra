@@ -39,6 +39,9 @@ jobs:
       - name: go vet with the paritytest tag (the key test tool)
         run: go vet -tags paritytest ./...
       - name: go test
+        # Comparison reports then show the differing text; their data is made up.
+        env:
+          PARITY_SHOW_TEXT: "1"
         run: go test -count=1 -timeout 20m ./...
       # macOS tests were dropped on 2026-12-09 (owner): GitHub's hosted macOS runners
       # kept cancelling jobs before they started. macOS is still built and vetted here,
@@ -156,9 +159,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # Not go.mod's 1.22: Rust copies Go 1.27.2, whose standard library words errors
+      # and answers some requests differently (docs/rust/PORTING.md, "Which Go builds
+      # the reference", approved 2026-12-05). The Go job keeps testing 1.22.
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.27.2"
       - name: Rust toolchain pinned by rust-toolchain.toml
         run: |
           rustup toolchain install
@@ -171,6 +177,9 @@ jobs:
       # unless each test passes, apart from a fixed list expected to skip on this OS.
       - name: Every Rust program does what Go does
         shell: bash
+        # Reports then show the differing text; every scenario uses made-up data.
+        env:
+          PARITY_SHOW_TEXT: "1"
         run: .github/scripts/parity.sh "$RUNNER_OS"
       - name: Keep the comparison log
         if: failure()
