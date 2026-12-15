@@ -50,3 +50,6 @@ dist-release/
 
 # Rust build output
 /target/
+
+# Output of .github/scripts/parity.sh
+/parity-results/
