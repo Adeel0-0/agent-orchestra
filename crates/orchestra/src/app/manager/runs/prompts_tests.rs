@@ -80,39 +80,48 @@ fn diff(text: &str, untracked: &[&str]) -> SessionDiff {
     }
 }
 
+fn paths(names: &[&str]) -> Vec<String> {
+    names.iter().map(|&s| s.to_owned()).collect()
+}
+
 /// Go: `TestAgentConfigChangesAreDetected`.
 #[test]
 fn agent_config_changes_are_detected() {
-    let d = diff(
-        "diff --git a/src/app.go b/src/app.go\n+x\ndiff --git a/docs/CLAUDE.md b/docs/CLAUDE.md\n+y\n",
-        &[
-            ".claude/settings.json",
-            "notes.txt",
-            "pkg/.mcp.json",
-            "AGENTS.md",
-        ],
-    );
+    let changed = paths(&[
+        "src/app.go",
+        "docs/CLAUDE.md",
+        ".claude/settings.json",
+        "notes.txt",
+        "pkg/.mcp.json",
+        "AGENTS.md",
+        "web/.cursor/",
+        "node_modules/",
+        "tools/.gemini",
+    ]);
     assert_eq!(
-        agent_config_changes(&d),
+        agent_config_changes(&changed),
         [
             "docs/CLAUDE.md",
             ".claude/settings.json",
             "pkg/.mcp.json",
-            "AGENTS.md"
+            "AGENTS.md",
+            "web/.cursor/",
+            "tools/.gemini"
         ]
     );
 }
 
-/// Every name and folder Go knows, at any depth and in any case; the list keeps the
-/// names as they were and each only once. A path git writes in quotes is missed, as
-/// in Go (a Go-first follow-up in `CHECKPOINT.md`).
+/// Every name and folder Go knows, at any depth and in any case, a folder also by its
+/// own name (with or without Git's trailing slash); the list keeps the names as they
+/// were and each only once.
 #[test]
 fn agent_config_names_are_matched_like_go() {
-    let hits = |names: &[&str]| agent_config_changes(&diff("", names));
+    let hits = |names: &[&str]| agent_config_changes(&paths(names));
     for name in [
         "claude.md",
         "Claude.Local.md",
         "AGENTS.md",
+        "agents.Override.md",
         "gemini.md",
         ".MCP.json",
     ] {
@@ -130,34 +139,46 @@ fn agent_config_names_are_matched_like_go() {
         ".CURSOR",
     ] {
         assert_eq!(hits(&[&format!("a/{dir}/b/c")]).len(), 1, "{dir}");
-        assert!(hits(&[dir]).is_empty(), "{dir}");
+        assert_eq!(hits(&[dir]), [dir]);
+        assert_eq!(hits(&[&format!("a/{dir}/")]).len(), 1, "{dir}");
     }
-    let d = diff(
-        "diff --git a/x b/CLAUDE.md b/x b/CLAUDE.md\n\
-         diff --git \"a/\\303\\251/CLAUDE.md\" \"b/\\303\\251/CLAUDE.md\"\n \
-         diff --git a/AGENTS.md b/AGENTS.md\n\
-         diff --git a/.Claude/a b/q\n",
-        &[
+    assert_eq!(
+        hits(&[
             "GEM\u{130}N\u{130}.md",
             "a\\.codex\\b",
-            ".claude",
             "claude.md/x",
             ".CURSOR/é",
             "AGENTS.md",
             "AGENTS.md",
-        ],
-    );
-    assert_eq!(
-        agent_config_changes(&d),
+            "x/.Codex/",
+            "build/",
+            "a//",
+        ]),
         [
-            "CLAUDE.md b/x b/CLAUDE.md",
-            ".Claude/a",
             "GEM\u{130}N\u{130}.md",
             "a\\.codex\\b",
             ".CURSOR/é",
-            "AGENTS.md"
+            "AGENTS.md",
+            "x/.Codex/"
         ]
     );
+}
+
+/// The pathspecs that find tracked settings files: every name and folder, sorted as Go
+/// sorts them.
+#[test]
+fn agent_config_pathspecs_match_go() {
+    let specs = agent_config_pathspecs();
+    assert_eq!(specs.len(), 6 + 7 * 2);
+    assert!(specs.windows(2).all(|w| w[0] < w[1]), "{specs:?}");
+    for want in [
+        ":(glob,icase)**/agents.override.md",
+        ":(glob,icase)**/.claude",
+        ":(glob,icase)**/.claude/**",
+        ":(glob,icase)**/.mcp.json",
+    ] {
+        assert!(specs.iter().any(|s| s == want), "{want} in {specs:?}");
+    }
 }
 
 /// Go: `TestReviewPromptStaysUnderThePromptLimit`.

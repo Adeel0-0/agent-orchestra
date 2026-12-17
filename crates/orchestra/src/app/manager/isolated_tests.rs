@@ -311,3 +311,63 @@ fn a_refused_isolated_session_leaves_nothing_behind() {
         )
     );
 }
+
+/// Go's `walkGuardFolders` on a folder an agent nested very deep: Go's growing stacks
+/// read it whole, so the Rust walk must not overflow a thread's fixed stack. The run's
+/// coordinator thread has the default 2 MiB stack; this test runs on a 256 KiB one.
+#[test]
+fn the_guard_walk_reads_a_very_deep_folder() {
+    let dir = TestDir::new("guard-deep");
+    let cwd = dir.path().to_string_lossy().into_owned();
+    let mut deep = dir.path().join("deep");
+    for _ in 0..1500 {
+        deep.push("d");
+    }
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("CLAUDE.md"), "x\n").unwrap();
+    let walked = std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || super::walk_guard_folders(&cwd, &["deep/".to_owned()]))
+        .unwrap()
+        .join()
+        .expect("the walk overflowed its stack")
+        .unwrap();
+    let bottom = format!("deep{}/CLAUDE.md", "/d".repeat(1500));
+    assert_eq!(walked.len(), 1 + 1500 + 1);
+    assert_eq!(walked.last(), Some(&bottom));
+}
+
+/// Go's order and limits: each folder's entries sorted by name, depth first, a folder
+/// before what it holds; `.git` folders skipped but a `.git` file listed; a link not
+/// entered; a deleted path skipped; and past the cap, the guard refuses.
+#[test]
+fn the_guard_walk_follows_go() {
+    let dir = TestDir::new("guard-order");
+    let root = dir.path();
+    for name in ["b/z.txt", "b/a/y.txt", "b/.git/config", "c/.git", "a.txt"] {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "x").unwrap();
+    }
+    let cwd = root.to_string_lossy().into_owned();
+    let listed = ["gone.txt", "b/", "a.txt", "c"].map(str::to_owned);
+    assert_eq!(
+        super::walk_guard_folders(&cwd, &listed).unwrap(),
+        [
+            "gone.txt",
+            "b/",
+            "a.txt",
+            "c",
+            "b/a",
+            "b/a/y.txt",
+            "b/z.txt",
+            "c/.git"
+        ]
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("b"), root.join("link")).unwrap();
+        let walked = super::walk_guard_folders(&cwd, &["link".to_owned()]).unwrap();
+        assert_eq!(walked, ["link"]);
+    }
+}

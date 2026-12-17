@@ -173,8 +173,8 @@ impl Coordinator {
     /// Refuses to start another agent in a member's folder when the work so far changed
     /// agent configuration files (Go: `guardFolder`).
     fn guard_folder(&self, index: usize, next: &str) -> Result<(), RunError> {
-        let diff = self.manager.session_diff(&self.member(index).session_id)?;
-        let hits = agent_config_changes(&diff);
+        let paths = self.manager.guard_paths(&self.member(index).session_id)?;
+        let hits = agent_config_changes(&paths);
         if hits.is_empty() {
             return Ok(());
         }

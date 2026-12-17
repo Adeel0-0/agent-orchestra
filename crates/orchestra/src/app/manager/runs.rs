@@ -37,6 +37,7 @@ mod prompts;
 mod request;
 
 use coordinator::{Coordinator, Live};
+pub(crate) use prompts::agent_config_pathspecs;
 pub(crate) use request::RunRequest;
 use request::{Plan, PlayerSpec};
 

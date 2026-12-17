@@ -277,6 +277,9 @@ func runSteps() []runStep {
 		relay("relay with agent settings", "x", 2,
 			agentSpec("codex", "write .claude/settings.json {};write docs/Agents.md x;write greeting.txt y"), approve),
 		ended("relay with agent settings ends", `"status":"failed"`, "agent configuration files (.claude/settings.json, docs/Agents.md), which the reviewer would"),
+		relay("relay with hidden agent settings", "x", 2,
+			agentSpec("codex", "write .gitignore build/;write build/notes/CLAUDE.md x;write tools/.codex x;write greeting.txt y"), approve),
+		ended("relay with hidden agent settings ends", `"status":"failed"`, "agent configuration files (tools/.codex, build/notes/CLAUDE.md), which the reviewer would"),
 		relay("fallback with agent settings", "x", 2, agentSpec("codex", "write .mcp.json {};quota", agentSpec("claude", "say no")), approve),
 		ended("fallback with agent settings ends", `"status":"failed"`, "which the fallback agent (claude) would"),
 		relay("relay with a lot of everything", strings.Repeat("é", 20000), 2, agentSpec("codex", "big 9000;files 205"),
@@ -375,7 +378,8 @@ func TestAppRunsMatch(t *testing.T) {
 		bus, err := os.ReadFile(filepath.Join(dir, ".orchestra", "events.jsonl"))
 		must(t, err)
 		parts := []string{busEvent.ReplaceAllString(s.normalizeReview(t, appExchange{Body: string(bus)}).Body, "{evt}"),
-			runGit(t, dir, "log", "--format=%B", "main"),
+			// Graph order: two merges in the same second have no fixed date order.
+			runGit(t, dir, "log", "--topo-order", "--format=%B", "main"),
 			runGit(t, dir, "ls-tree", "-r", "--name-only", "main"),
 			runGit(t, dir, "for-each-ref", "--format=%(refname)"),
 			runGit(t, dir, "status", "--porcelain")}
@@ -445,6 +449,8 @@ var brokenRunTools = []broken{
 	{"a quoted verdict counts", "internal/app/runs.go", "fenced = !fenced\n", "fenced = false\n"},
 	{"the reviewer's requests wait for the user", "internal/app/runs.go", "reviewPrompt(req.Prompt, round, d), true)", "reviewPrompt(req.Prompt, round, d), false)"},
 	{"agent settings are only found at the top", "internal/app/runs.go", "hit := agentConfigNames[parts[len(parts)-1]]", "hit := len(parts) == 1 && agentConfigNames[parts[0]]"},
+	{"agent settings in listed folders are missed", "internal/app/review.go", "return walkGuardFolders(t.cwd, paths)", "return paths, nil"},
+	{"a file named like a settings folder passes", "internal/app/runs.go", "for _, part := range parts {", "for _, part := range parts[:len(parts)-1] {"},
 	{"a fallback starts beside agent settings", "internal/app/runs.go",
 		`c.guardFolder(member, "the fallback agent ("+fb.Player+")"); err != nil {`, `c.guardFolder(member, "the fallback agent ("+fb.Player+")"); err != nil && false {`},
 	{"a failed cleanup counts as success", "internal/app/runs.go", "if t.cleanupErr != nil {", "if t.cleanupErr != nil && false {"},

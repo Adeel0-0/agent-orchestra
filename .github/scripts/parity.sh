@@ -15,7 +15,13 @@ mkdir -p "$out"
 
 cargo build --locked --workspace --bins --examples
 exe=$(go env GOEXE)
-bin=$root/target/debug
+# Cargo's own folder: CARGO_TARGET_DIR moves it, and the default is target/.
+# Absolute: the Go tests run in tests/parity, and Cargo reads a relative one from here.
+target=$(cd "${CARGO_TARGET_DIR:-$root/target}" && pwd -P)
+if command -v cygpath > /dev/null; then
+  target=$(cygpath -m "$target")
+fi
+bin=$target/debug
 go build -o "$out/orchestra-go$exe" ./cmd/orchestra
 declare -A candidates=(
   # The Go reference, set as well: the suite then leaves out its checks that build
