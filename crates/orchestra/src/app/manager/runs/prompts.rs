@@ -74,10 +74,11 @@ pub(super) fn cut_tail(s: &str, n: usize) -> &str {
 
 /// Files and folders that agent CLIs load as settings, hooks, tool servers or trusted
 /// instructions when they start in a folder, in lowercase.
-const AGENT_CONFIG_NAMES: [&str; 5] = [
+const AGENT_CONFIG_NAMES: [&str; 6] = [
     "claude.md",
     "claude.local.md",
     "agents.md",
+    "agents.override.md",
     "gemini.md",
     ".mcp.json",
 ];
@@ -91,20 +92,17 @@ const AGENT_CONFIG_DIRS: [&str; 7] = [
     ".cursor",
 ];
 
-/// The changed or new files that another agent's CLI would load from this folder (Go:
-/// `agentConfigChanges`). An agent that writes them could take over the next agent
-/// started there (a reviewer, a fallback), whatever that agent's own sandbox says.
-pub(super) fn agent_config_changes(d: &SessionDiff) -> Vec<String> {
-    let changed = d
-        .diff
-        .split('\n')
-        .filter_map(|line| line.strip_prefix("diff --git a/")?.split_once(" b/"))
-        .flat_map(|(old, new)| [old, new]);
+/// Picks, from the changed paths, the files that another agent's CLI would load from
+/// this folder (Go: `agentConfigChanges`). An agent that writes them could take over the
+/// next agent started there (a reviewer, a fallback), whatever that agent's own sandbox
+/// says. A folder listed as "dir/" counts by its own name, and so does a file or link
+/// named like a settings folder.
+pub(super) fn agent_config_changes(paths: &[String]) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut hits: Vec<String> = Vec::new();
-    for path in changed.chain(d.untracked.iter().map(String::as_str)) {
-        if is_agent_config(path) && seen.insert(path) {
-            hits.push(path.to_owned());
+    for path in paths {
+        if is_agent_config(path) && seen.insert(path.as_str()) {
+            hits.push(path.clone());
         }
     }
     hits
@@ -112,9 +110,26 @@ pub(super) fn agent_config_changes(d: &SessionDiff) -> Vec<String> {
 
 fn is_agent_config(path: &str) -> bool {
     let path = go_lower(&path.replace('\\', "/"));
-    let mut parts = path.split('/').rev();
-    let name = parts.next().unwrap_or_default();
-    AGENT_CONFIG_NAMES.contains(&name) || parts.any(|dir| AGENT_CONFIG_DIRS.contains(&dir))
+    let path = path.strip_suffix('/').unwrap_or(&path);
+    let name = path.rsplit('/').next().unwrap_or_default();
+    AGENT_CONFIG_NAMES.contains(&name) || path.split('/').any(|p| AGENT_CONFIG_DIRS.contains(&p))
+}
+
+/// The pathspecs that match the tracked files [`agent_config_changes`] would flag, at
+/// any depth and in any case, sorted (Go: `agentConfigPathspecs`).
+pub(crate) fn agent_config_pathspecs() -> Vec<String> {
+    let mut specs: Vec<String> = AGENT_CONFIG_NAMES
+        .iter()
+        .map(|name| format!(":(glob,icase)**/{name}"))
+        .chain(AGENT_CONFIG_DIRS.iter().flat_map(|dir| {
+            [
+                format!(":(glob,icase)**/{dir}"),
+                format!(":(glob,icase)**/{dir}/**"),
+            ]
+        }))
+        .collect();
+    specs.sort();
+    specs
 }
 
 /// Whether the relay ends after a review (Go: `relayShouldStop`). A missing verdict
