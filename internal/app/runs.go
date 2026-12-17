@@ -7,6 +7,7 @@ import (
 	"log"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -577,30 +578,23 @@ func cutTail(s string, n int) string {
 // hooks, tool servers or trusted instructions when they start in a folder.
 var (
 	agentConfigNames = map[string]bool{"claude.md": true, "claude.local.md": true, "agents.md": true,
-		"gemini.md": true, ".mcp.json": true}
+		"agents.override.md": true, "gemini.md": true, ".mcp.json": true}
 	agentConfigDirs = map[string]bool{".claude": true, ".codex": true, ".gemini": true, ".agents": true,
 		".agent": true, ".antigravity": true, ".cursor": true}
 )
 
-// agentConfigChanges lists changed or new files that another agent's CLI would load
-// from this folder. An agent that writes them could take over the next agent started
-// there (a reviewer, a fallback), whatever that agent's own sandbox says.
-func agentConfigChanges(d SessionDiffResult) []string {
-	var paths []string
-	for _, line := range strings.Split(d.Diff, "\n") {
-		if rest, ok := strings.CutPrefix(line, "diff --git a/"); ok {
-			if i := strings.Index(rest, " b/"); i >= 0 {
-				paths = append(paths, rest[:i], rest[i+3:])
-			}
-		}
-	}
-	paths = append(paths, d.Untracked...)
+// agentConfigChanges picks, from the changed paths, the files that another agent's CLI
+// would load from this folder. An agent that writes them could take over the next agent
+// started there (a reviewer, a fallback), whatever that agent's own sandbox says. A
+// folder listed as "dir/" counts by its own name, and so does a file or link named like
+// a settings folder.
+func agentConfigChanges(paths []string) []string {
 	seen := map[string]bool{}
 	var hits []string
 	for _, p := range paths {
-		parts := strings.Split(strings.ToLower(strings.ReplaceAll(p, "\\", "/")), "/")
+		parts := strings.Split(strings.ToLower(strings.TrimSuffix(strings.ReplaceAll(p, "\\", "/"), "/")), "/")
 		hit := agentConfigNames[parts[len(parts)-1]]
-		for _, part := range parts[:len(parts)-1] {
+		for _, part := range parts {
 			hit = hit || agentConfigDirs[part]
 		}
 		if hit && !seen[p] {
@@ -611,17 +605,31 @@ func agentConfigChanges(d SessionDiffResult) []string {
 	return hits
 }
 
+// agentConfigPathspecs matches the tracked files agentConfigChanges would flag, at any
+// depth and in any case, for Git commands that take pathspecs.
+func agentConfigPathspecs() []string {
+	var specs []string
+	for name := range agentConfigNames {
+		specs = append(specs, ":(glob,icase)**/"+name)
+	}
+	for dir := range agentConfigDirs {
+		specs = append(specs, ":(glob,icase)**/"+dir, ":(glob,icase)**/"+dir+"/**")
+	}
+	sort.Strings(specs)
+	return specs
+}
+
 // guardFolder refuses to start another agent in a member's folder when the work so
 // far changed agent configuration files.
 func (c *runCtl) guardFolder(member int, next string) error {
 	c.mu.Lock()
 	sid := c.state.Members[member].SessionID
 	c.mu.Unlock()
-	d, err := c.m.SessionDiff(sid)
+	paths, err := c.m.guardPaths(sid)
 	if err != nil {
 		return err
 	}
-	if hits := agentConfigChanges(d); len(hits) > 0 {
+	if hits := agentConfigChanges(paths); len(hits) > 0 {
 		return fmt.Errorf("the work changed agent configuration files (%s), which %s would load and obey; "+
 			"Orchestra will not start it in that folder. Check those files yourself", strings.Join(hits, ", "), next)
 	}
