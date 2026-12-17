@@ -8,9 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Adeel0-0/agent-orchestra/internal/bus"
 	"github.com/Adeel0-0/agent-orchestra/internal/config"
@@ -714,7 +716,8 @@ const guardWalkLimit = 200_000
 // guardPaths lists every path that changed in a session's folder since its base, for
 // the agent-settings guard: tracked changes (staged, unstaged or committed; both names
 // of a rename), untracked files, and ignored files. Names come NUL-separated, so none is
-// quoted. Git lists a wholly ignored folder, a nested repository and a staged one as the
+// quoted, and taken as they are, not decoded, so a name that is not UTF-8 still names
+// its file. Git lists a wholly ignored folder, a nested repository and a staged one as the
 // folder alone; those folders are read file by file (links are not followed, nested
 // ".git" folders are skipped). The diff doesn't look inside nested repositories, so
 // their configuration runs nothing. A tracked agent-settings file that Git was told not
@@ -726,7 +729,7 @@ func (m *Manager) guardPaths(sid string) ([]string, error) {
 		return nil, err
 	}
 	list := func(args ...string) ([]string, error) {
-		out, truncated, err := gitRead(t.cwd, gitOutputLimit, append(t.pin, args...)...)
+		out, truncated, err := gitReadRaw(t.cwd, gitOutputLimit, append(t.pin, args...)...)
 		if err != nil {
 			return nil, err
 		}
@@ -765,16 +768,36 @@ func (m *Manager) guardPaths(sid string) ([]string, error) {
 			paths = append(paths, name)
 		}
 	}
-	return walkGuardFolders(t.cwd, paths)
+	gone, err := list("diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=dirty", "--diff-filter=D", t.base, "--")
+	if err != nil {
+		return nil, err
+	}
+	deleted := map[string]bool{}
+	for _, name := range gone {
+		deleted[name] = true
+	}
+	return walkGuardFolders(t.cwd, paths, deleted)
 }
 
 // walkGuardFolders adds the files inside every listed path that is a folder on disk.
-func walkGuardFolders(cwd string, paths []string) ([]string, error) {
+// A listed path missing from disk is skipped only if Git reports it deleted: anything
+// else missing (a folder Git listed, a nested repository, a name the file system holds
+// in another form) can't be read, so the guard refuses. A name holding U+FFFD always
+// refuses: Git for Windows writes U+FFFD for a name it could not convert, so the real
+// folder can't be named, and a decoy may hold the same name.
+func walkGuardFolders(cwd string, paths []string, deleted map[string]bool) ([]string, error) {
 	out := append([]string(nil), paths...)
 	for _, p := range paths {
+		// The character itself, not a byte that fails to decode (ContainsRune would match
+		// those too): on Linux and macOS a name that isn't UTF-8 names its file exactly.
+		// On Windows such a name refuses too, since Go would look up U+FFFD in place of
+		// its bad bytes (Git never writes one there; this is a backstop).
+		if strings.Contains(p, "\uFFFD") || runtime.GOOS == "windows" && !utf8.ValidString(p) {
+			return nil, requestErr("Could not check " + p + " for agent settings")
+		}
 		root := filepath.Join(cwd, filepath.FromSlash(strings.TrimSuffix(p, "/")))
 		info, err := os.Lstat(root)
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) && deleted[p] {
 			continue // a deleted file
 		}
 		if err != nil {

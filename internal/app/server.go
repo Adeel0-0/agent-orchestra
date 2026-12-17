@@ -743,6 +743,17 @@ func (c *capWriter) Write(p []byte) (int, error) {
 // is capped at limit bytes (truncated=true), and it times out after 10 seconds.
 // output is nil when git is missing or exits non-zero.
 func gitRead(cwd string, limit int, args ...string) (output *string, truncated bool, err error) {
+	raw, truncated, err := gitReadRaw(cwd, limit, args...)
+	if raw == nil {
+		return nil, truncated, err
+	}
+	s := decodeReplace([]byte(*raw))
+	return &s, truncated, err
+}
+
+// gitReadRaw is gitRead without decoding: output holds git's bytes as they are, so a
+// file name that is not UTF-8 still names its file.
+func gitReadRaw(cwd string, limit int, args ...string) (output *string, truncated bool, err error) {
 	timeout, stop := context.WithTimeout(context.Background(), gitTimeout)
 	defer stop()
 	run, kill := context.WithCancel(timeout)
@@ -764,7 +775,7 @@ func gitRead(cwd string, limit int, args ...string) (output *string, truncated b
 	}
 	waitErr := cmd.Wait()
 	if out.truncated {
-		s := decodeReplace(out.buf[:limit])
+		s := string(out.buf[:limit])
 		return &s, true, nil
 	}
 	if errors.Is(timeout.Err(), context.DeadlineExceeded) {
@@ -773,7 +784,7 @@ func gitRead(cwd string, limit int, args ...string) (output *string, truncated b
 	if waitErr != nil {
 		return nil, false, nil
 	}
-	s := decodeReplace(out.buf)
+	s := string(out.buf)
 	return &s, false, nil
 }
 
