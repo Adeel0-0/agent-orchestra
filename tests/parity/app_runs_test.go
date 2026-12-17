@@ -252,9 +252,10 @@ func runSteps() []runStep {
 			agentSpec("codex", "say One.;write greeting.txt v1;write new.txt n|write greeting.txt v2;say Two."),
 			agentSpec("claude", "ask;say Please <fix>.~VERDICT: CHANGES|say Not yet, see:~```~VERDICT: APPROVE~```|say Fine & good.~**verdict: approve**")),
 			verifyCommand("git status --short")),
-		get("run in the list", ok, "/api/projects/{pid}/runs"),
 		ended("relay ends", `"status":"done"`, `"verdict":"changes"`, `"verdict":"none"`, `"verdict":"approve"`, "denied",
 			"Verification passed", "<review>", "asked for changes"),
+		// After the end: a running relay's list depends on how far it got.
+		get("run in the list", ok, "/api/projects/{pid}/runs"),
 		keep("keep a relay", conflict, `{"session_id":"{m0}"}`),
 		cancel("cancel an ended run", ok, "{run}"),
 		with(relay("relay without approval", "x", 1, agentSpec("codex", "say nothing to do"), map[string]any{"player": "claude", "model": nil}),

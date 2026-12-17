@@ -1,8 +1,8 @@
 name: CI
 
 # Runs the checks from .claude/rules/agent-orchestra.md on every pull request and on
-# main: Go and Rust tests on Windows and Linux, macOS build checks from Linux; the UI
-# unit tests and build; the browser tests.
+# main: Go and Rust tests on Windows and Linux, macOS build checks from Linux; every
+# Rust program compared with Go; the UI unit tests and build; the browser tests.
 on:
   pull_request:
   push:
@@ -39,6 +39,9 @@ jobs:
       - name: go vet with the paritytest tag (the key test tool)
         run: go vet -tags paritytest ./...
       - name: go test
+        # Comparison reports then show the differing text; their data is made up.
+        env:
+          PARITY_SHOW_TEXT: "1"
         run: go test -count=1 -timeout 20m ./...
       # macOS tests were dropped on 2026-12-09 (owner): GitHub's hosted macOS runners
       # kept cancelling jobs before they started. macOS is still built and vetted here,
@@ -62,7 +65,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      # Go builds the Go lock holder that the Rust one is compared with.
+      # Go builds the Go key tool that the Rust one is compared with.
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -89,69 +92,8 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets --locked --features orchestra-platform/parity-tools -- -D warnings
           cargo test --workspace --locked --features orchestra-platform/parity-tools
-      - name: Go and Rust exclude each other on both OS locks
-        shell: bash
-        run: |
-          cargo build --locked -p orchestra-platform --example lock_holder
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            holder="$(pwd -W)/target/debug/examples/lock_holder.exe"
-          else
-            holder="$PWD/target/debug/examples/lock_holder"
-          fi
-          tests='^(TestOnlyOneProgramHoldsTheGuardLock|TestOnlyOneProgramHoldsTheServerLock|TestALockIsFreedWhenItsHolderCrashes|TestServerLockFileContents)$'
-          PARITY_CANDIDATE_LOCKER="$holder" go test -count=1 -v -run "$tests" ./tests/parity | tee lock-tests.log
-          # A renamed test would make -run match nothing and still pass: require all four.
-          passed=$(grep -c '^--- PASS: Test' lock-tests.log || true)
-          if [ "$passed" != "4" ]; then
-            echo "expected 4 lock tests to pass, got $passed"
-            exit 1
-          fi
-      - name: Go and Rust find, start and stop processes the same way
-        shell: bash
-        run: |
-          cargo build --locked -p orchestra-platform --example proc_tool
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            tool="$(pwd -W)/target/debug/examples/proc_tool.exe"
-          else
-            tool="$PWD/target/debug/examples/proc_tool"
-          fi
-          tests='^(TestProgramSearchMatches|TestShimGuardMatches|TestStoppingEndsTheWholeTree|TestShimReceivesTheSameArguments|TestNodeBehindAShimGetsTheArgumentsSent)$'
-          PARITY_CANDIDATE_PROCS="$tool" go test -count=1 -v -run "$tests" ./tests/parity | tee proc-tests.log
-          # A renamed test would make -run match nothing and still pass: require them all.
-          # The two .cmd argument tests only run on Windows.
-          want=3
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            want=5
-          fi
-          passed=$(grep -c '^--- PASS: Test' proc-tests.log || true)
-          if [ "$passed" != "$want" ]; then
-            echo "expected $want process tests to pass, got $passed"
-            exit 1
-          fi
-      - name: Go and Rust open the same database folder the same way
-        shell: bash
-        run: |
-          cargo build --locked -p orchestra --example db_tool
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            tool="$(pwd -W)/target/debug/examples/db_tool.exe"
-          else
-            tool="$PWD/target/debug/examples/db_tool"
-          fi
-          # TestDatabaseTestsCatchBrokenTools only compares Go with itself, so it runs in
-          # the Go job; here only the comparison with Rust runs.
-          PARITY_CANDIDATE_DB="$tool" go test -count=1 -v -run '^TestDatabaseParity$' ./tests/parity | tee db-tests.log
-          # A renamed test would make -run match nothing and still pass, and a skipped
-          # one would compare nothing: require the test and all 5 of its parts to pass.
-          if grep -q -- '--- SKIP' db-tests.log; then
-            echo "a database test was skipped"
-            exit 1
-          fi
-          passed=$(grep -c -- '--- PASS: TestDatabaseParity' db-tests.log || true)
-          if [ "$passed" != "6" ]; then
-            echo "expected TestDatabaseParity and its 5 parts to pass, got $passed"
-            exit 1
-          fi
-
+      # Locks, processes, the database and every other program are compared in the
+      # parity job; only the keys stay here, because they need a keyring.
       - name: Start a Secret Service for the key tests (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -206,6 +148,46 @@ jobs:
             echo "expected $want key tests to pass, got $passed"
             exit 1
           fi
+
+  parity:
+    name: Go and Rust compared (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      # Not go.mod's 1.22: Rust copies Go 1.27.2, whose standard library words errors
+      # and answers some requests differently (docs/rust/PORTING.md, "Which Go builds
+      # the reference", approved 2026-12-05). The Go job keeps testing 1.22.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.2"
+      - name: Rust toolchain pinned by rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          cargo --version
+      - name: Git identity for tests that create commits
+        run: |
+          git config --global user.name "Orchestra CI"
+          git config --global user.email "ci@example.invalid"
+      # The whole comparison suite with every Rust program as the candidate. It fails
+      # unless each test passes, apart from a fixed list expected to skip on this OS.
+      - name: Every Rust program does what Go does
+        shell: bash
+        # Reports then show the differing text; every scenario uses made-up data.
+        env:
+          PARITY_SHOW_TEXT: "1"
+        run: .github/scripts/parity.sh "$RUNNER_OS"
+      - name: Keep the comparison log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-${{ matrix.os }}
+          path: parity-results
+          retention-days: 7
 
   ui:
     name: UI unit tests and build

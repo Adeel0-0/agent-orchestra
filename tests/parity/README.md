@@ -28,6 +28,15 @@ go test -count=1 ./tests/parity
 Remove-Item Env:PARITY_REFERENCE, Env:PARITY_CANDIDATE
 ```
 
+To compare every Rust program with Go at once, as CI's parity job does, run
+`.github/scripts/parity.sh Windows` (or `Linux`) from Git Bash. It builds the Rust
+programs and the Go reference, sets every candidate variable, runs the suite and then
+checks the result with `.github/scripts/parity-check.sh`: each test must pass, except a
+fixed list that must skip on that OS (the checks that build broken copies of Go, and the
+key tests, which run in their own CI step). A missing variable makes the suite compare
+Go with itself without failing, so a check that should have skipped and passed instead
+fails the job. Set `PARITY_OUT` to keep the log outside the checkout.
+
 Reports group differences by a short **fingerprint**: the part that differs, where the
 first difference is, and the change in length. Differences in one group probably have
 the same cause. Reports leave out the text. To include it, set `PARITY_SHOW_TEXT=1`,

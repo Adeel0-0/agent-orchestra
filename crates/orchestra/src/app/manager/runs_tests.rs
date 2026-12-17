@@ -865,12 +865,13 @@ fn an_idle_turn_is_stopped_and_fails_the_run() {
     assert!(!rf.f.manager.busy(&run.state.members[0].session_id));
 }
 
-/// The idle limit counts from the last event, not from the start of the turn.
+/// The idle limit counts from the last event, not from the start of the turn: the turn
+/// lasts twice the limit, with a report every tenth of it (a busy machine may pause).
 #[test]
 fn a_turn_that_keeps_reporting_is_not_idle() {
     let slow = script(|t| {
-        for _ in 0..8 {
-            std::thread::sleep(Duration::from_millis(100));
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(200));
             t.say("still here ");
         }
         t.done()
@@ -879,12 +880,13 @@ fn a_turn_that_keeps_reporting_is_not_idle() {
         "not_idle",
         &[("codex", slow), ("claude", approver())],
         |m| {
-            m.run_idle = Duration::from_millis(600);
+            m.run_idle = Duration::from_secs(2);
         },
     ) else {
         return;
     };
-    assert_eq!(rf.finished(RELAY).status, RUN_DONE);
+    let run = rf.finished(RELAY);
+    assert_eq!(run.status, RUN_DONE, "{}", run.state.error);
 }
 
 /// Go's `runTurn`: a coordinator that fell behind (here it is kept answering a request
