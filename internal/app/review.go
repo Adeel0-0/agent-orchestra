@@ -639,33 +639,15 @@ type SessionDiffResult struct {
 // session's worktree is gone, so its diff is empty.
 func (m *Manager) SessionDiff(sid string) (SessionDiffResult, error) {
 	out := SessionDiffResult{Untracked: []string{}}
-	session, err := m.store.Session(sid)
-	if err != nil {
+	t, err := m.diffTarget(sid)
+	if err != nil || t.base == "" {
 		return out, err
 	}
-	if session.BaseCommit == nil || *session.BaseCommit == "" {
+	out.Base = t.base
+	if t.closed {
 		return out, nil
 	}
-	out.Base = *session.BaseCommit
-	if closedStatus(session.Status) {
-		return out, nil
-	}
-	cwd, err := m.folderOf(session)
-	if err != nil {
-		return out, err
-	}
-	var pin []string
-	if session.Worktree != nil && *session.Worktree != "" {
-		project, err := m.store.Project(session.ProjectID)
-		if err != nil {
-			return out, err
-		}
-		repo, err := openSessionRepo(project.Path, cwd)
-		if err != nil {
-			return out, err
-		}
-		pin = repo.args()
-	}
+	cwd, pin := t.cwd, t.pin
 	diff, truncated, err := gitRead(cwd, gitOutputLimit, append(pin, "diff", "--no-ext-diff", "--no-textconv", out.Base, "--")...)
 	if err != nil {
 		return out, err
@@ -687,6 +669,151 @@ func (m *Manager) SessionDiff(sid string) (SessionDiffResult, error) {
 	}
 	return out, nil
 }
+
+// diffTarget is what a session's changes are measured in: its base commit, its folder,
+// and the Git arguments that pin a worktree to its repository.
+type diffTarget struct {
+	base, cwd string
+	pin       []string
+	closed    bool // a closed session's folder is not read
+}
+
+func (m *Manager) diffTarget(sid string) (diffTarget, error) {
+	var t diffTarget
+	session, err := m.store.Session(sid)
+	if err != nil {
+		return t, err
+	}
+	if session.BaseCommit == nil || *session.BaseCommit == "" {
+		return t, nil
+	}
+	t.base = *session.BaseCommit
+	if t.closed = closedStatus(session.Status); t.closed {
+		return t, nil
+	}
+	if t.cwd, err = m.folderOf(session); err != nil {
+		return t, err
+	}
+	if session.Worktree != nil && *session.Worktree != "" {
+		project, err := m.store.Project(session.ProjectID)
+		if err != nil {
+			return t, err
+		}
+		repo, err := openSessionRepo(project.Path, t.cwd)
+		if err != nil {
+			return t, err
+		}
+		t.pin = repo.args()
+	}
+	return t, nil
+}
+
+// guardWalkLimit caps the files guardPaths reads inside folders Git lists whole.
+const guardWalkLimit = 200_000
+
+// guardPaths lists every path that changed in a session's folder since its base, for
+// the agent-settings guard: tracked changes (staged, unstaged or committed; both names
+// of a rename), untracked files, and ignored files. Names come NUL-separated, so none is
+// quoted. Git lists a wholly ignored folder, a nested repository and a staged one as the
+// folder alone; those folders are read file by file (links are not followed, nested
+// ".git" folders are skipped). The diff doesn't look inside nested repositories, so
+// their configuration runs nothing. A tracked agent-settings file that Git was told not
+// to check (assume-unchanged or skip-worktree) fails the guard, since its edits would
+// not show. The list is complete or an error: a cut or failed listing must not pass.
+func (m *Manager) guardPaths(sid string) ([]string, error) {
+	t, err := m.diffTarget(sid)
+	if err != nil || t.base == "" || t.closed {
+		return nil, err
+	}
+	list := func(args ...string) ([]string, error) {
+		out, truncated, err := gitRead(t.cwd, gitOutputLimit, append(t.pin, args...)...)
+		if err != nil {
+			return nil, err
+		}
+		if out == nil {
+			return nil, requestErr("Git could not list the changed files; the saved base may no longer exist")
+		}
+		if truncated {
+			return nil, requestErr("Too many changed files to check for agent settings")
+		}
+		var names []string
+		for _, name := range strings.Split(*out, "\x00") {
+			if name != "" {
+				names = append(names, name)
+			}
+		}
+		return names, nil
+	}
+	var paths []string
+	for _, args := range [][]string{
+		{"diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=dirty", t.base, "--"},
+		{"ls-files", "--others", "--exclude-standard", "-z"},
+		{"ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"},
+	} {
+		names, err := list(args...)
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, names...)
+	}
+	flagged, err := list(append([]string{"ls-files", "-v", "-z", "--"}, agentConfigPathspecs()...)...)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range flagged {
+		if tag, name, ok := strings.Cut(entry, " "); ok && (tag == "S" || strings.ToLower(tag) == tag) {
+			paths = append(paths, name)
+		}
+	}
+	return walkGuardFolders(t.cwd, paths)
+}
+
+// walkGuardFolders adds the files inside every listed path that is a folder on disk.
+func walkGuardFolders(cwd string, paths []string) ([]string, error) {
+	out := append([]string(nil), paths...)
+	for _, p := range paths {
+		root := filepath.Join(cwd, filepath.FromSlash(strings.TrimSuffix(p, "/")))
+		info, err := os.Lstat(root)
+		if errors.Is(err, os.ErrNotExist) {
+			continue // a deleted file
+		}
+		if err != nil {
+			return nil, requestErr("Could not check " + p + " for agent settings")
+		}
+		if !info.IsDir() {
+			continue
+		}
+		err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if path == root {
+				return nil
+			}
+			if d.IsDir() && d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			if len(out) >= guardWalkLimit {
+				return errGuardWalkLimit
+			}
+			rel, err := filepath.Rel(cwd, path)
+			if err != nil {
+				return err
+			}
+			out = append(out, filepath.ToSlash(rel))
+			return nil
+		})
+		if errors.Is(err, errGuardWalkLimit) {
+			return nil, requestErr("Too many changed files to check for agent settings")
+		}
+		if err != nil {
+			return nil, requestErr("Could not check " + p + " for agent settings")
+		}
+	}
+	return out, nil
+}
+
+var errGuardWalkLimit = errors.New("guard walk limit")
 
 // WaitJobs blocks until background review jobs (Verify) have finished.
 func (m *Manager) WaitJobs() { m.jobs.Wait() }
