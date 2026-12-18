@@ -449,7 +449,7 @@ var brokenRunTools = []broken{
 	{"a quoted verdict counts", "internal/app/runs.go", "fenced = !fenced\n", "fenced = false\n"},
 	{"the reviewer's requests wait for the user", "internal/app/runs.go", "reviewPrompt(req.Prompt, round, d), true)", "reviewPrompt(req.Prompt, round, d), false)"},
 	{"agent settings are only found at the top", "internal/app/runs.go", "hit := agentConfigNames[parts[len(parts)-1]]", "hit := len(parts) == 1 && agentConfigNames[parts[0]]"},
-	{"agent settings in listed folders are missed", "internal/app/review.go", "return walkGuardFolders(t.cwd, paths)", "return paths, nil"},
+	{"agent settings in listed folders are missed", "internal/app/review.go", "return walkGuardFolders(t.cwd, paths, deleted)", "return paths, nil"},
 	{"a file named like a settings folder passes", "internal/app/runs.go", "for _, part := range parts {", "for _, part := range parts[:len(parts)-1] {"},
 	{"a fallback starts beside agent settings", "internal/app/runs.go",
 		`c.guardFolder(member, "the fallback agent ("+fb.Player+")"); err != nil {`, `c.guardFolder(member, "the fallback agent ("+fb.Player+")"); err != nil && false {`},
