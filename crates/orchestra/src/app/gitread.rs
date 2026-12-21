@@ -26,6 +26,12 @@ pub(crate) struct GitOutput {
     pub truncated: bool,
 }
 
+/// [`GitOutput`] as git's bytes, not decoded (Go's `gitReadRaw`).
+pub(crate) struct GitBytes {
+    pub bytes: Vec<u8>,
+    pub truncated: bool,
+}
+
 /// Runs `git -c core.fsmonitor=false -c safe.bareRepository=explicit --no-pager
 /// --no-optional-locks -C <cwd> <args>` as Go's `gitRead` does: stdin empty, stderr
 /// discarded, output capped at `limit` bytes (git is killed past it), 10 seconds at
@@ -41,6 +47,23 @@ pub(crate) fn git_read(
     limit: usize,
     args: &[&str],
 ) -> Result<Option<GitOutput>, ApiError> {
+    Ok(git_read_raw(cwd, limit, args)?.map(|out| GitOutput {
+        text: decode_replace(&out.bytes),
+        truncated: out.truncated,
+    }))
+}
+
+/// Go's `gitReadRaw`: [`git_read`] without decoding, so a file name that is not UTF-8
+/// still names its file.
+///
+/// # Errors
+///
+/// As [`git_read`].
+pub(crate) fn git_read_raw(
+    cwd: &str,
+    limit: usize,
+    args: &[&str],
+) -> Result<Option<GitBytes>, ApiError> {
     let Some(git) = find::resolve("git") else {
         return Ok(None);
     };
@@ -69,7 +92,7 @@ fn run_capped(
     argv: &[&str],
     limit: usize,
     timeout: Duration,
-) -> Result<Option<GitOutput>, ApiError> {
+) -> Result<Option<GitBytes>, ApiError> {
     let git = program;
     let mut child = Command::new(git)
         .args(argv)
@@ -107,16 +130,16 @@ fn run_capped(
     let finished = output.recv_timeout(WAIT_DELAY).is_ok();
     let kept = kept.lock().unwrap_or_else(PoisonError::into_inner).clone();
     if full.load(Ordering::SeqCst) {
-        return Ok(Some(GitOutput {
-            text: decode_replace(&kept[..limit.min(kept.len())]),
+        return Ok(Some(GitBytes {
+            bytes: kept[..limit.min(kept.len())].to_vec(),
             truncated: true,
         }));
     }
     if timed_out {
         return Err(ApiError::Request("Git inspection timed out".to_owned()));
     }
-    Ok((finished && exited_ok).then(|| GitOutput {
-        text: decode_replace(&kept),
+    Ok((finished && exited_ok).then_some(GitBytes {
+        bytes: kept,
         truncated: false,
     }))
 }
@@ -202,7 +225,12 @@ pub(crate) mod tests {
             .unwrap()
             .expect("output");
         // What came first (the echo, or on Windows maybe ping's banner) is kept.
-        assert_eq!((out.text.len(), out.truncated), (5, true), "{:?}", out.text);
+        assert_eq!(
+            (out.bytes.len(), out.truncated),
+            (5, true),
+            "{:?}",
+            out.bytes
+        );
         assert!(
             started.elapsed() < Duration::from_secs(8),
             "{:?}",
