@@ -1,11 +1,12 @@
 //! Isolated sessions and every session's diff (Go: `CreateIsolatedSession` and
 //! `SessionDiff` in `internal/app/review.go`).
 
+use std::collections::HashSet;
 use std::io;
 use std::path::Path;
 
 use crate::app::errors::ApiError;
-use crate::app::gitread::git_read;
+use crate::app::gitread::{decode_replace, git_read, git_read_raw};
 use crate::app::gitrun::GIT_OUTPUT_LIMIT;
 use crate::app::worktree::{SessionRepo, create_worktree, remove_worktree, worktree_root};
 use crate::store::{NewSession, Session};
@@ -159,25 +160,26 @@ impl Manager {
     /// Go's `guardPaths`: every path that changed in a session's folder since its base,
     /// for the agent-settings guard. Tracked changes (staged, unstaged or committed;
     /// both names of a rename), untracked files and ignored files, NUL-separated so none
-    /// is quoted. Git lists a wholly ignored folder, a nested repository and a staged
-    /// one as the folder alone; those folders are read file by file (links are not
-    /// followed, nested `.git` folders are skipped). The diff doesn't look inside nested
-    /// repositories, so their configuration runs nothing. A tracked settings file Git
-    /// was told not to check (assume-unchanged or skip-worktree) is listed too, since
+    /// is quoted, and kept as Git's bytes, not decoded, so a name that is not UTF-8 still
+    /// names its file. Git lists a wholly ignored folder, a nested repository and a
+    /// staged one as the folder alone; those folders are read file by file (links are
+    /// not followed, nested `.git` folders are skipped). The diff doesn't look inside
+    /// nested repositories, so their configuration runs nothing. A tracked settings file
+    /// Git was told not to check (assume-unchanged or skip-worktree) is listed too, since
     /// its edits would not show.
     ///
     /// # Errors
     ///
-    /// The session lookup's errors, and a 400 when a listing fails or is cut: an
-    /// incomplete list must not pass the guard.
-    pub(crate) fn guard_paths(&self, sid: &str) -> Result<Vec<String>, ApiError> {
+    /// The session lookup's errors, and a 400 when a listing fails or is cut, or a
+    /// listed path can't be read: an incomplete list must not pass the guard.
+    pub(crate) fn guard_paths(&self, sid: &str) -> Result<Vec<Vec<u8>>, ApiError> {
         let t = self.diff_target(sid)?;
         if t.base.is_empty() || t.closed {
             return Ok(Vec::new());
         }
-        let list = |args: &[&str]| -> Result<Vec<String>, ApiError> {
+        let list = |args: &[&str]| -> Result<Vec<Vec<u8>>, ApiError> {
             let args = t.args(args);
-            let Some(out) = git_read(&t.cwd, GIT_OUTPUT_LIMIT, &as_strs(&args))? else {
+            let Some(out) = git_read_raw(&t.cwd, GIT_OUTPUT_LIMIT, &as_strs(&args))? else {
                 return Err(ApiError::Request(
                     "Git could not list the changed files; the saved base may no longer exist"
                         .to_owned(),
@@ -187,25 +189,24 @@ impl Manager {
                 return Err(too_many_changed_files());
             }
             Ok(out
-                .text
-                .split('\0')
+                .bytes
+                .split(|&b| b == 0)
                 .filter(|name| !name.is_empty())
-                .map(str::to_owned)
+                .map(<[u8]>::to_vec)
                 .collect())
         };
+        let diff = [
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--ignore-submodules=dirty",
+        ];
         let mut paths = Vec::new();
         for args in [
-            &[
-                "diff",
-                "--name-only",
-                "-z",
-                "--no-renames",
-                "--ignore-submodules=dirty",
-                &t.base,
-                "--",
-            ][..],
-            &["ls-files", "--others", "--exclude-standard", "-z"],
-            &[
+            [&diff[..], &[&t.base, "--"]].concat(),
+            vec!["ls-files", "--others", "--exclude-standard", "-z"],
+            vec![
                 "ls-files",
                 "--others",
                 "--ignored",
@@ -214,7 +215,7 @@ impl Manager {
                 "-z",
             ],
         ] {
-            paths.extend(list(args)?);
+            paths.extend(list(&args)?);
         }
         let specs = agent_config_pathspecs();
         let flag_args: Vec<&str> = ["ls-files", "-v", "-z", "--"]
@@ -222,27 +223,55 @@ impl Manager {
             .chain(specs.iter().map(String::as_str))
             .collect();
         for entry in list(&flag_args)? {
-            if let Some((tag, name)) = entry.split_once(' ')
-                && (tag == "S" || go_lower(tag) == tag)
+            if let Some(space) = entry.iter().position(|&b| b == b' ')
+                && is_unchecked_tag(&entry[..space])
             {
-                paths.push(name.to_owned());
+                paths.push(entry[space + 1..].to_vec());
             }
         }
-        walk_guard_folders(&t.cwd, &paths)
+        let gone = list(&[&diff[..], &["--diff-filter=D", &t.base, "--"]].concat())?;
+        let deleted: HashSet<Vec<u8>> = gone.into_iter().collect();
+        walk_guard_folders(&t.cwd, &paths, &deleted)
     }
+}
+
+/// Go's test of an `ls-files -v` tag: `S` (skip-worktree) or lowercase (assume-unchanged),
+/// where Go's `strings.ToLower(tag) == tag` also fails for a tag that isn't UTF-8.
+fn is_unchecked_tag(tag: &[u8]) -> bool {
+    tag == b"S" || go_lower(&decode_replace(tag)).as_bytes() == tag
 }
 
 /// Go's `walkGuardFolders`: adds the files inside every listed path that is a folder on
 /// disk, in Go's order (each folder's entries sorted by name, depth first, a folder
-/// before what it holds).
-fn walk_guard_folders(cwd: &str, paths: &[String]) -> Result<Vec<String>, ApiError> {
+/// before what it holds). A listed path missing from disk is skipped only if Git reports
+/// it deleted: anything else missing (a folder Git listed, a nested repository, a name the
+/// file system holds in another form) can't be read, so the guard refuses. A name holding
+/// U+FFFD always refuses: Git for Windows writes U+FFFD for a name it could not convert,
+/// so the real folder can't be named, and a decoy may hold the same name. On Windows a
+/// name that isn't UTF-8 refuses too, since Go would look up U+FFFD in place of its bad
+/// bytes (Git never writes one there; this is a backstop).
+fn walk_guard_folders(
+    cwd: &str,
+    paths: &[Vec<u8>],
+    deleted: &HashSet<Vec<u8>>,
+) -> Result<Vec<Vec<u8>>, ApiError> {
+    const REPLACEMENT: &[u8] = "\u{fffd}".as_bytes();
     let mut out = paths.to_vec();
     for p in paths {
-        let rel = p.strip_suffix('/').unwrap_or(p);
-        let root = Path::new(cwd).join(rel);
+        if p.windows(REPLACEMENT.len()).any(|w| w == REPLACEMENT) {
+            return Err(could_not_check(p));
+        }
+        let rel = p.strip_suffix(b"/").unwrap_or(p);
+        // On Windows a name that isn't UTF-8 has no path, so it refuses here.
+        let Some(rel_path) = os_path(rel) else {
+            return Err(could_not_check(p));
+        };
+        let root = Path::new(cwd).join(rel_path);
         let info = match std::fs::symlink_metadata(&root) {
             Ok(info) => info,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue, // a deleted file
+            Err(err) if err.kind() == io::ErrorKind::NotFound && deleted.contains(p) => {
+                continue; // a deleted file
+            }
             Err(_) => return Err(could_not_check(p)),
         };
         if !info.is_dir() {
@@ -257,6 +286,32 @@ fn walk_guard_folders(cwd: &str, paths: &[String]) -> Result<Vec<String>, ApiErr
     Ok(out)
 }
 
+/// A name from Git as a path: its bytes on Unix; on Windows (where Git writes UTF-8, and
+/// anything else was refused first) its text.
+#[cfg(unix)]
+fn os_path(name: &[u8]) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    Some(std::ffi::OsStr::from_bytes(name).into())
+}
+
+#[cfg(not(unix))]
+fn os_path(name: &[u8]) -> Option<std::path::PathBuf> {
+    std::str::from_utf8(name).ok().map(Into::into)
+}
+
+/// A file name as Go holds it: its bytes on Unix; on Windows, UTF-16 made UTF-8 with
+/// U+FFFD for an unpaired surrogate (as Go's and Rust's lossy conversions both do).
+#[cfg(unix)]
+fn name_bytes(name: &std::ffi::OsStr) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+    name.as_bytes().to_vec()
+}
+
+#[cfg(not(unix))]
+fn name_bytes(name: &std::ffi::OsStr) -> Vec<u8> {
+    name.to_string_lossy().into_owned().into_bytes()
+}
+
 /// Why a walk stopped; either way the guard refuses.
 enum Walk {
     /// Past [`GUARD_WALK_LIMIT`].
@@ -268,8 +323,8 @@ enum Walk {
 /// One listed folder of [`walk_guard_folders`], read with an explicit stack: an agent
 /// can nest folders deeper than a thread's stack allows recursion (Go's stacks grow).
 /// `rel` is the folder's path as Git writes it.
-fn walk_folder(root: &Path, rel: &str, out: &mut Vec<String>) -> Result<(), Walk> {
-    let mut stack = vec![(rel.to_owned(), sorted_entries(root)?.into_iter())];
+fn walk_folder(root: &Path, rel: &[u8], out: &mut Vec<Vec<u8>>) -> Result<(), Walk> {
+    let mut stack = vec![(rel.to_vec(), sorted_entries(root)?.into_iter())];
     while let Some((dir, entries)) = stack.last_mut() {
         let Some(entry) = entries.next() else {
             stack.pop();
@@ -282,14 +337,14 @@ fn walk_folder(root: &Path, rel: &str, out: &mut Vec<String>) -> Result<(), Walk
             Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
             Err(_) => return Err(Walk::Io),
         };
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if is_dir && name == ".git" {
+        let name = name_bytes(&entry.file_name());
+        if is_dir && name == b".git" {
             continue;
         }
         if out.len() >= GUARD_WALK_LIMIT {
             return Err(Walk::Limit);
         }
-        let child = format!("{dir}/{name}");
+        let child = [&dir[..], b"/", &name].concat();
         out.push(child.clone());
         if is_dir {
             let inner = sorted_entries(&entry.path())?;
@@ -304,7 +359,7 @@ fn sorted_entries(dir: &Path) -> Result<Vec<std::fs::DirEntry>, Walk> {
     let mut entries = std::fs::read_dir(dir)
         .and_then(|it| it.collect::<io::Result<Vec<_>>>())
         .map_err(|_| Walk::Io)?;
-    entries.sort_by_cached_key(std::fs::DirEntry::file_name);
+    entries.sort_by_cached_key(|e| name_bytes(&e.file_name()));
     Ok(entries)
 }
 
@@ -312,8 +367,12 @@ fn too_many_changed_files() -> ApiError {
     ApiError::Request("Too many changed files to check for agent settings".to_owned())
 }
 
-fn could_not_check(p: &str) -> ApiError {
-    ApiError::Request(format!("Could not check {p} for agent settings"))
+/// Go's refusal for a path; the name is shown decoded, as Go's JSON shows it.
+fn could_not_check(p: &[u8]) -> ApiError {
+    ApiError::Request(format!(
+        "Could not check {} for agent settings",
+        decode_replace(p)
+    ))
 }
 
 fn as_strs(args: &[String]) -> Vec<&str> {

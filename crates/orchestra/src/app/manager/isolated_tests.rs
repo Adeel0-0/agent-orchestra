@@ -1,13 +1,14 @@
 //! Isolated sessions, ported from Go's `internal/app/review_test.go`. Each test names
 //! the Go test it matches.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::app::errors::ApiError;
+use crate::app::gitread::decode_replace;
 use crate::app::gitread::tests::have_git;
 use crate::app::hub::{Hub, SharedStore};
 use crate::app::manager::tests::{ControlledPlayer, Shared};
@@ -312,6 +313,16 @@ fn a_refused_isolated_session_leaves_nothing_behind() {
     );
 }
 
+/// Raw names, as the guard keeps them.
+fn raw(names: &[&str]) -> Vec<Vec<u8>> {
+    names.iter().map(|n| n.as_bytes().to_vec()).collect()
+}
+
+/// The walk's names as text, for comparing.
+fn text(walked: &[Vec<u8>]) -> Vec<String> {
+    walked.iter().map(|n| decode_replace(n)).collect()
+}
+
 /// Go's `walkGuardFolders` on a folder an agent nested very deep: Go's growing stacks
 /// read it whole, so the Rust walk must not overflow a thread's fixed stack. The run's
 /// coordinator thread has the default 2 MiB stack; this test runs on a 256 KiB one.
@@ -327,19 +338,19 @@ fn the_guard_walk_reads_a_very_deep_folder() {
     fs::write(deep.join("CLAUDE.md"), "x\n").unwrap();
     let walked = std::thread::Builder::new()
         .stack_size(256 * 1024)
-        .spawn(move || super::walk_guard_folders(&cwd, &["deep/".to_owned()]))
+        .spawn(move || super::walk_guard_folders(&cwd, &raw(&["deep/"]), &HashSet::new()))
         .unwrap()
         .join()
         .expect("the walk overflowed its stack")
         .unwrap();
     let bottom = format!("deep{}/CLAUDE.md", "/d".repeat(1500));
     assert_eq!(walked.len(), 1 + 1500 + 1);
-    assert_eq!(walked.last(), Some(&bottom));
+    assert_eq!(walked.last(), Some(&bottom.into_bytes()));
 }
 
 /// Go's order and limits: each folder's entries sorted by name, depth first, a folder
 /// before what it holds; `.git` folders skipped but a `.git` file listed; a link not
-/// entered; a deleted path skipped; and past the cap, the guard refuses.
+/// entered; a path Git reports deleted skipped.
 #[test]
 fn the_guard_walk_follows_go() {
     let dir = TestDir::new("guard-order");
@@ -350,9 +361,11 @@ fn the_guard_walk_follows_go() {
         fs::write(path, "x").unwrap();
     }
     let cwd = root.to_string_lossy().into_owned();
-    let listed = ["gone.txt", "b/", "a.txt", "c"].map(str::to_owned);
+    let deleted: HashSet<Vec<u8>> = raw(&["gone.txt"]).into_iter().collect();
+    let walked =
+        super::walk_guard_folders(&cwd, &raw(&["gone.txt", "b/", "a.txt", "c"]), &deleted).unwrap();
     assert_eq!(
-        super::walk_guard_folders(&cwd, &listed).unwrap(),
+        text(&walked),
         [
             "gone.txt",
             "b/",
@@ -367,7 +380,110 @@ fn the_guard_walk_follows_go() {
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(root.join("b"), root.join("link")).unwrap();
-        let walked = super::walk_guard_folders(&cwd, &["link".to_owned()]).unwrap();
-        assert_eq!(walked, ["link"]);
+        let walked = super::walk_guard_folders(&cwd, &raw(&["link"]), &deleted).unwrap();
+        assert_eq!(text(&walked), ["link"]);
+    }
+}
+
+/// Go: `TestGuardWalkRefusesPathsItCannotFind`. A listed path missing from disk is
+/// skipped only if Git reports it deleted; anything else missing stops the guard, and so
+/// does a name holding U+FFFD (on Windows, also a name that isn't UTF-8: Go would look up
+/// U+FFFD in place of its bad bytes, a decoy's name).
+#[test]
+fn the_guard_walk_refuses_paths_it_cannot_find() {
+    let dir = TestDir::new("guard-missing");
+    let root = dir.path();
+    fs::create_dir_all(root.join("real\u{fffd}")).unwrap();
+    fs::write(root.join("real\u{fffd}").join("x.txt"), "x").unwrap();
+    let cwd = root.to_string_lossy().into_owned();
+    let deleted: HashSet<Vec<u8>> = raw(&["gone.txt", "gone\u{fffd}.txt"]).into_iter().collect();
+    let walked = super::walk_guard_folders(&cwd, &raw(&["gone.txt"]), &deleted).unwrap();
+    assert_eq!(walked.len(), 1, "a deleted file");
+    let mut bad = raw(&[
+        "missing.txt",
+        "gone/",
+        "nested",
+        "gone\u{fffd}.txt",
+        "real\u{fffd}/",
+    ]);
+    if cfg!(windows) {
+        bad.push(b"real\xff/".to_vec());
+    }
+    for p in bad {
+        let err = super::walk_guard_folders(&cwd, std::slice::from_ref(&p), &deleted);
+        assert_eq!(
+            err.err(),
+            Some(ApiError::Request(format!(
+                "Could not check {} for agent settings",
+                decode_replace(&p)
+            ))),
+            "{}",
+            decode_replace(&p)
+        );
+    }
+}
+
+/// The Unix side of Go's raw names: a folder whose name is not UTF-8 is read under its
+/// own bytes and its files are listed as bytes, sorted by bytes; the same name missing
+/// and not deleted refuses.
+#[cfg(unix)]
+#[test]
+fn the_guard_walk_reads_names_that_are_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let dir = TestDir::new("guard-raw");
+    let folder = dir.path().join(OsStr::from_bytes(b"build\xff"));
+    if fs::create_dir(&folder).is_err() {
+        eprintln!("skipped: this file system refuses names that aren't UTF-8");
+        return;
+    }
+    if fs::read_dir(dir.path())
+        .ok()
+        .and_then(|mut it| it.next())
+        .and_then(Result::ok)
+        .map(|e| e.file_name().as_bytes().to_vec())
+        != Some(b"build\xff".to_vec())
+    {
+        eprintln!("skipped: this file system changes names that aren't UTF-8");
+        return;
+    }
+    fs::write(folder.join("CLAUDE.md"), "x").unwrap();
+    fs::write(folder.join(OsStr::from_bytes(b"z\xff")), "x").unwrap();
+    fs::write(folder.join("a"), "x").unwrap();
+    let cwd = dir.path().to_string_lossy().into_owned();
+    let listed = vec![b"build\xff/".to_vec()];
+    let walked = super::walk_guard_folders(&cwd, &listed, &HashSet::new()).unwrap();
+    assert_eq!(
+        walked,
+        [
+            b"build\xff/".to_vec(),
+            b"build\xff/CLAUDE.md".to_vec(),
+            b"build\xff/a".to_vec(),
+            b"build\xff/z\xff".to_vec(),
+        ]
+    );
+    let missing = vec![b"gone\xff/".to_vec()];
+    assert_eq!(
+        super::walk_guard_folders(&cwd, &missing, &HashSet::new()).err(),
+        Some(ApiError::Request(
+            "Could not check gone\u{fffd}/ for agent settings".to_owned()
+        ))
+    );
+}
+
+/// Go's `ls-files -v` tag test: `S`, or a tag that `strings.ToLower` leaves unchanged
+/// (a tag with a byte that isn't UTF-8 changes, so it is not one).
+#[test]
+fn unchecked_tags_follow_go() {
+    for (tag, want) in [
+        (&b"S"[..], true),
+        (b"h", true),
+        (b"s", true),
+        (b"", true),
+        (b"H", false),
+        (b"M", false),
+        (b"\xff", false),
+    ] {
+        assert_eq!(super::is_unchecked_tag(tag), want, "{tag:?}");
     }
 }

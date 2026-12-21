@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use super::super::isolated::SessionDiff;
+use crate::app::gitread::decode_replace;
 use crate::watcher::fnmatch::go_lower;
 
 const REVIEW_DIFF_BYTES: usize = 60 * 1024;
@@ -96,13 +97,16 @@ const AGENT_CONFIG_DIRS: [&str; 7] = [
 /// this folder (Go: `agentConfigChanges`). An agent that writes them could take over the
 /// next agent started there (a reviewer, a fallback), whatever that agent's own sandbox
 /// says. A folder listed as "dir/" counts by its own name, and so does a file or link
-/// named like a settings folder.
-pub(super) fn agent_config_changes(paths: &[String]) -> Vec<String> {
+/// named like a settings folder. Names are Git's bytes: matched and returned decoded
+/// (each bad byte one U+FFFD, as Go's lowercase copy and its JSON show them), and kept
+/// once per name as Go keeps them, by their bytes.
+pub(super) fn agent_config_changes<P: AsRef<[u8]>>(paths: &[P]) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut hits: Vec<String> = Vec::new();
     for path in paths {
-        if is_agent_config(path) && seen.insert(path.as_str()) {
-            hits.push(path.clone());
+        let text = decode_replace(path.as_ref());
+        if is_agent_config(&text) && seen.insert(path.as_ref()) {
+            hits.push(text);
         }
     }
     hits
