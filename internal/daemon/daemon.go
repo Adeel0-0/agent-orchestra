@@ -47,6 +47,19 @@ type Daemon struct {
 	cursor     int64
 }
 
+// NewGit is the git engine for cfg's workspace. The runtime folder is left out of
+// staging and of handoff snapshots when it lies inside the workspace: the daemon
+// writes its events and lock there after every release.
+func NewGit(cfg config.Config) *gitsync.Engine {
+	g := gitsync.New(cfg.WorkspaceRoot)
+	runtime := filepath.Join(g.Root, cfg.OrchestraDir) // as New places it
+	rel, err := filepath.Rel(g.Root, runtime)
+	if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		g.Exclude = filepath.ToSlash(rel)
+	}
+	return g
+}
+
 // New opens the workspace from cfg and loads the event cursor.
 func New(cfg config.Config) (*Daemon, error) {
 	root, err := filepath.Abs(cfg.WorkspaceRoot)
@@ -64,7 +77,7 @@ func New(cfg config.Config) (*Daemon, error) {
 	}
 	d := &Daemon{
 		Config: cfg, Root: root, Dir: dir, Bus: b, Locks: locks,
-		Runner: runner.New(root), Git: gitsync.New(root),
+		Runner: runner.New(root), Git: NewGit(cfg),
 		State: model.IdleClean, ShouldShip: policy.ShouldShip,
 		cursorFile: filepath.Join(dir, "daemon_cursor.json"),
 	}
@@ -263,8 +276,34 @@ func (d *Daemon) handleEvent(evt model.AgentEvent) error {
 		return d.emitSkipped(handoff, "writer_active")
 	}
 	defer d.Locks.Release(orchestraAgent, false)
-	d.RunPipeline()
+	// Ship only the work this handoff handed off (S01): the tree the agent released
+	// must still be the tree that would be committed, at the same HEAD. A later
+	// writer's work, an edit made without a claim, or a commit made since all change it.
+	if d.Git.IsGitRepo() {
+		want, known := snapshotOf(evt.Payload)
+		if !known {
+			return d.emitSkipped(handoff, "tree_unknown")
+		}
+		got, ok := d.Git.Snapshot()
+		if !ok {
+			return d.emitSkipped(handoff, "tree_unreadable")
+		}
+		if got != want {
+			return d.emitSkipped(handoff, "tree_changed")
+		}
+		d.RunPipeline(&want)
+		return nil
+	}
+	d.RunPipeline(nil)
 	return nil
+}
+
+// snapshotOf reads the "snapshot" a release recorded: {"head": ..., "tree": ...}.
+func snapshotOf(payload map[string]any) (gitsync.Snapshot, bool) {
+	m, _ := payload["snapshot"].(map[string]any)
+	head, headOK := m["head"].(string)
+	tree, _ := m["tree"].(string)
+	return gitsync.Snapshot{Head: head, Tree: tree}, headOK && tree != ""
 }
 
 func (d *Daemon) emitSkipped(h model.HandoffPayload, reason string) error {
@@ -280,7 +319,9 @@ func (d *Daemon) emit(t model.EventType, payload map[string]any) {
 
 // RunPipeline verifies, commits, syncs and runs the post-sync hook. A failure
 // sets ERROR and runs on_error_command once; nothing re-runs on later ticks.
-func (d *Daemon) RunPipeline() bool {
+// handedOff is the work the handoff recorded: only that tree, at that HEAD, is
+// committed and pushed (nil outside a Git workspace).
+func (d *Daemon) RunPipeline(handedOff *gitsync.Snapshot) bool {
 	verify := config.Str(d.Config.Pipeline.VerifyCommand)
 	if verify == "" {
 		return true
@@ -296,7 +337,7 @@ func (d *Daemon) RunPipeline() bool {
 
 	d.State = model.Syncing
 	if d.Config.Git.Enabled && d.Git.IsGitRepo() {
-		if !d.executeGitSync() {
+		if !d.executeGitSync(handedOff) {
 			d.failPipeline()
 			return false
 		}
@@ -306,6 +347,29 @@ func (d *Daemon) RunPipeline() bool {
 	}
 	d.State = model.IdleClean
 	return true
+}
+
+// treeChanged says what differs between the tree found and the one handed off: the
+// first paths that changed, and whether HEAD moved.
+func (d *Daemon) treeChanged(what string, got, want gitsync.Snapshot) string {
+	const shown = 20
+	var parts []string
+	if got.Head != want.Head {
+		parts = append(parts, "HEAD moved")
+	}
+	if got.Tree != want.Tree {
+		names := d.Git.ChangedBetween(want.Tree, got.Tree)
+		if len(names) > shown {
+			names = append(names[:shown:shown], fmt.Sprintf("and %d more", len(names)-shown))
+		}
+		if len(names) > 0 {
+			parts = append(parts, strings.Join(names, ", "))
+		}
+	}
+	if len(parts) == 0 {
+		return what
+	}
+	return what + ": " + strings.Join(parts, "; ")
 }
 
 func (d *Daemon) failPipeline() {
@@ -321,7 +385,7 @@ func (d *Daemon) syncFailed(step, errText string) bool {
 }
 
 // executeGitSync stops at the first failing step and emits GIT_SYNC_FAILED naming it.
-func (d *Daemon) executeGitSync() bool {
+func (d *Daemon) executeGitSync(want *gitsync.Snapshot) bool {
 	cfg := d.Config.Git
 	// The pushing steps would refuse a misread name, but only after the commit; check
 	// them all before anything is staged.
@@ -341,15 +405,44 @@ func (d *Daemon) executeGitSync() bool {
 		return d.syncFailed("branch", fmt.Sprintf("checked out '%s', expected '%s'", st.Branch, cfg.MainBranch))
 	}
 
+	// Verification ran without the agents' lock, and must not change what would be
+	// committed: the tree must still be the one handed off.
+	if want != nil {
+		got, ok := d.Git.Snapshot()
+		if !ok {
+			return d.syncFailed("tree", "could not read the work tree: "+d.Git.LastError)
+		}
+		if got != *want {
+			return d.syncFailed("tree", d.treeChanged("the work tree changed after the handoff", got, *want))
+		}
+	}
+
 	if !st.IsClean && cfg.AutoCommit {
 		msg := cfg.CommitPrefix + " automated multi-agent handoff sync\n\nVerified by Agent Orchestra pipeline."
 		if !d.Git.StageAll() {
 			return d.syncFailed("stage", d.Git.LastError)
 		}
-		if !d.Git.Commit(msg) {
-			return d.syncFailed("commit", d.Git.LastError)
+		staged := d.Git.StagedTree()
+		if want != nil && staged != want.Tree {
+			return d.syncFailed("tree", d.treeChanged("the work tree changed after the handoff",
+				gitsync.Snapshot{Head: want.Head, Tree: staged}, *want))
 		}
-		d.emit(model.GitCommitted, map[string]any{"commit_message": msg})
+		// Only the runtime folder changed: nothing to commit.
+		if want == nil || staged != d.Git.HeadTree() {
+			if !d.Git.Commit(msg) {
+				return d.syncFailed("commit", d.Git.LastError)
+			}
+			// A commit hook may stage more: the commit must hold exactly the handed-off tree.
+			if committed := d.Git.HeadTree(); want != nil && committed != want.Tree {
+				reason := d.treeChanged("the commit changed what was handed off",
+					gitsync.Snapshot{Head: want.Head, Tree: committed}, *want)
+				if !d.Git.UndoCommit(want.Head) {
+					reason += "; undoing the commit failed: " + d.Git.LastError
+				}
+				return d.syncFailed("tree", reason)
+			}
+			d.emit(model.GitCommitted, map[string]any{"commit_message": msg})
+		}
 	}
 
 	// Everything below publishes the commit, so it only runs when pushing.
@@ -535,11 +628,26 @@ type ReleaseResult struct {
 	Released     bool
 	HoldingAgent string
 	TaskID       string
+	// NoSnapshot: a complete handoff in a Git workspace whose tree could not be
+	// recorded, so the daemon will not publish it.
+	NoSnapshot bool
 }
 
 // Release releases the writer lock and emits HANDOFF_REQUEST carrying the lock
-// as it was just before release ("released_lock", or null).
-func Release(locks *bus.LockManager, b *bus.EventBus, agent, status, summary string, force bool) (ReleaseResult, error) {
+// as it was just before release ("released_lock", or null). In a Git workspace (g not
+// nil) it also records, before the release, the work handed off: "snapshot" with HEAD
+// and the tree a commit of everything would record. The daemon ships nothing else.
+func Release(locks *bus.LockManager, b *bus.EventBus, agent, status, summary string, force bool, g *gitsync.Engine) (ReleaseResult, error) {
+	var snapshot map[string]any
+	noSnapshot := false
+	// Only a complete handoff can ship, so only it is fingerprinted.
+	if status == "complete" && g != nil && g.IsGitRepo() {
+		if snap, ok := g.Snapshot(); ok {
+			snapshot = map[string]any{"head": snap.Head, "tree": snap.Tree}
+		} else {
+			noSnapshot = true
+		}
+	}
 	current := locks.CurrentLock()
 	res := ReleaseResult{HoldingAgent: agent, TaskID: "unknown"}
 	if current != nil {
@@ -551,12 +659,17 @@ func Release(locks *bus.LockManager, b *bus.EventBus, agent, status, summary str
 		return res, err
 	}
 	res.Released = true
+	res.NoSnapshot = noSnapshot
 	source := agent
 	if source == "" {
 		source = "unknown"
 	}
-	_, err = b.Emit(string(model.HandoffRequest), source, map[string]any{
+	payload := map[string]any{
 		"task_id": res.TaskID, "status": status, "summary": summary, "released_lock": lockOrNil(current),
-	})
+	}
+	if snapshot != nil {
+		payload["snapshot"] = snapshot
+	}
+	_, err = b.Emit(string(model.HandoffRequest), source, payload)
 	return res, err
 }

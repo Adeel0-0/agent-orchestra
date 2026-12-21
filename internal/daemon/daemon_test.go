@@ -29,6 +29,10 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	case "verify-fails":
 		os.Exit(1)
+	case "verify-edits":
+		// Passes, but changes the work tree while verifying (as a leftover process could).
+		os.WriteFile("sneaky.py", []byte("x = 1\n"), 0o644)
+		os.Exit(0)
 	case "hold-daemon-lock":
 		holdDaemonLockHelper()
 	}
@@ -88,7 +92,7 @@ func (f *repoFixture) agentFinishes(d *Daemon, status string) {
 	if ok, err := Claim(d.Locks, d.Bus, "TASK-1", "claude", "", 1800, false); !ok || err != nil {
 		f.t.Fatalf("claim: %v %v", ok, err)
 	}
-	if res, err := Release(d.Locks, d.Bus, "claude", status, "", false); !res.Released || err != nil {
+	if res, err := Release(d.Locks, d.Bus, "claude", status, "", false, d.Git); !res.Released || err != nil {
 		f.t.Fatalf("release: %+v %v", res, err)
 	}
 }
@@ -261,7 +265,7 @@ func TestReleasePayloadCarriesTheReleasedLock(t *testing.T) {
 		t.Fatalf("%+v", handoffs)
 	}
 	// Releasing with no lock held records null.
-	Release(d.Locks, d.Bus, "claude", "complete", "", false)
+	Release(d.Locks, d.Bus, "claude", "complete", "", false, d.Git)
 	last := eventsOf(d, model.HandoffRequest)[1]
 	if v, present := last.Payload["released_lock"]; !present || v != nil {
 		t.Fatalf("released_lock should be null: %+v", last.Payload)
