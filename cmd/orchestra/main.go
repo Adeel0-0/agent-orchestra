@@ -260,7 +260,7 @@ func cmdRelease(p parsed, out, errOut io.Writer) int {
 		return 1
 	}
 	agent := p.str("agent")
-	res, err := daemon.Release(locks, b, agent, p.str("status"), p.str("summary"), p.bools["force"])
+	res, err := daemon.Release(locks, b, agent, p.str("status"), p.str("summary"), p.bools["force"], daemon.NewGit(cfg))
 	if err != nil {
 		fmt.Fprintf(errOut, "[FAILED] %s\n", err)
 		return 1
@@ -277,6 +277,9 @@ func cmdRelease(p parsed, out, errOut io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(out, "[OK] Writer lock released for task '%s'. Event emitted.\n", res.TaskID)
+	if res.NoSnapshot {
+		fmt.Fprintln(errOut, "[WARN] Could not record the work tree; the daemon will not publish this handoff.")
+	}
 	return 0
 }
 
