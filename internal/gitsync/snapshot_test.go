@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func newTestRepo(t *testing.T) string {
@@ -145,5 +146,30 @@ func TestUndoCommitLeavesABranchThatMoved(t *testing.T) {
 	}
 	if got := git(t, repo, "rev-parse", "HEAD"); got != base {
 		t.Fatalf("HEAD %s, want %s", got, base)
+	}
+}
+
+// Git compares a file's time with the index's to notice an edit made right after staging.
+// The copy must keep the index's time, or that edit is missed.
+func TestSnapshotSeesAnEditMadeRightAfterStaging(t *testing.T) {
+	repo := newTestRepo(t)
+	file, index := filepath.Join(repo, "a.txt"), filepath.Join(repo, ".git", "index")
+	os.WriteFile(file, []byte("old"), 0o644)
+	// The same second for the file, before and after the edit, and for the index.
+	then := time.Now().Add(-time.Hour).Truncate(time.Second)
+	os.Chtimes(file, then, then)
+	git(t, repo, "add", ".")
+	os.WriteFile(file, []byte("new"), 0o644)
+	os.Chtimes(file, then, then)
+	os.Chtimes(index, then, then)
+
+	// Git also compares the file's change time, which a test can't set.
+	git(t, repo, "config", "core.trustctime", "false")
+	snap, ok := New(repo).Snapshot()
+	if !ok {
+		t.Fatal("no snapshot")
+	}
+	if got := git(t, repo, "cat-file", "-p", snap.Tree+":a.txt"); got != "new" {
+		t.Errorf("the snapshot holds %q, want the edited file", got)
 	}
 }

@@ -114,7 +114,8 @@ func (e *Engine) StageAll() bool {
 // the ones the daemon writes. Tracked files there are staged like any other. (An
 // exclude pathspec would do it in one step, but `git add` fails when that pathspec
 // names a folder .gitignore already ignores.)
-// hasHead says whether HEAD exists (the caller has already asked git).
+// hasHead says whether HEAD exists (the caller has already asked git). The paths are
+// relative to Root (--relative), as the reset reads them: Root may be a subfolder.
 func (e *Engine) stage(env map[string]string, hasHead bool) bool {
 	if !e.gitEnv(env, "add", ".") {
 		return false
@@ -127,7 +128,7 @@ func (e *Engine) stage(env map[string]string, hasHead bool) bool {
 	for k, v := range env {
 		literal[k] = v
 	}
-	list := []string{"diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=A", "HEAD", "--", e.Exclude}
+	list := []string{"diff", "--cached", "--name-only", "--relative", "-z", "--no-renames", "--diff-filter=A", "HEAD", "--", e.Exclude}
 	if !hasHead {
 		list = []string{"ls-files", "-z", "--", e.Exclude} // before the first commit, every entry is new
 	}
@@ -184,13 +185,7 @@ func (e *Engine) Snapshot() (snap Snapshot, ok bool) {
 	}
 	defer os.RemoveAll(tmp)
 	copyIndex := filepath.Join(tmp, "index")
-	data, err := os.ReadFile(index)
-	switch {
-	case err == nil:
-		if err := os.WriteFile(copyIndex, data, 0o600); err != nil {
-			return Snapshot{}, e.fail(err.Error())
-		}
-	case !errors.Is(err, os.ErrNotExist):
+	if err := copyWithTime(index, copyIndex); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Snapshot{}, e.fail(err.Error())
 	}
 	env := map[string]string{"GIT_INDEX_FILE": copyIndex}
@@ -206,6 +201,24 @@ func (e *Engine) Snapshot() (snap Snapshot, ok bool) {
 		return Snapshot{}, e.fail("write-tree printed no tree")
 	}
 	return snap, true
+}
+
+// copyWithTime copies a file for this user only and keeps its modification time: git
+// compares the index's with the files' to notice an edit made right after staging. The time
+// is read first, so an index replaced meanwhile looks older, which only makes git look closer.
+func copyWithTime(from, to string) error {
+	info, err := os.Stat(from)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(to, data, 0o600); err != nil {
+		return err
+	}
+	return os.Chtimes(to, info.ModTime(), info.ModTime())
 }
 
 // StagedTree is the tree of the real index (`git write-tree`), "" if git fails.
@@ -319,30 +332,7 @@ func (e *Engine) Fetch(remote string) bool {
 	return e.git("fetch", remote, "--prune")
 }
 
-// Rebase rebases onto upstream. On failure it runs `git rebase --abort` so the
-// tree is left as it was, and keeps the original error in LastError.
-func (e *Engine) Rebase(upstream string) bool {
-	if !e.plainNames([2]string{"upstream", upstream}) {
-		return false
-	}
-	if e.git("rebase", upstream) {
-		return true
-	}
-	original := e.LastError
-	e.git("rebase", "--abort")
-	e.LastError = original
-	return false
-}
-
-// Push runs `git push <remote> <branch>`.
-func (e *Engine) Push(remote, branch string) bool {
-	if !e.plainNames([2]string{"remote", remote}, [2]string{"branch", branch}) {
-		return false
-	}
-	return e.git("push", remote, branch)
-}
-
-// FastForwardBranch moves remote target up to local source with
+// FastForwardBranch moves remote target up to source, a commit or a local branch, with
 // `git push <remote> <source>:refs/heads/<target>`. The remote refuses anything
 // but a fast-forward, and nothing is checked out under the agents.
 func (e *Engine) FastForwardBranch(target, source, remote string) bool {
