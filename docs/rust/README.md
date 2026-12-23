@@ -19,7 +19,9 @@ branch names that start with `-`, `+` or `:`, or are empty, and the daemon lock 
 (#41): one daemon per workspace (an OS lock on `.orchestra/daemon.lock`), a cursor that is
 not a small regular file or holds an offset outside the log starts at the end, a log that
 shrinks doesn't replay old handoffs, and the cursor's temporary file is created fresh. If a later Go
-fix changes the reference, record it in `CHECKPOINT.md`.
+fix changes the reference, record it in `CHECKPOINT.md`. The handoff fix (#58) is ported too:
+a complete handoff publishes only the tree the agent released. The fix that asks before
+pushing where a session changed the remote (#59) isn't ported yet.
 
 ## Test checklist
 
@@ -82,7 +84,9 @@ HTTPS transport, `crates/orchestra/src/openrouter/https.rs`).
 
 `.github/workflows/rust-builds.yml` builds it with `--locked --release` on a native
 runner for each of the six targets, runs it with network access, and writes the program
-size to the job summary.
+size to the job summary. The exception is the Apple-chip Mac: GitHub often has none free, so a
+pull request builds that target on an Intel Mac without running it, and the push to `main`
+after the merge builds and runs it on an Apple-chip one (2026-12-23).
 
 | Target | Runner | Run locally | Run in CI |
 |---|---|---|---|
@@ -91,7 +95,7 @@ size to the job summary.
 | `x86_64-unknown-linux-gnu` | `ubuntu-latest` | no (see below) | yes |
 | `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` | no | yes |
 | `x86_64-apple-darwin` | `macos-15-intel` | no | yes |
-| `aarch64-apple-darwin` | `macos-15` | no (see below) | yes |
+| `aarch64-apple-darwin` | `macos-15` after a merge; on pull requests `macos-15-intel`, build only | no (see below) | after a merge |
 
 Locally, `cargo check --example build_probe` for the Linux and macOS targets whose
 standard library is installed stops in the build scripts of `ring` and `libsqlite3-sys`,
@@ -190,3 +194,11 @@ $env:PARITY_CANDIDATE_APP = (Resolve-Path target\debug\examples\app_tool.exe).Pa
 go test -count=1 -run "TestApp" ./tests/parity
 Remove-Item Env:PARITY_CANDIDATE_APP
 ```
+
+## PR 3E: launcher
+
+`orchestra-rs serve` and `orchestra-rs ui` (also no arguments) run the app server until
+Ctrl+C: `crates/orchestra/src/app/launcher.rs` and `src/cli/launch.rs`. Ctrl+C now works on
+Linux and macOS as well (`src/interrupt.rs`, tokio's `signal`), so `start` runs there too.
+`TestServeCommandMatches` and `TestUICommandMatches` (not on Windows, where it would open
+the real browser) run both programs' commands.

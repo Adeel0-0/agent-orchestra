@@ -13,6 +13,7 @@ pub mod daemon;
 pub mod gitsync;
 mod gobytes;
 pub mod gojson;
+mod interrupt;
 pub mod openrouter;
 pub mod players;
 pub mod runner;

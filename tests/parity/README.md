@@ -443,3 +443,13 @@ data or a Git remote** until it has its own isolated setup.
 
 A pass only means that the programs matched **in these scenarios**. Before the switch,
 they must also be compared on copies of real data, followed by the two-week trial.
+
+## Launch commands
+
+`launch_test.go` runs the real `serve` and `ui` commands of both programs with temporary
+home and data folders. `TestServeCommandMatches` compares the output, a few answers, a second
+server on the same data folder (each program refusing the other's) and Ctrl+C.
+`TestUICommandMatches` puts a fake browser on `PATH` and compares the address it is given,
+that its code works exactly once, the text shown when there is no browser, and the default
+data folder. It skips on Windows, where the real browser would open; Ctrl+C is compared
+only on Linux and macOS.

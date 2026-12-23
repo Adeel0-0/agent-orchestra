@@ -804,6 +804,8 @@ fn a_client_that_pings_but_never_reads_is_dropped() {
         match conn.write(&batch) {
             Ok(n) if written + n <= PING_FLOOD_LIMIT => written += n,
             Ok(_) => break false,
+            // A signal cut the call short: nothing was written, so try again.
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
             Err(err) => {
                 // Blocked, or already dropped: filling large socket buffers (Linux
                 // autotunes them) can take longer than the server's 5 s pong limit, so

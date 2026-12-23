@@ -150,5 +150,18 @@ func Scenarios() []Scenario {
 			Steps: [][]string{{"status"}, {"status", "--json"}}},
 		{Name: "changed repository", Git: true, Files: map[string]string{"a.txt": "a\n"},
 			Steps: [][]string{{"init"}, {"claim", "A"}, {"status"}, {"status", "--json"}}},
+		// A complete release records the work it hands off ("snapshot": HEAD and the tree
+		// that would be committed); the other statuses don't. init leaves a new file, so the
+		// tree isn't HEAD's. The runtime folder isn't ignored, and must not be in the tree.
+		{Name: "handoff in a repository", Git: true, Files: map[string]string{"a.txt": "a\n"},
+			Steps: [][]string{{"init"},
+				{"claim", "A"}, {"release", "--status", "complete"},
+				{"claim", "B"}, {"release", "--status", "paused"},
+				{"claim", "C", "--agent", "codex"}, {"release", "--agent", "claude", "--status", "complete"},
+				{"release", "--agent", "codex", "--status", "complete"}, {"status", "--json"}}},
+		// Tracked files in the runtime folder count, wherever that folder is.
+		{Name: "handoff with a tracked runtime folder", Git: true, Files: map[string]string{
+			"orchestra.json": `{"orchestra_dir": "coord/run"}`, "coord/run/notes.txt": "n\n", "a.txt": "a\n"},
+			Steps: [][]string{{"claim", "A"}, {"release", "--status", "complete"}, {"status", "--json"}}},
 	}
 }

@@ -311,30 +311,6 @@ fn start_checks_the_config_first() {
     );
 }
 
-/// `start` is turned off on Linux and macOS until they have a Ctrl+C handler (owner,
-/// 2026-12-08; see PORTING.md): it parses like Go, then says it isn't available, before
-/// the config or the daemon is touched.
-#[cfg(not(windows))]
-#[test]
-fn start_is_not_available_on_linux_and_macos() {
-    let temp = TempDir::new();
-    let dir = temp.path();
-    fs::write(temp.join("orchestra.json"), r#"{"git": {"#).unwrap();
-    for args in [&["start"][..], &["start", "--interval", "0x1p-2"]] {
-        let r = cli(dir, args);
-        assert_eq!(r.code, 1, "{r:?}");
-        assert_eq!(r.out, "");
-        assert_eq!(
-            r.err,
-            "orchestra-rs: \"start\" is not available yet; use the Go orchestra\n"
-        );
-    }
-    // Still parsed first, as Go does.
-    let r = cli(dir, &["start", "--interval", "x"]);
-    assert_eq!(r.code, 2, "{r:?}");
-    assert!(!temp.join(".orchestra").exists());
-}
-
 /// Writes a script for `run` that prints padded text, writes `oops` on stderr and
 /// exits with 3, and one that prints its arguments.
 fn scripts(temp: &TempDir) -> (&'static str, &'static str) {
@@ -471,29 +447,29 @@ fn listen_streams_events() {
     }
 }
 
-/// `orchestra-rs` running with its stdout read line by line on another thread (only
-/// the Windows Ctrl+Break test uses it).
-#[cfg(windows)]
+/// `orchestra-rs` running with its stdout read line by line on another thread.
 struct Running {
     child: KillOnDrop,
     lines: mpsc::Receiver<String>,
     reader: Option<std::thread::JoinHandle<()>>,
 }
 
-#[cfg(windows)]
 impl Running {
-    /// Starts `args` in `dir` in its own process group, so a test can send it
+    /// Starts `args` in `dir`, on Windows in its own process group, so a test can send it
     /// Ctrl+Break without reaching itself.
     fn spawn(dir: &Path, args: &[&str]) -> Self {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         let mut cmd = Command::new(BIN);
         cmd.args(args)
             .current_dir(dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .creation_flags(CREATE_NEW_PROCESS_GROUP);
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+            cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
+        }
         let mut child = KillOnDrop(cmd.spawn().unwrap());
         let stdout = child.0.stdout.take().unwrap();
         let (tx, lines) = mpsc::channel();
@@ -510,6 +486,22 @@ impl Running {
             lines,
             reader: Some(reader),
         }
+    }
+
+    /// Sends what Go reads as `os.Interrupt`: Ctrl+Break on Windows (Ctrl+C can't be
+    /// sent to one process group), else SIGINT.
+    fn interrupt(&self) {
+        let id = self.child.0.id();
+        #[cfg(windows)]
+        orchestra_platform::interrupt::send_ctrl_break(id).unwrap();
+        #[cfg(unix)]
+        assert!(
+            Command::new("kill")
+                .args(["-INT", &id.to_string()])
+                .status()
+                .unwrap()
+                .success()
+        );
     }
 
     /// Waits up to 10 s for the program to end, then returns its exit code, the rest of
@@ -540,12 +532,8 @@ impl Running {
 }
 
 /// Go: `cmdStart` runs the daemon, which saves its cursor first, until Ctrl+C.
-/// Ctrl+Break (which Go also reads as `os.Interrupt`) stops `start` and `listen`
-/// cleanly: `start` exits with 0 and prints nothing more, `listen` prints `Stopped.`
-/// and exits with 0. Windows only: Linux and macOS have no handler yet, `start` is off
-/// there (`start_is_not_available_on_linux_and_macos`) and `listen` is covered by
-/// `listen_streams_events`.
-#[cfg(windows)]
+/// It stops `start` and `listen` cleanly: `start` exits with 0 and prints nothing more,
+/// `listen` prints `Stopped.` and exits with 0.
 #[test]
 fn start_and_listen_run_until_interrupted() {
     let temp = TempDir::new();
@@ -568,11 +556,8 @@ fn start_and_listen_run_until_interrupted() {
         read_lines(&listen.lines, 1),
         ["[LISTEN] Listening to Agent Orchestra event bus (Ctrl+C to stop)..."]
     );
-    // As in Go, the handler is installed just after that line; give it time.
-    std::thread::sleep(Duration::from_millis(500));
     for (running, want) in [(start, &[][..]), (listen, &["", "Stopped."][..])] {
-        let group = running.child.0.id();
-        orchestra_platform::interrupt::send_ctrl_break(group).unwrap();
+        running.interrupt();
         let (code, rest, err) = running.finish();
         assert_eq!(code, Some(0), "{err}");
         assert_eq!(rest, want);
@@ -691,4 +676,94 @@ fn windows_command_lines_split_like_go_except_doubled_quotes_inside_quotes() {
             "{raw}"
         );
     }
+}
+
+/// No Go test of the text: a complete release that can't record the work tree still
+/// succeeds, and warns that the daemon won't publish it. Other statuses never ship, so
+/// they don't warn.
+#[test]
+fn release_warns_when_the_work_tree_cannot_be_recorded() {
+    let tmp = TempDir::new();
+    let init = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(tmp.path())
+        .status()
+        .unwrap();
+    assert!(init.success());
+    fs::write(tmp.path().join(".git").join("index"), "not an index").unwrap();
+    for (status, warning) in [
+        ("paused", ""),
+        (
+            "complete",
+            "[WARN] Could not record the work tree; the daemon will not publish this handoff.\n",
+        ),
+    ] {
+        assert_eq!(cli(tmp.path(), &["claim", "T"]).code, 0);
+        let r = cli(tmp.path(), &["release", "--status", status]);
+        assert_eq!(r.code, 0, "{r:?}");
+        assert_eq!(
+            r.out,
+            "[OK] Writer lock released for task 'T'. Event emitted.\n"
+        );
+        assert_eq!(r.err, warning, "{status}");
+    }
+}
+
+/// Go: `cmdServe`. `serve` prints its address and launch token, answers there, refuses a
+/// second server on the same data folder, and exits with 0 on Ctrl+C.
+#[test]
+fn serve_runs_until_interrupted() {
+    let temp = TempDir::new();
+    let args = ["serve", "--data-dir", "data"];
+    let server = Running::spawn(temp.path(), &args);
+    let lines = read_lines(&server.lines, 3);
+    let host = lines[0].strip_prefix("Orchestra API: http://").unwrap();
+    assert!(lines[1].starts_with("Authorization: Bearer "));
+    assert_eq!(
+        lines[2],
+        "Keep this launch token private. Ctrl+C stops the server. This command serves the API only."
+    );
+    assert!(host.starts_with("127.0.0.1:"), "{host}");
+    std::net::TcpStream::connect(host).unwrap();
+
+    let second = cli(temp.path(), &args);
+    assert_eq!((second.code, second.out.as_str()), (2, ""), "{second:?}");
+    assert!(second.err.starts_with("[FAILED] "), "{second:?}");
+
+    server.interrupt();
+    let (code, rest, err) = server.finish();
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert!(rest.is_empty(), "{rest:?}");
+    std::net::TcpStream::connect(host).unwrap_err();
+}
+
+/// No Go test: Go's `os.TempDir` reads an empty `TMPDIR` as `/tmp`. Taken as the current
+/// folder, the copied index would end up in the recorded tree, and nothing would ship.
+#[cfg(unix)]
+#[test]
+fn an_empty_tmpdir_does_not_change_the_recorded_tree() {
+    let temp = TempDir::new();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(temp.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    fs::write(temp.join("a.txt"), "a").unwrap();
+    assert_eq!(cli(temp.path(), &["claim", "T"]).code, 0);
+    let released = Command::new(BIN)
+        .arg("release")
+        .current_dir(temp.path())
+        .env("TMPDIR", "")
+        .status()
+        .unwrap();
+    assert!(released.success());
+    git(&["add", "a.txt"]);
+    let tree = git(&["write-tree"]);
+    let log = fs::read_to_string(temp.join(".orchestra").join("events.jsonl")).unwrap();
+    assert!(log.contains(&format!("\"tree\": \"{tree}\"")), "{log}");
 }

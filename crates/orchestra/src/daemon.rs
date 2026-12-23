@@ -8,8 +8,10 @@
 
 mod coordination;
 mod cursor;
+mod handoff;
 mod status;
 
+pub use handoff::new_git;
 pub use status::{GitInfo, Status};
 
 use std::fmt;
@@ -27,7 +29,7 @@ use crate::core::bus::{
 use crate::core::config::{self, Config, PathError, go_abs, is_not_exist};
 use crate::core::model::{self, AgentEvent, EventType, HandoffPayload, Map, State};
 use crate::core::policy;
-use crate::gitsync;
+use crate::gitsync::{self, Snapshot};
 use crate::gojson::Value;
 use crate::runner::{Command, Options, Runner};
 use crate::watcher::{self, Watcher};
@@ -37,6 +39,9 @@ use coordination::Workspace;
 /// The agent name the daemon claims the lock and emits events as (Go:
 /// `orchestraAgent`).
 const ORCHESTRA_AGENT: &str = "orchestra";
+
+/// Why a sync stops when the work tree is no longer the one handed off.
+const TREE_CHANGED: &str = "the work tree changed after the handoff";
 
 /// Go's `ErrDaemonRunning` text, word for word: the CLI prints it after `[FAILED] `.
 const DAEMON_RUNNING: &str = "Another Orchestra daemon is already running in this workspace.";
@@ -165,7 +170,7 @@ impl Daemon {
         let cursor = load_cursor(&cursor_file, &bus);
         Ok(Self {
             runner: Runner::new(&root),
-            git: gitsync::Engine::new(&root),
+            git: new_git(&cfg),
             config: cfg,
             root,
             dir,
@@ -278,6 +283,7 @@ impl Daemon {
             return Ok(());
         }
         let mut data = evt.payload;
+        let handed_off = handoff::snapshot_of(&data);
         // Go reads the lock with a type assertion; anything but an object is nil. It is
         // moved out, not copied: `HandoffFromDict` doesn't read it.
         let released = match data.remove("released_lock").as_mut() {
@@ -309,7 +315,24 @@ impl Daemon {
         // Go's `defer d.Locks.Release(orchestraAgent, false)`, which also runs if the
         // pipeline panics.
         let _release = ReleaseOnDrop(self.locks.clone());
-        self.run_pipeline();
+        // Ship only the work this handoff handed off (S01): the tree the agent released
+        // must still be the tree that would be committed, at the same HEAD. A later
+        // writer's work, an edit made without a claim, or a commit made since all change
+        // it.
+        if !self.git.is_git_repo() {
+            self.run_pipeline(None);
+            return Ok(());
+        }
+        let Some(want) = handed_off else {
+            return self.emit_skipped(&handoff, "tree_unknown");
+        };
+        let Some(got) = self.git.snapshot() else {
+            return self.emit_skipped(&handoff, "tree_unreadable");
+        };
+        if got != want {
+            return self.emit_skipped(&handoff, "tree_changed");
+        }
+        self.run_pipeline(Some(&want));
         Ok(())
     }
 
@@ -335,7 +358,9 @@ impl Daemon {
     /// Verifies, commits, syncs and runs the post-sync hook (Go: `RunPipeline`). A
     /// failure sets [`State::Error`] and runs `on_error_command` once; nothing re-runs
     /// on later ticks. With no `verify_command` it does nothing and returns `true`.
-    pub fn run_pipeline(&mut self) -> bool {
+    /// `handed_off` is the work the handoff recorded: only that tree, at that HEAD, is
+    /// committed and pushed (`None` outside a Git workspace).
+    pub fn run_pipeline(&mut self, handed_off: Option<&Snapshot>) -> bool {
         let verify = config::command_text(&self.config.pipeline.verify_command).to_owned();
         if verify.is_empty() {
             return true;
@@ -355,7 +380,7 @@ impl Daemon {
         }
 
         self.state = State::Syncing;
-        if self.config.git.enabled && self.git.is_git_repo() && !self.execute_git_sync() {
+        if self.config.git.enabled && self.git.is_git_repo() && !self.execute_git_sync(handed_off) {
             self.fail_pipeline();
             return false;
         }
@@ -385,7 +410,7 @@ impl Daemon {
 
     /// Stops at the first failing step and emits `GIT_SYNC_FAILED` naming it (Go:
     /// `executeGitSync`).
-    fn execute_git_sync(&mut self) -> bool {
+    fn execute_git_sync(&mut self, want: Option<&Snapshot>) -> bool {
         let cfg = self.config.git.clone();
         // The pushing steps would refuse a misread name, but only after the commit;
         // check them all before anything is staged.
@@ -408,21 +433,20 @@ impl Daemon {
             return self.sync_failed("branch", &msg);
         }
 
-        if !st.is_clean && cfg.auto_commit {
-            let msg = format!(
-                "{} automated multi-agent handoff sync\n\nVerified by Agent Orchestra pipeline.",
-                cfg.commit_prefix
-            );
-            if !self.git.stage_all() {
-                return self.sync_failed("stage", &self.git.last_error);
+        // Verification ran without the agents' lock, and must not change what would be
+        // committed: the tree must still be the one handed off.
+        if let Some(want) = want {
+            let Some(got) = self.git.snapshot() else {
+                let msg = format!("could not read the work tree: {}", self.git.last_error);
+                return self.sync_failed("tree", &msg);
+            };
+            if got != *want {
+                return self.sync_failed("tree", &self.tree_changed(TREE_CHANGED, &got, want));
             }
-            if !self.git.commit(&msg) {
-                return self.sync_failed("commit", &self.git.last_error);
-            }
-            self.emit(
-                EventType::GitCommitted,
-                Map::from([text_member("commit_message", &msg)]),
-            );
+        }
+
+        if !st.is_clean && cfg.auto_commit && !self.commit_handoff(&cfg.commit_prefix, want) {
+            return false;
         }
 
         // Everything below publishes the commit, so it only runs when pushing.
@@ -466,6 +490,58 @@ impl Daemon {
             ]),
         );
         true
+    }
+
+    /// Stages everything and commits it if it is exactly the work handed off (Go: the
+    /// commit step of `executeGitSync`). `false` once a failure was emitted.
+    fn commit_handoff(&mut self, prefix: &str, want: Option<&Snapshot>) -> bool {
+        let msg = format!(
+            "{prefix} automated multi-agent handoff sync\n\nVerified by Agent Orchestra pipeline."
+        );
+        if !self.git.stage_all() {
+            return self.sync_failed("stage", &self.git.last_error);
+        }
+        if let Some(want) = want {
+            let staged = self.git.staged_tree();
+            if staged != want.tree {
+                let got = Snapshot {
+                    head: want.head.clone(),
+                    tree: staged,
+                };
+                return self.sync_failed("tree", &self.tree_changed(TREE_CHANGED, &got, want));
+            }
+            if staged == self.git.head_tree() {
+                return true; // only the runtime folder changed: nothing to commit
+            }
+        }
+        if !self.git.commit(&msg) {
+            return self.sync_failed("commit", &self.git.last_error);
+        }
+        // A commit hook may stage more: the commit must hold exactly the handed-off tree.
+        if let Some(want) = want {
+            let got = Snapshot {
+                head: want.head.clone(),
+                tree: self.git.head_tree(),
+            };
+            if got.tree != want.tree {
+                let mut reason =
+                    self.tree_changed("the commit changed what was handed off", &got, want);
+                if !self.git.undo_commit(&want.head) {
+                    reason += "; undoing the commit failed: ";
+                    reason += &self.git.last_error;
+                }
+                return self.sync_failed("tree", &reason);
+            }
+        }
+        self.emit(
+            EventType::GitCommitted,
+            Map::from([text_member("commit_message", &msg)]),
+        );
+        true
+    }
+
+    fn tree_changed(&self, what: &str, got: &Snapshot, want: &Snapshot) -> String {
+        handoff::tree_changed(&self.git, what, got, want)
     }
 
     fn workspace(&self) -> Workspace<'_> {
@@ -638,11 +714,18 @@ pub struct ReleaseResult {
     pub holding_agent: String,
     /// The held lock's `task_id` as text ("" if missing), or "unknown".
     pub task_id: String,
+    /// A complete handoff in a Git workspace whose tree could not be recorded, so the
+    /// daemon will not publish it.
+    pub no_snapshot: bool,
 }
 
 /// Releases the writer lock and emits `HANDOFF_REQUEST` carrying the lock as it was
 /// just before release (`released_lock`, or null) (Go: `Release`). When `agent` doesn't
 /// hold the lock and `force` is off, nothing is emitted and `released` is false.
+///
+/// In a Git workspace, with `git`, a "complete" handoff also records the work handed off
+/// before the release: `snapshot`, with HEAD and the tree a commit of everything would
+/// record. The daemon ships nothing else.
 ///
 /// # Errors
 ///
@@ -655,12 +738,24 @@ pub fn release(
     status: &str,
     summary: &str,
     force: bool,
+    git: Option<&mut gitsync::Engine>,
 ) -> Result<ReleaseResult, DaemonError> {
+    // Only a complete handoff can ship, so only it is fingerprinted.
+    let mut snapshot = None;
+    let mut no_snapshot = false;
+    if let Some(git) = git
+        && status == "complete"
+        && git.is_git_repo()
+    {
+        snapshot = git.snapshot();
+        no_snapshot = snapshot.is_none();
+    }
     let current = locks.current_lock();
     let mut res = ReleaseResult {
         released: false,
         holding_agent: agent.to_owned(),
         task_id: "unknown".to_owned(),
+        no_snapshot: false,
     };
     if let Some(lock) = &current {
         res.holding_agent = model::py_str(lock, "agent_id", "");
@@ -670,17 +765,16 @@ pub fn release(
         return Ok(res);
     }
     res.released = true;
+    res.no_snapshot = no_snapshot;
     let source = if agent.is_empty() { "unknown" } else { agent };
-    bus.emit(
-        EventType::HandoffRequest.as_str(),
-        source,
-        Map::from([
-            text_member("task_id", &res.task_id),
-            text_member("status", status),
-            text_member("summary", summary),
-            ("released_lock".to_owned(), lock_or_null(current)),
-        ]),
-    )?;
+    let mut payload = Map::from([
+        text_member("task_id", &res.task_id),
+        text_member("status", status),
+        text_member("summary", summary),
+        ("released_lock".to_owned(), lock_or_null(current)),
+    ]);
+    payload.extend(snapshot.map(handoff::snapshot_member));
+    bus.emit(EventType::HandoffRequest.as_str(), source, payload)?;
     Ok(res)
 }
 

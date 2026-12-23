@@ -9,6 +9,7 @@ use orchestra_platform::gopath::{self, Style};
 
 use super::Io;
 use super::args::{Parsed, go_float_to_int, py_list};
+use super::launch;
 use super::usage::{Action, Command};
 use crate::core::bus::{EventBus, LockManager};
 use crate::core::config::{self, Config, PathError, is_not_exist, json};
@@ -39,6 +40,8 @@ pub fn dispatch(c: &Command, p: &Parsed, io: &mut Io<'_>) -> i32 {
         Action::Run => cmd_run(p, io),
         Action::Start => cmd_start(p, io),
         Action::Init => cmd_init(p, io),
+        Action::Serve => launch::cmd_serve(p, io),
+        Action::Ui => launch::cmd_ui(p, io),
         Action::Version => {
             sayln!(io.out, "{}", version_string());
             0
@@ -205,6 +208,7 @@ fn cmd_release(p: &Parsed, io: &mut Io<'_>) -> i32 {
         p.str("status"),
         p.str("summary"),
         p.flag("force"),
+        Some(&mut daemon::new_git(&cfg)),
     ) {
         Ok(res) => res,
         Err(err) => {
@@ -233,6 +237,12 @@ fn cmd_release(p: &Parsed, io: &mut Io<'_>) -> i32 {
         "[OK] Writer lock released for task '{}'. Event emitted.",
         res.task_id
     );
+    if res.no_snapshot {
+        sayln!(
+            io.err,
+            "[WARN] Could not record the work tree; the daemon will not publish this handoff."
+        );
+    }
     0
 }
 
@@ -294,11 +304,12 @@ fn cmd_listen(p: &Parsed, io: &mut Io<'_>) -> i32 {
     let Some((_, bus)) = open_bus(&cfg, io) else {
         return 1;
     };
+    // Go does this just after the line; before it, Ctrl+C works as soon as the line shows.
+    stop_on_interrupt(io);
     sayln!(
         io.out,
         "[LISTEN] Listening to Agent Orchestra event bus (Ctrl+C to stop)..."
     );
-    stop_on_interrupt(io);
     let out = &mut *io.out;
     let streamed = bus.stream(&io.stop, LISTEN_POLL, p.flag("all"), |evt| {
         // Go ignores the encoder's error and then prints nothing for the payload.
@@ -360,15 +371,7 @@ pub fn interval(seconds: f64) -> Duration {
     u64::try_from(nanos).map_or(Duration::ZERO, Duration::from_nanos)
 }
 
-/// Whether `start` runs here. Off on Linux and macOS until they have a Ctrl+C handler:
-/// without one, Ctrl+C would end the daemon at once and leave its writer lock held until
-/// the lease ends (owner, 2026-12-08; see `docs/rust/PORTING.md`).
-const START_AVAILABLE: bool = cfg!(windows);
-
 fn cmd_start(p: &Parsed, io: &mut Io<'_>) -> i32 {
-    if !START_AVAILABLE {
-        return not_ported("start", io);
-    }
     let Some(cfg) = load_config(io) else {
         return 1;
     };
@@ -388,12 +391,12 @@ pub fn start_daemon(cfg: &Config, interval: Duration, io: &mut Io<'_>) -> i32 {
             return 1;
         }
     };
+    stop_on_interrupt(io); // before the line, as in `listen`
     sayln!(
         io.out,
         "[ORCHESTRA] Agent Orchestra Conductor started (watching {})...",
         py_list(cfg.watch_paths.as_deref().unwrap_or_default())
     );
-    stop_on_interrupt(io);
     if let Err(err) = d.start(&io.stop, interval) {
         sayln!(io.err, "[FAILED] {err}");
         return 1;
@@ -402,15 +405,14 @@ pub fn start_daemon(cfg: &Config, interval: Duration, io: &mut Io<'_>) -> i32 {
 }
 
 /// Makes Ctrl+C and Ctrl+Break give `io.stop` from now on, when `io.catch_interrupt` is
-/// set (Go: `signal.NotifyContext(ctx, os.Interrupt)` in `listen` and `start`). Only
-/// Windows has a handler yet; see `docs/rust/PORTING.md`. If it can't be installed, a
+/// set (Go: `signal.NotifyContext(ctx, os.Interrupt)`). If it can't be installed, a
 /// warning goes to `io.err` and Ctrl+C ends the program as before.
-fn stop_on_interrupt(io: &mut Io<'_>) {
+pub(super) fn stop_on_interrupt(io: &mut Io<'_>) {
     if !io.catch_interrupt {
         return;
     }
     let stop = io.stop.clone();
-    if let Err(err) = orchestra_platform::interrupt::on_interrupt(move || stop.stop()) {
+    if let Err(err) = crate::interrupt::on_interrupt(move || stop.stop()) {
         sayln!(
             io.err,
             "orchestra-rs: warning: Ctrl+C will end the program at once: {err}"

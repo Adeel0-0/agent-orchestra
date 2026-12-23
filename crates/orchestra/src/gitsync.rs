@@ -2,6 +2,12 @@
 //! `orchestra/git_sync.py`). Every step goes through one helper that records the last
 //! failure's error output.
 
+mod snapshot;
+
+pub use snapshot::Snapshot;
+
+use std::collections::BTreeMap;
+
 use orchestra_platform::go_quote;
 
 use crate::runner::{Command, Options, RunResult, Runner};
@@ -30,6 +36,9 @@ pub struct Engine {
     pub root: String,
     /// The stderr (or stdout) of the most recent failed step, its last 2000 characters.
     pub last_error: String,
+    /// A folder (relative to [`Engine::root`], with `/`) whose new files are never staged
+    /// or fingerprinted: the runtime folder, which changes after every release. "" for none.
+    pub exclude: String,
     runner: Runner,
 }
 
@@ -41,18 +50,33 @@ impl Engine {
         Self {
             root: runner.default_cwd.clone(),
             last_error: String::new(),
+            exclude: String::new(),
             runner,
         }
     }
 
     fn run(&self, args: &[&str]) -> RunResult {
+        self.run_env(&BTreeMap::new(), args)
+    }
+
+    /// Runs git with extra environment variables (Go: `runEnv`).
+    fn run_env(&self, env: &BTreeMap<String, String>, args: &[&str]) -> RunResult {
         let argv = std::iter::once("git").chain(args.iter().copied());
-        self.runner.run(&Command::args(argv), &Options::default())
+        let options = Options {
+            env: env.clone(),
+            ..Options::default()
+        };
+        self.runner.run(&Command::args(argv), &options)
     }
 
     /// Runs one step and records its error output if it fails (Go: `git`).
     fn git(&mut self, args: &[&str]) -> bool {
-        let res = self.run(args);
+        self.git_env(&BTreeMap::new(), args)
+    }
+
+    /// [`Engine::git`] with extra environment variables (Go: `gitEnv`).
+    fn git_env(&mut self, env: &BTreeMap<String, String>, args: &[&str]) -> bool {
+        let res = self.run_env(env, args);
         if !res.success {
             let msg = if res.stderr.trim().is_empty() {
                 &res.stdout
@@ -92,11 +116,6 @@ impl Engine {
         st.changed_files = parse_porcelain_z(&res.stdout);
         st.is_clean = st.changed_files.is_empty();
         st
-    }
-
-    /// `git add .` (Go: `StageAll`).
-    pub fn stage_all(&mut self) -> bool {
-        self.git(&["add", "."])
     }
 
     /// `git commit -m <message>` (Go: `Commit`).
