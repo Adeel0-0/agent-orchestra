@@ -154,6 +154,28 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestVerifyThatCannotConfirmCleanupBlocksTheSession` |  | pass | `app::manager::verify::tests::verify_that_cannot_confirm_cleanup_blocks_the_session` |
 | `TestVerifyThatCannotSaveItsCleanupRecordDoesNotRun` |  | pass | `app::manager::verify::tests::verify_that_cannot_save_its_cleanup_record_does_not_run` |
 | `TestWebSocketUnauthenticatedOrCrossOriginIsRejectedBeforeAccept` | `app::tests::websocket_unauthenticated_or_cross_origin_is_rejected`, `app::security::tests::is_websocket_follows_go` | pass | over real sockets (PR 3B): `app::events::tests::websocket_boundary_refusals` |
+| `TestOpenPRRefusesAnAddressChangedInASession` |  | pass | `app::manager::gitsettings::tests::open_pr_refuses_an_address_changed_in_a_session` |
+| `TestAChangeInOneSessionStopsEverySessionOfTheProject` |  | pass | `app::manager::gitsettings::tests::a_change_in_one_session_stops_every_session_of_the_project` |
+| `TestOpenPRSeesEverySettingThatRedirectsAPush` |  | pass | `app::manager::gitsettings::tests::open_pr_sees_every_setting_that_redirects_a_push` |
+| `TestOpenPRAsksAboutAnAddressAddedAfterTheSessionStarted` |  | pass | `app::manager::gitsettings::tests::open_pr_asks_about_an_address_added_after_the_session_started` |
+| `TestAnAddressCannotPassForTheOneItMentions` |  | pass | `app::manager::gitsettings::tests::an_address_cannot_pass_for_the_one_it_mentions` |
+| `TestAPlainSessionCannotMakeItsAddressTheKnownOne` |  | pass | `app::manager::gitsettings::tests::a_plain_session_cannot_make_its_address_the_known_one` |
+| `TestOpenPRLooksAgainBeforeThePullRequest` |  | pass | `app::manager::gitsettings::tests::open_pr_looks_again_before_the_pull_request` |
+| `TestOpenPRRefusesSettingsTooLongToRead` |  | pass | `app::manager::gitsettings::tests::open_pr_refuses_settings_too_long_to_read` |
+| `TestOpenPRAsksAboutSettingsThatSteerThePush` |  | pass | `app::manager::gitsettings::tests::open_pr_asks_about_settings_that_steer_the_push` |
+| `TestOpenPRAsksWhenThePullRequestWouldOpenElsewhere` |  | pass | `app::manager::gitsettings::tests::open_pr_asks_when_the_pull_request_would_open_elsewhere` |
+| `TestOpenPRAsksWhenOnlyTheFetchAddressChanged` |  | pass | `app::manager::gitsettings::tests::open_pr_asks_when_only_the_fetch_address_changed` |
+| `TestAFirstPushNamesEverythingThatDecidesWhereItGoes` |  | pass | `app::manager::gitsettings::tests::a_first_push_names_everything_that_decides_where_it_goes` |
+| `TestPullRequestTargetFollowsTheGitHubCLI` |  | pass | `app::manager::gitsettings::tests::pull_request_target_follows_the_github_cli` |
+| `TestOpenPRAsksWhenNoAddressIsKnown` |  | pass | `app::manager::gitsettings::tests::open_pr_asks_when_no_address_is_known` |
+| `TestThePushAddressSurvivesARestart` |  | pass | `app::manager::gitsettings::tests::the_push_address_survives_a_restart` |
+| `TestCredentialsInAnAddressAreNeitherShownNorStored` |  | pass | `app::manager::gitsettings::tests::credentials_in_an_address_are_neither_shown_nor_stored` |
+| `TestAPIAnswersARefusedPushWithWhatToConfirm` |  | pass | `app::review::tests::api_answers_a_refused_push_with_what_to_confirm` |
+| `TestATurnThatChangesSharedGitSettingsSaysSo` |  | pass | `app::manager::gitsettings::tests::a_turn_that_changes_shared_git_settings_says_so` |
+| `TestRoutineGitNotesAreNotReported` |  | pass | `app::manager::gitsettings::tests::routine_git_notes_are_not_reported` |
+| `TestAChangeInAnIncludedFileIsReported` |  | pass | `app::manager::gitsettings::tests::a_change_in_an_included_file_is_reported` |
+| `TestABrokenGitConfigIsReported` |  | pass | `app::manager::gitsettings::tests::a_broken_git_config_is_reported` |
+| `TestAPlainSessionIsNotWatched` |  | pass | `app::manager::gitsettings::tests::a_plain_session_is_not_watched` |
 
 ## `internal/bus`
 
@@ -259,6 +281,25 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestHandoffShipsWhenTheRuntimeFolderIsNotIgnored` |  | pass | `daemon::tests::handoff_tests::handoff_ships_when_the_runtime_folder_is_not_ignored` |
 | `TestCommitHookThatAddsFilesIsUndone` |  | pass | `daemon::tests::handoff_tests::commit_hook_that_adds_files_is_undone` |
 | `TestReleaseReportsAMissingSnapshot` |  | pass | `daemon::tests::handoff_tests::release_reports_a_missing_snapshot` |
+| `TestCommitMadeDuringTheFetchIsNotPublished` |  | pass | `daemon::tests::publish_tests::commit_made_during_the_fetch_is_not_published` |
+| `TestCommitMadeBetweenThePushesIsNotPublished` |  | pass | `daemon::tests::publish_tests::commit_made_between_the_pushes_is_not_published` |
+| `TestCommitMadeJustBeforeTheDaemonsIsNotPublished` |  | pass | `daemon::tests::publish_tests::commit_made_just_before_the_daemons_is_not_published` |
+| `TestCommitMadeJustAfterTheDaemonsIsNotPublished` |  | pass | `daemon::tests::publish_tests::commit_made_just_after_the_daemons_is_not_published` |
+| `TestHandoffIsRebasedOntoTheRemotesNewCommits` |  | pass | `daemon::tests::publish_tests::handoff_is_rebased_onto_the_remotes_new_commits` |
+| `TestCommitMadeDuringTheRebaseIsNeitherPublishedNorLost` |  | pass | `daemon::tests::publish_tests::commit_made_during_the_rebase_is_neither_published_nor_lost` |
+| `TestCommitsMadeBeforeTheReleaseArePublished` |  | pass | `daemon::tests::publish_tests::commits_made_before_the_release_are_published` |
+| `TestUncommittedWorkStopsThePushWithoutAutoCommit` |  | pass | `daemon::tests::publish_tests::uncommitted_work_stops_the_push_without_auto_commit` |
+| `TestHandoffShipsFromASubfolderOfTheRepository` |  | pass | `daemon::tests::publish_tests::handoff_ships_from_a_subfolder_of_the_repository` |
+| `TestHandedOffFilesCommittedBySomeoneElseAreNotReportedAsPublished` |  | pass | `daemon::tests::publish_tests::handed_off_files_committed_by_someone_else_are_not_reported_as_published` |
+| `TestCommitMadeWhileTheFilesAreUpdatedIsKept` |  | pass | `daemon::tests::publish_tests::commit_made_while_the_files_are_updated_is_kept` |
+| `TestAnAmendedCommitIsNotUndone` |  | pass | `daemon::tests::publish_tests::an_amended_commit_is_not_undone` |
+| `TestSyncFailureHidesCredentials` |  | pass | `daemon::tests::publish_tests::sync_failure_hides_credentials` |
+| `TestHandoffIsNotPublishedToAnAddressChangedWhileTheDaemonRuns` |  | pass | `daemon::tests::remote_tests::handoff_is_not_published_to_an_address_changed_while_the_daemon_runs` |
+| `TestHandoffIsNotRebasedOntoAnAddressChangedWhileTheDaemonRuns` |  | pass | `daemon::tests::remote_tests::handoff_is_not_rebased_onto_an_address_changed_while_the_daemon_runs` |
+| `TestAnAddressChangedDuringTheCommitIsCaughtBeforeThePush` |  | pass | `daemon::tests::remote_tests::an_address_changed_during_the_commit_is_caught_before_the_push` |
+| `TestAnAddressChangedAfterTheFirstPushStopsTheSyncBranches` |  | pass | `daemon::tests::remote_tests::an_address_changed_after_the_first_push_stops_the_sync_branches` |
+| `TestRestartingTheDaemonAcceptsTheNewAddress` |  | pass | `daemon::tests::remote_tests::restarting_the_daemon_accepts_the_new_address` |
+| `TestAChangedAddressDoesNotMatterWithoutPushing` |  | pass | `daemon::tests::remote_tests::a_changed_address_does_not_matter_without_pushing` |
 
 ## `internal/gitsync`
 
@@ -275,6 +316,15 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestTrackedFileInTheRuntimeFolderIsStaged` |  | pass | `gitsync::snapshot::tests::tracked_file_in_the_runtime_folder_is_staged` |
 | `TestRuntimeFolderIsLeftOutBeforeTheFirstCommit` |  | pass | `gitsync::snapshot::tests::runtime_folder_is_left_out_before_the_first_commit` |
 | `TestUndoCommitLeavesABranchThatMoved` |  | pass | `gitsync::snapshot::tests::undo_commit_leaves_a_branch_that_moved` |
+| `TestAnAddressIsShownWithItsServerOrNotAtAll` |  | pass | `gitsync::address::tests::an_address_is_shown_with_its_server_or_not_at_all` |
+| `TestShownSpellsOutWhatMisleads` |  | pass | `gitsync::address::tests::shown_spells_out_what_misleads` |
+| `TestHideCredentialsInMessages` |  | pass | `gitsync::address::tests::hide_credentials_in_messages` |
+| `TestCleanNameHidesCredentials` |  | pass | `gitsync::address::tests::clean_name_hides_credentials` |
+| `TestRouteChangesAndKey` |  | pass | `gitsync::route::tests::route_changes_and_key` |
+| `TestRouteKnowsWherePullRequestsOpen` |  | pass | `gitsync::route::tests::route_knows_where_pull_requests_open` |
+| `TestReadRouteTellsAMissingRemoteFromAFailure` |  | pass | `gitsync::route::tests::read_route_tells_a_missing_remote_from_a_failure` |
+| `TestReadRouteSeesWhatSteersAPush` |  | pass | `gitsync::route::tests::read_route_sees_what_steers_a_push` |
+| `TestSnapshotSeesAnEditMadeRightAfterStaging` |  | pass | `gitsync::snapshot::tests::snapshot_sees_an_edit_made_right_after_staging` |
 
 ## `internal/model`
 

@@ -18,7 +18,7 @@ fn helper_verify_edits() {
 }
 
 /// Go: `skipReasons`.
-fn skip_reasons(d: &Daemon) -> Vec<String> {
+pub(super) fn skip_reasons(d: &Daemon) -> Vec<String> {
     events_of(d, EventType::CustomEvent)
         .into_iter()
         .filter(|e| e.payload.get("action") == Some(&text("handoff_skipped")))

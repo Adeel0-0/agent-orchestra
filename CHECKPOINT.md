@@ -1381,3 +1381,15 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Checks:** new `publish_test.go` and one snapshot test, seen failing first where the old code was wrong; every deliberately broken build caught; vet for three systems; the comparison suite; all Go tests on Linux except `TestVerifyStopsWhatItsCommandLeftRunning` and `TestTimeoutKillsDescendantAfterParentHasExited`, which this change does not touch and which fail in this container (they pass in CI).
 - **Not run:** Windows and macOS (CI).
 - **Next:** port this to Rust together with #59 (both change the same function); the two open review findings that need a decision (one-use page code in the browser's command line; SIGTERM and SIGHUP).
+
+## 2026-12-23 Claude: #59 and #63 in Rust
+
+- **Status / writer:** done, committed and pushed, not reviewed, no PR yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, restarted from `origin/main` `5dd361f` (#63 merged, its CI green). **Go reference is now `5dd361f`:** Rust has every Go fix up to it.
+- **Daemon:** `gitsync/publish.rs` (rebase in a temporary worktree, move the branch by compare-and-swap), `daemon/sync.rs` (split out of `daemon.rs`), and the remote's address checked before the commit, before the push and before each sync branch.
+- **App:** `app/manager/gitsettings.rs`: `push-addresses.json` (the same file and bytes as Go), the 409 with `confirm`, the second look before `gh`, and the notice after a turn that changed shared Git settings.
+- **Shared:** `gitsync/{address,route}.rs`. Go's regular expressions are matched by hand (no regex crate). `src/sha256.rs` for the fingerprints (no crate).
+- **Checks:** a Rust test for every Go test of #59 and #63; a one-off comparison of the address functions with Go on 120,000 random texts (it found a credential that Rust left in nested URLs, now fixed and tested; 0 differences after); 17 deliberately broken Rust builds caught, one only after adding a test. `TestAppReviewMatches` now covers refused pushes, the record and the notice; the old Rust program fails it. Two more broken Go builds. All 62 comparison tests on Linux; clippy for Linux and Windows (lint only).
+- **Known failure in this container only:** `verify_stops_what_its_command_left_running` (as in Go).
+- **Not run:** Windows and macOS (CI), key tests, `security-reviewer` and the Rust review.
+- **Owner decisions pending:** two new PORTING rows (texts about the record, our own SHA-256), the 3E log-line row, and the six older ones.
+- **Next:** `doctor`, `models`, `chat`, `openrouter-key`, `shortcut` in Rust.

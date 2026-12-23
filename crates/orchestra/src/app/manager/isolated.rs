@@ -73,6 +73,7 @@ impl Manager {
                 "Isolated sessions need a git project with at least one commit".to_owned(),
             ));
         }
+        self.remember_route(pid); // before this session can change it
         let log = |line: &str| self.log(line);
         let (path, branch) = create_worktree(&project.path, &root, pid, base, &log)?;
         let created = with_store(&self.store, |s| {

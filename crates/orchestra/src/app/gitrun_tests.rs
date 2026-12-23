@@ -9,7 +9,7 @@ use super::*;
 use crate::app::gitread::tests::have_git;
 use crate::app::test_dir::TestDir;
 
-/// Go: TestGitErrorsHideCredentialsInURLs, plus more inputs run through Go's regexp.
+/// Go: TestGitErrorsHideCredentialsInURLs. `gitsync::address` has more inputs.
 #[test]
 fn git_errors_hide_credentials_in_urls() {
     let text = git_error_text(
@@ -19,28 +19,6 @@ fn git_errors_hide_credentials_in_urls() {
     );
     assert!(!text.contains("ghp_secret"), "{text}");
     assert!(text.contains("https://github.com/x/y.git"), "{text}");
-    let cases = [
-        (
-            "a https://u@h and ssh://git:pw@host:22/x and http://@h",
-            "a https://h and ssh://host:22/x and http://@h",
-        ),
-        (
-            "xhttps://u:p@h 9http://u@h git+ssh://me@host",
-            "xhttps://h 9http://h git+ssh://host",
-        ),
-        (
-            "https://u@ http://a b@c ftp://a/b@c https://a\tb@c",
-            "https:// http://a b@c ftp://a/b@c https://a\tb@c",
-        ),
-        ("https://é@h https://u@v@w", "https://h https://v@w"),
-        (
-            "http://u@h:1@x https://://u@h",
-            "http://h:1@x https://://u@h",
-        ),
-    ];
-    for (input, want) in cases {
-        assert_eq!(hide_url_userinfo(input), want, "{input}");
-    }
 }
 
 /// Go's `lastLine` and the fallback text when git printed nothing.
@@ -277,23 +255,4 @@ fn git_diff_drains_large_output_and_reports_explicit_cap() {
     );
     let failing = git_read(&cwd, GIT_OUTPUT_LIMIT, &["diff", "no-such-base", "--"]).unwrap();
     assert!(failing.is_none(), "failing git command returned output");
-}
-
-/// Hiding credentials stays linear, as Go's RE2 is: a 64 KiB stderr line of scheme
-/// characters with no `://` (security review, PR 3D-1).
-#[test]
-fn hiding_credentials_is_linear() {
-    let long = "a".repeat(64 * 1024);
-    let started = std::time::Instant::now();
-    assert_eq!(hide_url_userinfo(&long), long);
-    let tail = format!("{long}x://u:p@host and http://k@h");
-    assert_eq!(
-        hide_url_userinfo(&tail),
-        format!("{long}x://host and http://h")
-    );
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "{:?}",
-        started.elapsed()
-    );
 }

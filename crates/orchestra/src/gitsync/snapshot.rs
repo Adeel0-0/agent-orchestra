@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, Write as _};
 
 use orchestra_platform::gopath::{self, Style};
 
@@ -41,7 +41,8 @@ impl Engine {
     /// doesn't have: the ones the daemon writes (Go: `stage`). Tracked files there are
     /// staged like any other. (An exclude pathspec would do it in one step, but
     /// `git add` fails when that pathspec names a folder `.gitignore` already ignores.)
-    /// `has_head` says whether HEAD exists.
+    /// `has_head` says whether HEAD exists. The paths are relative to the root
+    /// (`--relative`), as the reset reads them: the root may be a subfolder.
     fn stage(&mut self, env: &Env, has_head: bool) -> bool {
         if !self.git_env(env, &["add", "."]) {
             return false;
@@ -65,6 +66,7 @@ impl Engine {
                 "diff",
                 "--cached",
                 "--name-only",
+                "--relative",
                 "-z",
                 "--no-renames",
                 "--diff-filter=A",
@@ -97,7 +99,7 @@ impl Engine {
     }
 
     /// Records `msg` as [`Engine::last_error`] and returns `false` (Go: `fail`).
-    fn fail(&mut self, msg: String) -> bool {
+    pub(super) fn fail(&mut self, msg: String) -> bool {
         self.last_error = msg;
         false
     }
@@ -119,7 +121,7 @@ impl Engine {
     /// [`Engine::snapshot`]; the error is the text to record, or `None` when the failed
     /// step has already recorded its own.
     fn read_snapshot(&mut self) -> Result<Snapshot, Option<String>> {
-        let head = self.output(&["rev-parse", "--verify", "-q", "HEAD"]);
+        let head = self.head();
         let res = self.run(&["rev-parse", "--git-path", "index"]);
         if !res.success {
             return Err(Some(format!(
@@ -134,9 +136,7 @@ impl Engine {
         let text = |err: PathError| Some(err.to_string());
         let tmp = Scratch::new("orchestra-index-").map_err(text)?;
         let copy = tmp.file("index");
-        if let Some(data) = read_if_present(&index).map_err(text)? {
-            write_private(&copy, &data).map_err(text)?;
-        }
+        copy_with_time(&index, &copy).map_err(text)?;
         let env = Env::from([("GIT_INDEX_FILE".to_owned(), copy)]);
         if !self.stage(&env, !head.is_empty()) {
             return Err(None);
@@ -158,14 +158,8 @@ impl Engine {
         self.output(&["write-tree"])
     }
 
-    /// HEAD's tree, "" before the first commit or if git fails (Go: `HeadTree`).
-    #[must_use]
-    pub fn head_tree(&self) -> String {
-        self.output(&["rev-parse", "--verify", "-q", "HEAD^{tree}"])
-    }
-
     /// A command's trimmed output, "" if it fails (Go: `output`).
-    fn output(&self, args: &[&str]) -> String {
+    pub(super) fn output(&self, args: &[&str]) -> String {
         let res = self.run(args);
         if res.success {
             res.stdout.trim().to_owned()
@@ -198,31 +192,18 @@ impl Engine {
             .collect()
     }
 
-    /// Removes the commit just made on top of `head` ("" before the first commit),
-    /// keeping the index and files (Go: `UndoCommit`). It refuses unless the branch tip
-    /// is a single commit whose parent is `head`, and moves the branch only from that
-    /// tip, so nobody else's commit is dropped.
-    pub fn undo_commit(&mut self, head: &str) -> bool {
-        let tip = self.output(&["rev-parse", "--verify", "-q", "HEAD"]);
-        if tip.is_empty() {
-            return self.fail("could not read HEAD".to_owned());
-        }
-        let line = self.output(&["rev-list", "--parents", "-n", "1", &tip]);
-        let parents: Vec<&str> = line.split_whitespace().collect();
-        if parents.first() != Some(&tip.as_str()) {
-            return self.fail(format!("could not read the parents of {tip}"));
-        }
-        let mut want = vec![tip.as_str()];
-        if !head.is_empty() {
-            want.push(head);
-        }
-        if parents != want {
+    /// Removes `commit`, just made on top of `head` ("" before the first commit), keeping
+    /// the index and files (Go: `UndoCommit`). It refuses unless `commit` is still the
+    /// branch tip and `head` its only parent, and moves the branch only from it, so nobody
+    /// else's commit is dropped.
+    pub fn undo_commit(&mut self, commit: &str, head: &str) -> bool {
+        if self.head() != commit || !self.is_on_top_of(commit, head) {
             return self.fail("HEAD moved since the commit; not undoing it".to_owned());
         }
         if head.is_empty() {
-            return self.git(&["update-ref", "-d", "HEAD", &tip]);
+            return self.git(&["update-ref", "-d", "HEAD", commit]);
         }
-        self.git(&["update-ref", "HEAD", head, &tip])
+        self.git(&["update-ref", "HEAD", head, commit])
     }
 }
 
@@ -233,10 +214,10 @@ fn or_empty(tree: &str) -> &str {
 
 /// A new private folder in the system's temporary folder, removed when dropped (Go:
 /// `os.MkdirTemp` and `defer os.RemoveAll`).
-struct Scratch(String);
+pub(super) struct Scratch(String);
 
 impl Scratch {
-    fn new(prefix: &str) -> Result<Self, PathError> {
+    pub(super) fn new(prefix: &str) -> Result<Self, PathError> {
         let mut parent = std::env::temp_dir().to_string_lossy().into_owned();
         if cfg!(unix) && parent.is_empty() {
             // An empty TMPDIR, which Go reads as no TMPDIR.
@@ -260,7 +241,7 @@ impl Scratch {
         }
     }
 
-    fn file(&self, name: &str) -> String {
+    pub(super) fn file(&self, name: &str) -> String {
         gopath::join(Style::NATIVE, &self.0, name)
     }
 }
@@ -282,7 +263,7 @@ fn make_private_dir(path: &str) -> io::Result<()> {
 
 /// Writes a new file for this user only (Go: `os.WriteFile` with mode 0600, in a folder
 /// that was just made).
-fn write_private(path: &str, data: &[u8]) -> Result<(), PathError> {
+fn write_private(path: &str, data: &[u8]) -> Result<fs::File, PathError> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -291,20 +272,26 @@ fn write_private(path: &str, data: &[u8]) -> Result<(), PathError> {
         .open(path)
         .map_err(|err| PathError::new("open", path, err))?;
     file.write_all(data)
-        .map_err(|err| PathError::new("write", path, err))
+        .map_err(|err| PathError::new("write", path, err))?;
+    Ok(file)
 }
 
-/// The contents of `path`, or `None` if it doesn't exist.
-fn read_if_present(path: &str) -> Result<Option<Vec<u8>>, PathError> {
-    let mut file = match fs::File::open(path) {
-        Ok(file) => file,
-        Err(err) if is_not_exist(&err) => return Ok(None),
-        Err(err) => return Err(PathError::new("open", path, err)),
+/// Copies a file for this user only and keeps its modification time (Go: `copyWithTime`):
+/// git compares the index's with the files' to notice an edit made right after staging. The
+/// time is read first, so an index replaced meanwhile looks older, which only makes git look
+/// closer. A file that doesn't exist is not copied.
+fn copy_with_time(from: &str, to: &str) -> Result<(), PathError> {
+    let time = match fs::metadata(from).and_then(|info| info.modified()) {
+        Err(err) if is_not_exist(&err) => return Ok(()),
+        time => time.map_err(|err| PathError::new("stat", from, err))?,
     };
-    let mut data = Vec::new();
-    file.read_to_end(&mut data)
-        .map_err(|err| PathError::new("read", path, err))?;
-    Ok(Some(data))
+    let data = match fs::read(from) {
+        Err(err) if is_not_exist(&err) => return Ok(()),
+        data => data.map_err(|err| PathError::new("open", from, err))?,
+    };
+    write_private(to, &data)?
+        .set_modified(time)
+        .map_err(|err| PathError::new("chtimes", to, err))
 }
 
 #[cfg(test)]

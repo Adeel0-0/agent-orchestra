@@ -19,6 +19,7 @@ use orchestra_platform::find;
 
 use super::ApiError;
 use super::gitread::decode_replace;
+use crate::gitsync::hide_credentials;
 
 /// Go's `gitTimeout`.
 pub(crate) const GIT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -79,7 +80,7 @@ pub(crate) fn git_error_text(args: &[&str], stderr: &str, reason: &str) -> Strin
             args.first().copied().unwrap_or("")
         );
     }
-    hide_url_userinfo(&msg)
+    hide_credentials(&msg)
 }
 
 /// Go's `lastLine`: the last line that isn't blank, trimmed.
@@ -90,56 +91,6 @@ pub(crate) fn last_line(s: &str) -> &str {
         .map(str::trim)
         .find(|l| !l.is_empty())
         .unwrap_or("")
-}
-
-/// Go's `urlUserinfo.ReplaceAllString(msg, "$1")` for the pattern
-/// `([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@`: `scheme://user:pass@` becomes `scheme://`.
-pub(crate) fn hide_url_userinfo(msg: &str) -> String {
-    let b = msg.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        match userinfo_at(b, i) {
-            Ok((scheme_end, at)) => {
-                out.extend_from_slice(&b[i..scheme_end]);
-                i = at + 1;
-            }
-            Err(next) => {
-                out.extend_from_slice(&b[i..next]);
-                i = next;
-            }
-        }
-    }
-    // Only ASCII-bounded ranges were dropped, so the text is still UTF-8.
-    String::from_utf8(out).unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into())
-}
-
-/// A match of the pattern starting at `i`: the end of `scheme://` and the `@`. With no
-/// match, where to look next: a match starting later inside the same run of scheme
-/// characters would end at the same place and fail the same way, so the run is
-/// skipped, which keeps the scan linear like Go's RE2.
-fn userinfo_at(b: &[u8], i: usize) -> Result<(usize, usize), usize> {
-    if !b[i].is_ascii_alphabetic() {
-        return Err(i + 1);
-    }
-    let mut j = i + 1;
-    while j < b.len() && (b[j].is_ascii_alphanumeric() || matches!(b[j], b'+' | b'.' | b'-')) {
-        j += 1;
-    }
-    if !b[j..].starts_with(b"://") {
-        return Err(j);
-    }
-    let scheme_end = j + 3;
-    let mut k = scheme_end;
-    // RE2's `\s` is `[\t\n\f\r ]`.
-    while k < b.len() && !matches!(b[k], b'/' | b'@' | b'\t' | b'\n' | b'\x0c' | b'\r' | b' ') {
-        k += 1;
-    }
-    if k > scheme_end && b.get(k) == Some(&b'@') {
-        Ok((scheme_end, k))
-    } else {
-        Err(j)
-    }
 }
 
 /// Go's `firstSubcommand`: the first argument that isn't an option.

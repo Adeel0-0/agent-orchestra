@@ -645,3 +645,9 @@ mod handoff_tests;
 
 #[path = "daemon_hardening_tests.rs"]
 mod hardening_tests;
+
+#[path = "daemon_publish_tests.rs"]
+mod publish_tests;
+
+#[path = "daemon_remote_tests.rs"]
+mod remote_tests;

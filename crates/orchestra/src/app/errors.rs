@@ -16,6 +16,14 @@ pub enum ApiError {
     NotFound(String),
     /// A conflicting turn, or a recovery step still needed (Go's `ConflictError`): 409.
     Conflict(String),
+    /// A conflict the user can settle (Go's `ConfirmError`): the same request goes ahead when
+    /// it repeats `confirm`, which names exactly what is being agreed to. 409.
+    Confirm {
+        /// The question.
+        msg: String,
+        /// What the request has to repeat.
+        confirm: String,
+    },
     /// A body over the limit (Go's `BodyTooLargeError`): 413.
     BodyTooLarge(usize),
     /// Anything else (Go: any other error): 500, logged with this text.
@@ -28,7 +36,7 @@ impl ApiError {
         match self {
             Self::Request(_) => (400, true),
             Self::NotFound(_) => (404, true),
-            Self::Conflict(_) => (409, true),
+            Self::Conflict(_) | Self::Confirm { .. } => (409, true),
             Self::BodyTooLarge(_) => (413, true),
             Self::Internal(_) => (500, false),
         }
@@ -41,6 +49,7 @@ impl fmt::Display for ApiError {
             Self::Request(msg)
             | Self::NotFound(msg)
             | Self::Conflict(msg)
+            | Self::Confirm { msg, .. }
             | Self::Internal(msg) => f.write_str(msg),
             Self::BodyTooLarge(limit) => write!(f, "Request body exceeds {limit} bytes"),
         }

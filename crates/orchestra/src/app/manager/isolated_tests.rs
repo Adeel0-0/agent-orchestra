@@ -16,7 +16,7 @@ use crate::app::manager::{Factory, Manager, lock, with_store, within};
 use crate::app::test_dir::TestDir;
 use crate::app::worktree::tests::{git, git_project, write_file};
 use crate::gojson::Value;
-use crate::players::{Map, Player};
+use crate::players::{Event, Map, Player, TURN_COMPLETED};
 use crate::store::{NewSession, Session, Store};
 
 /// Go's `reviewFixture`: a real git project with a store and a manager whose factory
@@ -183,6 +183,26 @@ impl Review {
 
     pub(in crate::app::manager) fn status(&self, sid: &str) -> String {
         with_store(&self.store, |s| s.session(sid)).unwrap().status
+    }
+
+    /// Makes the session's next turn do `work` and end (Go: the player in `f.turn`).
+    pub(in crate::app::manager) fn on_send(&self, sid: &str, work: impl FnOnce() + Send + 'static) {
+        let mut players = lock(&self.players);
+        let player = players
+            .entry(sid.to_owned())
+            .or_insert_with(ControlledPlayer::new);
+        let work = Mutex::new(Some(work));
+        player.set_send(Box::new(move |_, _, emit| {
+            if let Some(work) = lock(&work).take() {
+                work();
+            }
+            let reason = Value::String("end_turn".to_owned());
+            emit(Event::new(
+                TURN_COMPLETED,
+                Map::from([("stop_reason".to_owned(), reason)]),
+            ));
+            Ok(())
+        }));
     }
 
     /// Go's `f.finishTurn`.

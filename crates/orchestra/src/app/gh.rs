@@ -7,7 +7,8 @@ use orchestra_platform::find;
 
 use super::ApiError;
 use super::gitread::decode_replace;
-use super::gitrun::{Launch, hide_url_userinfo, last_line, run};
+use super::gitrun::{Launch, last_line, run};
+use crate::gitsync::hide_credentials;
 
 /// Go's `ghTimeout`.
 const GH_TIMEOUT: Duration = Duration::from_secs(90);
@@ -55,7 +56,7 @@ fn run_gh_for(timeout: Duration, cwd: &str, args: &[&str]) -> Result<String, Api
         return Err(timed_out());
     }
     let failed = |stderr: &str| {
-        let line = hide_url_userinfo(last_line(stderr));
+        let line = hide_credentials(last_line(stderr));
         ApiError::Conflict(format!("gh failed: {line}"))
     };
     // Go shows only stderr, which is empty when gh couldn't be started.

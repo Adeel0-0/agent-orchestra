@@ -10,6 +10,7 @@ mod coordination;
 mod cursor;
 mod handoff;
 mod status;
+mod sync;
 
 pub use handoff::new_git;
 pub use status::{GitInfo, Status};
@@ -29,7 +30,7 @@ use crate::core::bus::{
 use crate::core::config::{self, Config, PathError, go_abs, is_not_exist};
 use crate::core::model::{self, AgentEvent, EventType, HandoffPayload, Map, State};
 use crate::core::policy;
-use crate::gitsync::{self, Snapshot};
+use crate::gitsync::{self, Route, Snapshot};
 use crate::gojson::Value;
 use crate::runner::{Command, Options, Runner};
 use crate::watcher::{self, Watcher};
@@ -39,9 +40,6 @@ use coordination::Workspace;
 /// The agent name the daemon claims the lock and emits events as (Go:
 /// `orchestraAgent`).
 const ORCHESTRA_AGENT: &str = "orchestra";
-
-/// Why a sync stops when the work tree is no longer the one handed off.
-const TREE_CHANGED: &str = "the work tree changed after the handoff";
 
 /// Go's `ErrDaemonRunning` text, word for word: the CLI prints it after `[FAILED] `.
 const DAEMON_RUNNING: &str = "Another Orchestra daemon is already running in this workspace.";
@@ -74,6 +72,9 @@ pub struct Daemon {
     pub should_ship: ShipPolicy,
     cursor_file: String,
     cursor: i64,
+    /// Where the configured remote was when [`Daemon::start`] began; `None` if not looked
+    /// at.
+    route: Option<Route>,
 }
 
 impl fmt::Debug for Daemon {
@@ -180,6 +181,7 @@ impl Daemon {
             should_ship: Box::new(policy::should_ship),
             cursor_file,
             cursor,
+            route: None,
         })
     }
 
@@ -400,150 +402,6 @@ impl Daemon {
         }
     }
 
-    fn sync_failed(&self, step: &str, err: &str) -> bool {
-        self.emit(
-            EventType::GitSyncFailed,
-            Map::from([text_member("step", step), text_member("error", err)]),
-        );
-        false
-    }
-
-    /// Stops at the first failing step and emits `GIT_SYNC_FAILED` naming it (Go:
-    /// `executeGitSync`).
-    fn execute_git_sync(&mut self, want: Option<&Snapshot>) -> bool {
-        let cfg = self.config.git.clone();
-        // The pushing steps would refuse a misread name, but only after the commit;
-        // check them all before anything is staged.
-        if cfg.auto_push {
-            let mut names = vec![("remote", &cfg.remote), ("branch", &cfg.main_branch)];
-            names.extend(cfg.sync_branches.iter().map(|b| ("branch", b)));
-            for (kind, value) in names {
-                let msg = gitsync::name_error(kind, value);
-                if !msg.is_empty() {
-                    return self.sync_failed("config", &msg);
-                }
-            }
-        }
-        let st = self.git.status();
-        if st.branch != cfg.main_branch {
-            let msg = format!(
-                "checked out '{}', expected '{}'",
-                st.branch, cfg.main_branch
-            );
-            return self.sync_failed("branch", &msg);
-        }
-
-        // Verification ran without the agents' lock, and must not change what would be
-        // committed: the tree must still be the one handed off.
-        if let Some(want) = want {
-            let Some(got) = self.git.snapshot() else {
-                let msg = format!("could not read the work tree: {}", self.git.last_error);
-                return self.sync_failed("tree", &msg);
-            };
-            if got != *want {
-                return self.sync_failed("tree", &self.tree_changed(TREE_CHANGED, &got, want));
-            }
-        }
-
-        if !st.is_clean && cfg.auto_commit && !self.commit_handoff(&cfg.commit_prefix, want) {
-            return false;
-        }
-
-        // Everything below publishes the commit, so it only runs when pushing.
-        if cfg.auto_push {
-            if !self.git.fetch(&cfg.remote) {
-                return self.sync_failed("fetch", &self.git.last_error);
-            }
-            if !self
-                .git
-                .rebase(&format!("{}/{}", cfg.remote, cfg.main_branch))
-            {
-                return self.sync_failed("rebase", &self.git.last_error);
-            }
-            if !self.git.push(&cfg.remote, &cfg.main_branch) {
-                return self.sync_failed("push", &self.git.last_error);
-            }
-            for branch in &cfg.sync_branches {
-                if !self
-                    .git
-                    .fast_forward_branch(branch, &cfg.main_branch, &cfg.remote)
-                {
-                    return self.sync_failed(&format!("sync:{branch}"), &self.git.last_error);
-                }
-            }
-        }
-
-        let synced = if cfg.auto_push {
-            cfg.sync_branches
-                .iter()
-                .map(|b| Value::String(b.clone()))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        self.emit(
-            EventType::GitSynced,
-            Map::from([
-                text_member("main_branch", &cfg.main_branch),
-                ("synced_branches".to_owned(), Value::Array(synced)),
-                ("pushed".to_owned(), Value::Bool(cfg.auto_push)),
-            ]),
-        );
-        true
-    }
-
-    /// Stages everything and commits it if it is exactly the work handed off (Go: the
-    /// commit step of `executeGitSync`). `false` once a failure was emitted.
-    fn commit_handoff(&mut self, prefix: &str, want: Option<&Snapshot>) -> bool {
-        let msg = format!(
-            "{prefix} automated multi-agent handoff sync\n\nVerified by Agent Orchestra pipeline."
-        );
-        if !self.git.stage_all() {
-            return self.sync_failed("stage", &self.git.last_error);
-        }
-        if let Some(want) = want {
-            let staged = self.git.staged_tree();
-            if staged != want.tree {
-                let got = Snapshot {
-                    head: want.head.clone(),
-                    tree: staged,
-                };
-                return self.sync_failed("tree", &self.tree_changed(TREE_CHANGED, &got, want));
-            }
-            if staged == self.git.head_tree() {
-                return true; // only the runtime folder changed: nothing to commit
-            }
-        }
-        if !self.git.commit(&msg) {
-            return self.sync_failed("commit", &self.git.last_error);
-        }
-        // A commit hook may stage more: the commit must hold exactly the handed-off tree.
-        if let Some(want) = want {
-            let got = Snapshot {
-                head: want.head.clone(),
-                tree: self.git.head_tree(),
-            };
-            if got.tree != want.tree {
-                let mut reason =
-                    self.tree_changed("the commit changed what was handed off", &got, want);
-                if !self.git.undo_commit(&want.head) {
-                    reason += "; undoing the commit failed: ";
-                    reason += &self.git.last_error;
-                }
-                return self.sync_failed("tree", &reason);
-            }
-        }
-        self.emit(
-            EventType::GitCommitted,
-            Map::from([text_member("commit_message", &msg)]),
-        );
-        true
-    }
-
-    fn tree_changed(&self, what: &str, got: &Snapshot, want: &Snapshot) -> String {
-        handoff::tree_changed(&self.git, what, got, want)
-    }
-
     fn workspace(&self) -> Workspace<'_> {
         Workspace {
             root: &self.root,
@@ -586,6 +444,10 @@ impl Daemon {
     pub fn start(&mut self, stop: &StopSignal, interval: Duration) -> Result<(), DaemonError> {
         // Dropping it closes the file, which releases the lock; the file stays.
         let _lock = self.lock_daemon()?;
+        if self.config.git.auto_push {
+            // Empty if there is no such remote.
+            self.route = Some(self.git.route(&self.config.git.remote).unwrap_or_default());
+        }
         self.cursor = load_cursor(&self.cursor_file, &self.bus);
         self.save_cursor()?;
         let watch_paths = self.config.watch_paths.clone().unwrap_or_default();

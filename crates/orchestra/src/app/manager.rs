@@ -137,6 +137,8 @@ pub(crate) struct Manager {
     start_mu: Mutex<()>,
     /// Go's `runStartMu`: one run starts at a time.
     run_start_mu: Mutex<()>,
+    /// Guards the record of push addresses (Go: `routesMu`).
+    routes_mu: Mutex<()>,
     /// How long a run's turn may go without an event (Go: `runIdle`).
     run_idle: Duration,
     /// Go's `mu`: never held while calling out.
@@ -236,6 +238,7 @@ impl Manager {
             log,
             start_mu: Mutex::new(()),
             run_start_mu: Mutex::new(()),
+            routes_mu: Mutex::new(()),
             run_idle: DEFAULT_RUN_IDLE,
             state: Mutex::new(State::default()),
             spawn: spawn_thread,
@@ -435,6 +438,7 @@ impl Manager {
         let coordinator = self.park()?;
         let sender = self.park()?;
         let heartbeat = self.park()?;
+        self.remember_route(&session.project_id); // before this turn can change it
         self.publish(sid, &user)?;
         let turn = Arc::new(Turn {
             ctx: Context::new(),
@@ -784,6 +788,7 @@ impl Snapshots for Manager {
 }
 
 mod folders;
+mod gitsettings;
 mod hold;
 mod isolated;
 mod jobs;

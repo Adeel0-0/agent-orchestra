@@ -20,8 +20,9 @@ branch names that start with `-`, `+` or `:`, or are empty, and the daemon lock 
 not a small regular file or holds an offset outside the log starts at the end, a log that
 shrinks doesn't replay old handoffs, and the cursor's temporary file is created fresh. If a later Go
 fix changes the reference, record it in `CHECKPOINT.md`. The handoff fix (#58) is ported too:
-a complete handoff publishes only the tree the agent released. The fix that asks before
-pushing where a session changed the remote (#59) isn't ported yet.
+a complete handoff publishes only the tree the agent released. So are the fixes that ask
+before pushing where a session changed the remote (#59) and that publish one exact commit
+(#63).
 
 ## Test checklist
 

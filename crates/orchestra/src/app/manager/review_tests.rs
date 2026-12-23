@@ -199,7 +199,7 @@ fn review_actions_need_an_idle_isolated_session() {
     let yes = Value::Bool(true);
     assert_eq!(request_text(f.manager.discard(&plain.id, &yes)), need);
     assert_eq!(request_text(f.manager.merge(&plain.id)), need);
-    let pr = f.manager.open_pr(&plain.id, &null, &null);
+    let pr = f.manager.open_pr(&plain.id, &null, &null, &null);
     assert_eq!(request_text(pr), need);
     let session = f.isolated();
     f.start(&session.id, "busy").unwrap();
@@ -234,19 +234,24 @@ fn open_pr_pushes_branch_and_calls_gh() {
     f.manager.commit(sid, &s("for review")).unwrap();
     let null = Value::Null;
     assert_eq!(
-        conflict_text(f.manager.open_pr(sid, &null, &null)),
+        conflict_text(f.manager.open_pr(sid, &null, &null, &null)),
         "The project has no 'origin' remote to push to"
     );
     git(&f.project, &["remote", "add", "origin", &url]);
     assert_eq!(
-        request_text(f.manager.open_pr(sid, &s(" "), &null)),
+        request_text(f.manager.open_pr(sid, &s(" "), &null, &null)),
         "title must contain 1 to 20000 characters"
     );
     assert_eq!(
-        request_text(f.manager.open_pr(sid, &null, &s(&"x".repeat(20001)))),
+        request_text(f.manager.open_pr(sid, &null, &s(&"x".repeat(20001)), &null)),
         "body must contain 1 to 20000 characters"
     );
-    let res = f.manager.open_pr(sid, &s("Review me"), &null).unwrap();
+    // The remote is new since the session started, so the user has to agree to it.
+    let agreed = s(&url);
+    let res = f
+        .manager
+        .open_pr(sid, &s("Review me"), &null, &agreed)
+        .unwrap();
     let link = "https://github.com/example/repo/pull/7";
     assert_eq!(res, Map::from([("url".to_owned(), s(link))]));
     let branch = branch(&session);
@@ -378,7 +383,7 @@ fn forged_git_link_in_worktree_is_refused() {
     let null = Value::Null;
     assert_eq!(conflict_text(f.manager.commit(sid, &s("x"))), FORGED_LINK);
     assert_eq!(conflict_text(f.manager.merge(sid)), FORGED_LINK);
-    let pr = f.manager.open_pr(sid, &null, &null);
+    let pr = f.manager.open_pr(sid, &null, &null, &null);
     assert_eq!(conflict_text(pr), FORGED_LINK);
     // Reading the state must stay possible, without using the forged repository.
     let st = f.manager.review_state(sid).unwrap();

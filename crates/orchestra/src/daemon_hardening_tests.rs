@@ -110,7 +110,7 @@ fn stop_after(wait: Duration) -> StopSignal {
 
 /// Go: `startOnce`. `start` with a stop already given takes the lock, saves the cursor,
 /// ticks once and returns.
-fn start_once(d: &mut Daemon) -> Result<(), DaemonError> {
+pub(super) fn start_once(d: &mut Daemon) -> Result<(), DaemonError> {
     let stop = StopSignal::new();
     stop.stop();
     d.start(&stop, Duration::from_secs(3600))

@@ -266,9 +266,10 @@ impl Manager {
     }
 
     /// Pushes the session's branch and opens a pull request with the GitHub CLI (Go:
-    /// `OpenPR`). Both run in the project folder, whose remote and credentials belong
-    /// to the user; nothing in the worktree decides where the branch is pushed.
-    /// Returns `url`.
+    /// `OpenPR`). Both run in the project folder, with the user's credentials. No file in
+    /// the worktree decides where the branch is pushed, but a session can change the remote,
+    /// which all worktrees share: a change needs the user's agreement, given in `confirm`
+    /// ([`Manager::check_route`]). Returns `url`.
     ///
     /// # Errors
     ///
@@ -280,6 +281,7 @@ impl Manager {
         sid: &str,
         title: &Value,
         body: &Value,
+        confirm: &Value,
     ) -> Result<Map, ApiError> {
         let s = self.isolated(sid)?;
         let pr_title = optional_text(title, &s.session.title, "title")?;
@@ -306,12 +308,16 @@ impl Manager {
                 "Nothing to propose: the session branch has no new commits",
             ));
         }
+        let check = || self.check_route(&s.session.project_id, &s.project, &remote, confirm);
+        check()?;
         let refspec = format!("refs/heads/{0}:refs/heads/{0}", repo.branch);
         pgit(
             GIT_WRITE_TIMEOUT,
             &["push", "--end-of-options", &remote, &refspec],
         )
         .map_err(|err| ApiError::Conflict(format!("Push failed: {err}")))?;
+        // That took time, and gh reads the settings again.
+        check()?;
         let args = [
             "pr",
             "create",
@@ -415,12 +421,12 @@ pub(super) fn already_closed(session: &Session) -> ApiError {
 
 /// The project's configuration; `None` when it can't be read, where Go goes on with
 /// an empty one.
-fn load_config(project: &str) -> Option<Config> {
+pub(super) fn load_config(project: &str) -> Option<Config> {
     config::load(project).ok()
 }
 
 /// Go's `remoteName`.
-fn remote_name(cfg: Option<&Config>) -> String {
+pub(super) fn remote_name(cfg: Option<&Config>) -> String {
     cfg.map(|c| c.git.remote.clone())
         .filter(|remote| !remote.is_empty())
         .unwrap_or_else(|| "origin".to_owned())
