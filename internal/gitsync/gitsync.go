@@ -224,9 +224,6 @@ func copyWithTime(from, to string) error {
 // StagedTree is the tree of the real index (`git write-tree`), "" if git fails.
 func (e *Engine) StagedTree() string { return e.output("write-tree") }
 
-// HeadTree is HEAD's tree, "" before the first commit or if git fails.
-func (e *Engine) HeadTree() string { return e.output("rev-parse", "--verify", "-q", "HEAD^{tree}") }
-
 // output is a command's trimmed output, "" if it fails.
 func (e *Engine) output(args ...string) string {
 	res := e.run(args...)
@@ -259,30 +256,17 @@ func (e *Engine) ChangedBetween(a, b string) []string {
 	return names
 }
 
-// UndoCommit removes the commit just made on top of head (before the first commit,
-// head ""), keeping the index and files. It refuses unless the branch tip is a single
-// commit whose parent is head, and moves the branch only from that tip, so nobody
-// else's commit is dropped.
-func (e *Engine) UndoCommit(head string) bool {
-	tip := e.output("rev-parse", "--verify", "-q", "HEAD")
-	if tip == "" {
-		return e.fail("could not read HEAD")
-	}
-	parents := strings.Fields(e.output("rev-list", "--parents", "-n", "1", tip))
-	if len(parents) == 0 || parents[0] != tip {
-		return e.fail("could not read the parents of " + tip)
-	}
-	want := []string{tip}
-	if head != "" {
-		want = append(want, head)
-	}
-	if strings.Join(parents, " ") != strings.Join(want, " ") {
+// UndoCommit removes commit, just made on top of head (before the first commit, head ""),
+// keeping the index and files. It refuses unless commit is still the branch tip and head
+// its only parent, and moves the branch only from it, so nobody else's commit is dropped.
+func (e *Engine) UndoCommit(commit, head string) bool {
+	if e.Head() != commit || !e.IsOnTopOf(commit, head) {
 		return e.fail("HEAD moved since the commit; not undoing it")
 	}
 	if head == "" {
-		return e.git("update-ref", "-d", "HEAD", tip)
+		return e.git("update-ref", "-d", "HEAD", commit)
 	}
-	return e.git("update-ref", "HEAD", head, tip)
+	return e.git("update-ref", "HEAD", head, commit)
 }
 
 // Commit runs `git commit -m message`.

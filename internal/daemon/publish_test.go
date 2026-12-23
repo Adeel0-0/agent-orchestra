@@ -133,6 +133,14 @@ func TestHandoffIsRebasedOntoTheRemotesNewCommits(t *testing.T) {
 	f := newRemoteRepo(t)
 	theirs := f.theirsOnOrigin(t, "theirs.txt")
 	d := f.pushingDaemon()
+	// Another worktree whose folder is away for now, as on an unplugged drive.
+	away := filepath.Join(t.TempDir(), "away")
+	git(t, f.repo, "worktree", "add", "-q", "--detach", away)
+	if err := os.Rename(away, away+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	// A hook that only works in the project's own folder.
+	writeScript(t, filepath.Join(f.repo, ".git", "hooks", "post-checkout"), "#!/bin/sh\ntest -d .git\n")
 	f.agentFinishes(d, "complete")
 	tick(t, d)
 	if fails := syncFailures(d); len(fails) != 0 {
@@ -152,8 +160,8 @@ func TestHandoffIsRebasedOntoTheRemotesNewCommits(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.repo, "theirs.txt")); err != nil {
 		t.Error(err)
 	}
-	if list := git(t, f.repo, "worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 1 {
-		t.Errorf("a worktree was left behind:\n%s", list)
+	if list := git(t, f.repo, "worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 2 || !strings.Contains(list, "/away") {
+		t.Errorf("want the project and the worktree that is away:\n%s", list)
 	}
 }
 
@@ -229,5 +237,99 @@ func TestHandoffShipsFromASubfolderOfTheRepository(t *testing.T) {
 	}
 	if files := git(t, top, "ls-tree", "-r", "--name-only", "HEAD"); files != "sub/a.txt\nsub/feature.py\ntheirs.txt" {
 		t.Errorf("committed %q", files)
+	}
+}
+
+// filter makes git run script when it reads (clean) or writes (smudge) a file by that name.
+func (f *remoteFixture) filter(t *testing.T, name, kind, script string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), kind)
+	writeScript(t, path, "#!/bin/sh\n"+script+"exec cat\n")
+	writeScript(t, filepath.Join(f.repo, ".git", "info", "attributes"), name+" filter=race\n")
+	git(t, f.repo, "config", "filter.race."+kind, "'"+filepath.ToSlash(path)+"'")
+}
+
+// Someone commits the handed-off files themselves just before the daemon does. The daemon
+// must not take that for "nothing to commit" and report work as published that wasn't.
+func TestHandedOffFilesCommittedBySomeoneElseAreNotReportedAsPublished(t *testing.T) {
+	f := newRemoteRepo(t)
+	d := f.pushingDaemon()
+	// Runs while the daemon stages: the snapshots before it use another index.
+	f.filter(t, "feature.py", "clean", `if [ -z "$GIT_INDEX_FILE" ] && [ ! -e .git/raced ]; then
+  : > .git/raced
+  export GIT_INDEX_FILE="$PWD/.git/race-index"
+  git add . < /dev/null
+  c=$(git commit-tree -p HEAD -m unclaimed "$(git write-tree)") && git update-ref HEAD "$c"
+fi
+`)
+	f.agentFinishes(d, "complete")
+	tick(t, d)
+	if _, err := os.Stat(filepath.Join(f.repo, ".git", "raced")); err != nil {
+		t.Fatal("the other commit was not made")
+	}
+	if fails := syncFailures(d); len(fails) != 1 || fails[0] != "tree" || !strings.Contains(syncError(d), "HEAD moved") {
+		t.Errorf("sync failures %v: %s", fails, syncError(d))
+	}
+	if n := len(eventsOf(d, model.GitSynced)); n != 0 {
+		t.Errorf("reported as published, but origin main is %s", f.originSHA("main"))
+	}
+}
+
+// Someone commits after the daemon looked at main, while it updates the files to the
+// rebased commit. Their commit stays, and the update is taken back.
+func TestCommitMadeWhileTheFilesAreUpdatedIsKept(t *testing.T) {
+	f := newRemoteRepo(t)
+	theirs := f.theirsOnOrigin(t, "theirs.txt")
+	d := f.pushingDaemon()
+	// Only in the project: in the temporary worktree .git is a file.
+	f.filter(t, "theirs.txt", "smudge", `if [ -d .git ] && [ ! -e .git/raced ]; then
+  : > .git/raced
+  c=$(git commit-tree -p HEAD -m unclaimed 'HEAD^{tree}') && git update-ref HEAD "$c"
+fi
+`)
+	f.agentFinishes(d, "complete")
+	tick(t, d)
+	if _, err := os.Stat(filepath.Join(f.repo, ".git", "raced")); err != nil {
+		t.Fatal("the other commit was not made")
+	}
+	f.unclaimedStaysHere(t)
+	if f.originSHA("main") != theirs {
+		t.Errorf("origin main %s, want %s", f.originSHA("main"), theirs)
+	}
+	if fails := syncFailures(d); len(fails) != 1 || fails[0] != "rebase" {
+		t.Errorf("sync failures %v: %s", fails, syncError(d))
+	}
+	if s := git(t, f.repo, "status", "--porcelain"); s != "" {
+		t.Errorf("the remote's changes were left behind: %q", s)
+	}
+}
+
+// Someone amends the daemon's commit: that is no longer the daemon's to undo.
+func TestAnAmendedCommitIsNotUndone(t *testing.T) {
+	f := newRepo(t)
+	d := f.daemon("verify-lock-held")
+	os.WriteFile(filepath.Join(f.repo, "a.txt"), []byte("a"), 0o644)
+	git(t, f.repo, "add", ".")
+	git(t, f.repo, "commit", "-q", "-m", "the daemon's")
+	own := f.head()
+	git(t, f.repo, "commit", "-q", "--amend", "-m", "amended")
+	amended := f.head()
+	if d.Git.UndoCommit(own, f.baseSHA) || f.head() != amended {
+		t.Errorf("undid an amended commit: HEAD %s, want %s", f.head(), amended)
+	}
+}
+
+// What git, a hook or the remote prints goes into the event log, which agents read.
+func TestSyncFailureHidesCredentials(t *testing.T) {
+	f := newRemoteRepo(t)
+	d := f.pushingDaemon()
+	writeScript(t, filepath.Join(f.origin, "hooks", "pre-receive"), "#!/bin/sh\necho 'see https://user:made-up-secret@example.invalid/x' >&2\nexit 1\n")
+	f.agentFinishes(d, "complete")
+	tick(t, d)
+	if fails := syncFailures(d); len(fails) != 1 || fails[0] != "push" {
+		t.Fatalf("sync failures %v: %s", fails, syncError(d))
+	}
+	if msg := syncError(d); strings.Contains(msg, "made-up-secret") || !strings.Contains(msg, "example.invalid") {
+		t.Errorf("error %q", msg)
 	}
 }

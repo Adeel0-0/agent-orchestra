@@ -81,7 +81,7 @@ func TestRuntimeFolderIsLeftOutOfSnapshotAndStaging(t *testing.T) {
 	if e.StagedTree() != before.Tree {
 		t.Fatal("staged tree differs from the snapshot")
 	}
-	if got := e.ChangedBetween(e.HeadTree(), before.Tree); len(got) != 1 || got[0] != "a.txt" {
+	if got := e.ChangedBetween(e.TreeOf("HEAD"), before.Tree); len(got) != 1 || got[0] != "a.txt" {
 		t.Fatalf("changed %q", got)
 	}
 }
@@ -134,14 +134,14 @@ func TestUndoCommitLeavesABranchThatMoved(t *testing.T) {
 	git(t, repo, "commit", "-q", "--allow-empty", "-m", "someone else's")
 	theirs := git(t, repo, "rev-parse", "HEAD")
 	e := New(repo)
-	if e.UndoCommit(base) || e.LastError == "" {
+	if e.UndoCommit(ours, base) || e.LastError == "" {
 		t.Fatal("undid a commit that is no longer the branch tip")
 	}
 	if got := git(t, repo, "rev-parse", "HEAD"); got != theirs {
 		t.Fatalf("HEAD %s, want %s", got, theirs)
 	}
 	git(t, repo, "reset", "-q", "--soft", ours)
-	if !e.UndoCommit(base) {
+	if !e.UndoCommit(ours, base) {
 		t.Fatal(e.LastError)
 	}
 	if got := git(t, repo, "rev-parse", "HEAD"); got != base {

@@ -35,7 +35,7 @@ func (e *Engine) RebaseCommit(commit, branch, upstream string) (string, bool) {
 		return "", false
 	}
 	// As `git rebase` does: work that isn't committed must not be left out silently.
-	e.run("update-index", "-q", "--refresh")
+	e.refresh()
 	if !e.run("diff-index", "--quiet", "--ignore-submodules", "HEAD", "--").Success {
 		return "", e.fail("cannot rebase: there are uncommitted changes")
 	}
@@ -61,11 +61,17 @@ func (e *Engine) rebaseAside(commit, onto string) (string, bool) {
 	}
 	tree := filepath.Join(tmp, "tree")
 	defer func() {
-		e.run("worktree", "remove", "--force", tree)
+		removed := e.run("worktree", "remove", "--force", tree).Success
 		os.RemoveAll(tmp)
-		e.run("worktree", "prune") // forgets it even if the removal failed
+		if !removed {
+			// Its folder is gone now, so git only has to forget it. Never `worktree prune`:
+			// that also forgets worktrees whose folder is away for a while.
+			e.run("worktree", "remove", "--force", tree)
+		}
 	}()
-	if !e.git("worktree", "add", "-q", "--detach", tree, commit) {
+	// Without hooks: a post-checkout hook expects the project's folder, with its tools.
+	noHooks := "core.hooksPath=" + filepath.Join(tmp, "no-hooks")
+	if !e.git("-c", noHooks, "worktree", "add", "-q", "--detach", tree, commit) {
 		return "", false
 	}
 	// updateRefs would also move other branches that point at these commits.
@@ -79,6 +85,9 @@ func (e *Engine) rebaseAside(commit, onto string) (string, bool) {
 	return rebased, true
 }
 
+// refresh makes the index notice files that were only touched, not changed.
+func (e *Engine) refresh() { e.run("update-index", "-q", "--refresh") }
+
 // moveBranch moves the checked-out branch, the index and the files from one commit to
 // another. Files with changes that are in the way, or a branch that is no longer at from,
 // stop it with nothing lost.
@@ -87,16 +96,20 @@ func (e *Engine) moveBranch(branch, from, to string) bool {
 	if e.output("symbolic-ref", "-q", "HEAD") != ref || e.Head() != from {
 		return e.fail("HEAD moved during the rebase")
 	}
+	e.refresh()
 	if !e.git("read-tree", "-m", "-u", from, to) {
 		return false
 	}
 	if e.git("update-ref", "-m", "orchestra: rebase", ref, to, from) {
 		return true
 	}
-	original := e.LastError
-	if e.Head() == from {
-		e.git("read-tree", "-m", "-u", to, from)
+	// The branch stays, so the files go back, unless someone's commit already took them in.
+	reason := e.LastError
+	if staged := e.StagedTree(); staged == "" || staged != e.TreeOf("HEAD") {
+		if !e.git("read-tree", "-m", "-u", to, from) {
+			reason += "; the files were left with the remote's changes: " + e.LastError
+		}
 	}
-	e.LastError = original
+	e.LastError = reason
 	return false
 }
