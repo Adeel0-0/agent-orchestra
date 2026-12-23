@@ -17,7 +17,7 @@ expected_skips=(
   TestReviewTestsCatchBrokenTools TestRunTestsCatchBrokenTools
   TestSuiteCatchesBrokenBuilds TestToolTestsCatchBrokenTools
   TestTurnTestsCatchBrokenTools
-  # Keys need the OS keyring; the Rust job runs them with one.
+  # Keys need the OS keyring; the key test tool job runs them with one.
   TestBadKeysAreRefused TestFallbackTargetMatches TestKeyTestsCatchBrokenTools
   TestNameCheckCatchesBrokenTool TestSavedKeysMatch
 )

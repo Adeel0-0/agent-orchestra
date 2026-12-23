@@ -17,11 +17,18 @@ concurrency:
 
 jobs:
   go:
-    name: Go (${{ matrix.os }})
+    name: Go (${{ matrix.os }}, ${{ matrix.part }})
+    # Windows is the slowest, so its tests are split into parts that run at the same time;
+    # .github/scripts/go-test-part.sh says what each part holds.
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, part: all }
+          - { os: windows-latest, part: packages }
+          - { os: windows-latest, part: comparison }
+          - { os: windows-latest, part: broken-apps }
+          - { os: windows-latest, part: broken-tools }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -35,14 +42,23 @@ jobs:
           git config --global user.name "Orchestra CI"
           git config --global user.email "ci@example.invalid"
       - name: go vet
+        if: matrix.part == 'all' || matrix.part == 'packages'
         run: go vet ./...
       - name: go vet with the paritytest tag (the key test tool)
+        if: matrix.part == 'all' || matrix.part == 'packages'
         run: go vet -tags paritytest ./...
+      - name: Choose this part's tests
+        id: tests
+        shell: bash
+        run: |
+          args=$(bash .github/scripts/go-test-part.sh "${{ matrix.part }}")
+          echo "$args"
+          echo "args=$args" >> "$GITHUB_OUTPUT"
       - name: go test
         # Comparison reports then show the differing text; their data is made up.
         env:
           PARITY_SHOW_TEXT: "1"
-        run: go test -count=1 -timeout 20m ./...
+        run: go test -count=1 -timeout 20m ${{ steps.tests.outputs.args }}
       # macOS tests were dropped on 2026-12-09 (owner): GitHub's hosted macOS runners
       # kept cancelling jobs before they started. macOS is still built and vetted here,
       # from Linux, and rust-builds.yml builds on real Macs.
@@ -65,10 +81,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      # Go builds the Go key tool that the Rust one is compared with.
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
       - name: Rust toolchain pinned by rust-toolchain.toml
         run: |
           rustup toolchain install
@@ -88,6 +100,26 @@ jobs:
             rustup target add "$target"
             cargo clippy -p orchestra-platform --all-targets --locked --target "$target" --features orchestra-platform/parity-tools -- -D warnings
           done
+
+  # Apart from the Rust job, so that the two run at the same time.
+  rust-keys:
+    name: Rust with the key test tool (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # Go builds the Go key tool that the Rust one is compared with.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Rust toolchain pinned by rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          cargo --version
       - name: cargo clippy and test with the parity-tools feature (the key test tool)
         run: |
           cargo clippy --workspace --all-targets --locked --features orchestra-platform/parity-tools -- -D warnings
