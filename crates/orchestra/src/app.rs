@@ -25,6 +25,8 @@
 //! PR 3D-3 adds runs (`runs.rs`, `manager/runs.rs`): races and relays of several
 //! sessions, with fallbacks for usage limits.
 //!
+//! PR 3E adds the launcher (`launcher.rs`): `orchestra serve` and `orchestra ui`.
+//!
 //! The store and the other ported modules stay blocking: handlers call them through
 //! `tokio::task::spawn_blocking`, never on the async runtime.
 
@@ -38,6 +40,7 @@ mod gitrun;
 mod gohttp;
 mod httptime;
 mod hub;
+pub mod launcher;
 mod manager;
 mod review;
 mod routes;

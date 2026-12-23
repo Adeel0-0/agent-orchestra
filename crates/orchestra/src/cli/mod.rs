@@ -3,7 +3,8 @@
 //! The parser, the dispatch, the usage text and the messages are Go's, quirks included;
 //! see [`args`]. The coordination commands (`init`, `status`, `claim`, `release`,
 //! `emit`, `listen`, `run`, `start`, `version`) are ported; `status`, `claim`,
-//! `release` and `start` call [`crate::daemon`] (`start` on Windows only for now).
+//! `release` and `start` call [`crate::daemon`]. So are `serve` and `ui`
+//! ([`crate::app::launcher`]).
 //! Every other Go command parses exactly as in Go, then reports that it isn't available
 //! yet.
 //!
@@ -17,6 +18,7 @@ use crate::core::bus::StopSignal;
 
 pub mod args;
 pub mod commands;
+mod launch;
 pub mod usage;
 
 use args::parse_args;
@@ -25,17 +27,17 @@ use usage::{COMMANDS, check_positionals};
 /// The exit code of a usage error.
 pub const USAGE_EXIT: i32 = 2;
 
-/// Where a command writes, and the signal that stops `listen` and `start` (Go: the
-/// interrupt that cancels their context).
+/// Where a command writes, and the signal that stops `listen`, `start`, `serve` and `ui`
+/// (Go: the interrupt that cancels their context).
 pub struct Io<'a> {
     /// Go's `out`: normal output.
     pub out: &'a mut dyn Write,
     /// Go's `errOut`: errors and usage.
     pub err: &'a mut dyn Write,
-    /// Stops `listen`, which then prints `Stopped.` and exits with 0, and `start`, which
-    /// exits with 0.
+    /// Stops `listen`, which then prints `Stopped.` and exits with 0, and `start`, `serve`
+    /// and `ui`, which exit with 0.
     pub stop: StopSignal,
-    /// Whether `listen` and `start` make Ctrl+C give `stop` (Go: `signal.NotifyContext`).
+    /// Whether those commands make Ctrl+C give `stop` (Go: `signal.NotifyContext`).
     /// The program sets it; tests that run commands in their own process don't, as the
     /// handler is the whole process's and can be installed once.
     pub catch_interrupt: bool,

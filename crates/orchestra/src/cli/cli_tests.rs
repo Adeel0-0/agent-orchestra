@@ -247,10 +247,6 @@ fn commands_not_ported_parse_like_go_then_say_so() {
     for (args, name) in [
         (&["doctor"][..], "doctor"),
         (&["doctor", "--json"], "doctor"),
-        (&["serve", "--data-dir", "x"], "serve"),
-        (&["ui", "--browser"], "ui"),
-        (&[], "ui"),
-        (&["--browser"], "ui"),
         (
             &["chat", "-a", "claude", "hello", "-x", "-abc", "-a=codex"],
             "chat",

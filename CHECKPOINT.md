@@ -1355,3 +1355,16 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **The failure:** `TestShellToolMatches` ("the m-timeout grandchild never started"). It also fails 3 of 3 times on its own, without the new script, and no test or program code changed. The test allows 1 s for PowerShell and a child program to start. It passes in CI.
 - **Not run:** the new workflow on GitHub before the pull request; the full `broken-apps` and `broken-tools` parts here. The saving, from about 19 to 9 minutes, is an estimate.
 - **Next:** read the parts' times in the pull request's CI run (`-v` prints each test's) and move tests between `broken-apps` and `broken-tools` if one is much longer.
+
+## Rust: S01 port (#58) and PR 3E launcher (2026-12-23)
+
+- **Status / writer:** done, writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8` from `origin/main` `97a1255` (#60 merged). Owner asked to start the current phase. Committed and pushed to that branch at the request of the session's stop hook; no PR yet.
+- **S01 port of `3448107` (#58):** `gitsync/snapshot.rs` (snapshot in a copy of the index, stage without the runtime folder's new files, undo), `daemon/handoff.rs`, checks in `daemon.rs`, `[WARN]` in `release`. Two Git scenarios in `tests/parity/scenarios.go` failed on the old Rust. Without this port, a handoff released by Rust is refused by the Go daemon (`tree_unknown`).
+- **PR 3E:** `app/launcher.rs`, `cli/launch.rs` (`serve`, `ui`, no arguments, `--browser`), `interrupt.rs` (SIGINT with tokio `signal`, approved 2026-12-09); `start` is now on for Linux and macOS, as the approved row said it would be once there was a handler. No new crate or feature. Store and app log lines go to stderr.
+- **Checks:** fmt, clippy (Linux; Windows target with a stub C compiler, lint only), vet for three systems, all Rust tests except one, full comparison suite (see below), 8 + 7 deliberately broken builds caught, and the Rust `ui` opened in a real Chromium without page errors.
+- **Comparison suite:** two full runs; each time every test gave the expected result but one, and a different one: `TestAppRunsMatch` (first run, while other jobs used the machine; 3 of 3 alone, and passed in the second run) and `TestOnlyOneProgramHoldsTheServerLock` (2 of 150 alone). The second was a bug in the test: `startHolder` called `Wait` while the output was still being read, which can lose the last line. Fixed in `locks_test.go`; the Rust lock tool itself answered right 1500 of 1500 times.
+- **Mac builds:** the Arm Mac job of `rust-builds.yml` never got a runner in both attempts on #60 (GitHub capacity). Options are with the owner.
+- **Known failure in this container only:** `verify_stops_what_its_command_left_running`; Go's `TestVerifyStopsWhatItsCommandLeftRunning` fails the same way here.
+- **Not run:** Windows and macOS at run time (CI), key tests, `security-reviewer` and the Rust review (needed before merging).
+- **Owner decision pending:** the PORTING row on log lines without date and time (3E), besides the six older ones.
+- **Next:** port #59 (ask before pushing where a session changed the remote) before the Rust app is used for real pull requests; then `doctor`, `models`, `chat`, `openrouter-key`, `shortcut`.

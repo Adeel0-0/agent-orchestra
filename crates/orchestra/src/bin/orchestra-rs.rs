@@ -27,8 +27,7 @@ fn main() {
                 &mut Io {
                     out: &mut out,
                     err: &mut err,
-                    // Given by Ctrl+C in `listen` and `start` (Windows only for now; on
-                    // Linux and macOS Ctrl+C ends the program, see PORTING.md).
+                    // Given by Ctrl+C in `listen`, `start`, `serve` and `ui`.
                     stop: StopSignal::new(),
                     catch_interrupt: true,
                 },
