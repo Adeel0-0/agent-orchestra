@@ -24,6 +24,12 @@ type ConflictError struct{ Msg string }
 
 func (e *ConflictError) Error() string { return e.Msg }
 
+// ConfirmError is a conflict the user can settle: the same request goes ahead when it
+// repeats Confirm, which names exactly what is being agreed to (HTTP 409).
+type ConfirmError struct{ Msg, Confirm string }
+
+func (e *ConfirmError) Error() string { return e.Msg }
+
 // BodyTooLargeError is an oversized request body (HTTP 413).
 type BodyTooLargeError struct{ Limit int }
 
@@ -47,11 +53,14 @@ func statusFor(err error) (int, bool) {
 	var tooLarge *BodyTooLargeError
 	var nf *NotFoundError
 	var conflict *ConflictError
+	var confirm *ConfirmError
 	var req *RequestError
 	var git *gitError
 	switch {
 	case errors.As(err, &git):
 		return 409, true // a repository state the user can fix, shown as git said it
+	case errors.As(err, &confirm):
+		return 409, true
 	case errors.As(err, &tooLarge):
 		return 413, true
 	case errors.As(err, &nf):

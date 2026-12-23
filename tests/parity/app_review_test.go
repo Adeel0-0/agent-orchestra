@@ -311,7 +311,7 @@ func reviewSteps() []reviewStep {
 		reviewState("dirty state", "{sid1}").after(func(t *testing.T, s *reviewServer) {
 			writeIn(1, "greeting.txt", "changed\n")(t, s)
 			writeIn(1, "new file.txt", "new\n")(t, s)
-			runGit(t, project(s), "remote", "add", "origin", s.remote)
+			runGit(t, project(s), "remote", "add", "origin", "../remote.git")
 		}),
 		action("merge uncommitted", "{sid1}", conflict, merge),
 		action("pr uncommitted", "{sid1}", conflict, `{"action":"pr"}`),
@@ -319,15 +319,17 @@ func reviewSteps() []reviewStep {
 		action("commit", "{sid1}", ok, commit("  First line <a> & é\n\nsecond line")),
 		reviewState("ahead state", "{sid1}"),
 
-		// Pull requests, to the bare repository and the made-up gh.
-		action("pr", "{sid1}", ok, `{"action":"pr","title":"A title","body":"Some text, 1 + 1."}`),
+		// Pull requests, to the bare repository and the made-up gh. The remote was added,
+		// and is changed below, after the session started: Go goes ahead only when confirm
+		// repeats the address. The Rust port has no such check yet and ignores confirm.
+		action("pr", "{sid1}", ok, `{"action":"pr","title":"A title","body":"Some text, 1 + 1.","confirm":"../remote.git"}`),
 		action("pr null texts", "{sid1}", "", `{"action":"pr","title":null,"body":null}`),
 		action("pr failing", "{sid1}", conflict, `{"action":"pr","title":"fail","body":"b"}`),
 		action("pr NUL title", "{sid1}", conflict, `{"action":"pr","title":"a\u0000b","body":"b"}`),
 		action("pr number title", "{sid1}", bad, `{"action":"pr","title":1}`),
 		action("pr empty title", "{sid1}", bad, `{"action":"pr","title":" "}`),
 		action("pr long body", "{sid1}", bad, jsonText(map[string]any{"action": "pr", "title": "t", "body": strings.Repeat("b", 20001)})),
-		action("pr without its remote folder", "{sid1}", conflict, `{"action":"pr","title":"t","body":"b"}`).after(
+		action("pr without its remote folder", "{sid1}", conflict, `{"action":"pr","title":"t","body":"b","confirm":"./nowhere.git"}`).after(
 			inProject("remote", "set-url", "origin", "./nowhere.git")),
 		action("pr other remote", "{sid1}", conflict, `{"action":"pr","title":"t","body":"b"}`).after(func(t *testing.T, s *reviewServer) {
 			must(t, os.WriteFile(filepath.Join(project(s), "orchestra.json"), []byte(`{"git":{"remote":"up-stream"}}`), 0o600))
@@ -513,7 +515,8 @@ var brokenReviewTools = []broken{
 	{"verify keeps the start of the output", "internal/app/review.go",
 		"output[len(output)-verifyOutputBytes:]", "output[:verifyOutputBytes]"},
 	{"gh errors show credentials", "internal/app/review.go",
-		`urlUserinfo.ReplaceAllString(lastLine(decodeReplace(stderr.buf)), "$1")`, `lastLine(decodeReplace(stderr.buf))`},
+		`gitsync.HideCredentials(lastLine(decodeReplace(stderr.buf)))`,
+		`lastLine(decodeReplace(stderr.buf)) + gitsync.HideCredentials("")`},
 }
 
 // The review test must notice a candidate tool with each of these mistakes (see

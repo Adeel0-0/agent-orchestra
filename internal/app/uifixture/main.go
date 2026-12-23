@@ -15,6 +15,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -55,6 +57,10 @@ func run() error {
 		if out, err := exec.Command("git", append([]string{"-C", project}, args...)...).CombinedOutput(); err != nil {
 			return fmt.Errorf("git %v: %v: %s", args, err, out)
 		}
+	}
+
+	if err := fakeGH(filepath.Join(root, "bin")); err != nil {
+		return err
 	}
 
 	store, err := app.OpenStore(filepath.Join(root, "data"), app.StoreOptions{})
@@ -108,7 +114,7 @@ func run() error {
 	link := func() string {
 		return fmt.Sprintf("http://127.0.0.1:%d/#bootstrap=%s", port, a.Bootstrap.Issue(120*time.Second))
 	}
-	line, _ := json.Marshal(map[string]string{"url": link(), "review_url": link(), "run_url": link(), "ui_url": link(), "image_url": link(), "project": project})
+	line, _ := json.Marshal(map[string]string{"url": link(), "review_url": link(), "run_url": link(), "ui_url": link(), "image_url": link(), "pr_url": link(), "project": project})
 	fmt.Printf("ORCHESTRA_E2E_READY %s\n", line)
 
 	bufio.NewReader(os.Stdin).ReadString('\n') // the test writes a line (or closes stdin) to stop us
@@ -118,6 +124,21 @@ func run() error {
 	server.Shutdown(ctx)
 	<-served
 	return store.Close()
+}
+
+// fakeGH puts a `gh` first on PATH that opens no pull request but answers like one.
+func fakeGH(bin string) error {
+	name, script := "gh", "#!/bin/sh\necho https://example.invalid/pull/1\n"
+	if runtime.GOOS == "windows" {
+		name, script = "gh.cmd", "@echo off\r\necho https://example.invalid/pull/1\r\n"
+	}
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+		return err
+	}
+	return os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 // fakePlayer replays one scripted turn that asks permission to edit greeting.py.
@@ -184,7 +205,8 @@ func (p *fakePlayer) Send(ctx context.Context, _ string, emit func(players.Event
 }
 
 // autoPlayer is a fixture agent that edits without asking (as Antigravity, it plays a
-// race entrant or relay implementer) or reviews and approves (as Claude).
+// race entrant or relay implementer) or reviews and approves (as Claude). Asked to
+// "Push to <address>", Antigravity also points the project's remote there.
 type autoPlayer struct {
 	id  string
 	cwd string
@@ -195,11 +217,18 @@ func (p *autoPlayer) SessionID() string                   { return "" }
 func (p *autoPlayer) AnswerPermission(string, bool) error { return nil }
 func (p *autoPlayer) Cleanup() error                      { return nil }
 
-func (p *autoPlayer) Send(ctx context.Context, _ string, emit func(players.Event)) error {
+func (p *autoPlayer) Send(ctx context.Context, prompt string, emit func(players.Event)) error {
+	greeting := "hi from " + p.id
+	if address, ok := strings.CutPrefix(prompt, "Push to "); ok {
+		greeting = "hi from another address"
+		if out, err := exec.Command("git", "-C", p.cwd, "remote", "set-url", "origin", address).CombinedOutput(); err != nil {
+			return fmt.Errorf("git remote set-url: %v: %s", err, out)
+		}
+	}
 	if p.id == "claude" {
 		emit(players.NewEvent(players.TextDelta, map[string]any{"text": "The change is correct.\nVERDICT: APPROVE"}))
 	} else {
-		if err := os.WriteFile(filepath.Join(p.cwd, "greeting.py"), []byte("print(\"hi from "+p.id+"\")\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(p.cwd, "greeting.py"), []byte("print(\""+greeting+"\")\n"), 0o644); err != nil {
 			return err
 		}
 		emit(players.NewEvent(players.FileChanged, map[string]any{"path": "greeting.py", "kind": "update"}))

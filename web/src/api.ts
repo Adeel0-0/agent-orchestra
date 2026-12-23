@@ -1,3 +1,12 @@
+/** A refusal the user can settle: the same request goes ahead with this `confirm`. */
+export class ConfirmError extends Error {
+  constructor(
+    message: string,
+    readonly confirm: string,
+  ) {
+    super(message);
+  }
+}
 export class Api {
   constructor(private readonly token: string) {}
   async request<T>(
@@ -19,6 +28,8 @@ export class Api {
       const error = await response
         .json()
         .catch(() => ({ error: `Request failed (${response.status})` }));
+      if (typeof error.confirm === "string")
+        throw new ConfirmError(String(error.error), error.confirm);
       throw new Error(String(error.error));
     }
     return response.json() as Promise<T>;

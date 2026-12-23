@@ -45,6 +45,8 @@ type Daemon struct {
 
 	cursorFile string
 	cursor     int64
+	// route is where the configured remote was when Start began; nil if not looked at.
+	route *gitsync.Route
 }
 
 // NewGit is the git engine for cfg's workspace. The runtime folder is left out of
@@ -384,6 +386,27 @@ func (d *Daemon) syncFailed(step, errText string) bool {
 	return false
 }
 
+// routeChange says how the way to the remote differs from when the daemon started, "" if
+// it does not. Any agent can change it, even from an isolated session, because worktrees
+// share the project's Git settings; restarting the daemon accepts the change.
+func (d *Daemon) routeChange() string {
+	if d.route == nil {
+		return ""
+	}
+	name := d.Config.Git.Remote
+	now, err := d.Git.Route(name)
+	if missing := errors.Is(err, gitsync.ErrNoRemote); missing && d.route.Push == "" {
+		return "" // there still is no remote, and fetching will say so
+	} else if err != nil && !missing {
+		return fmt.Sprintf("could not read where remote '%s' points: %v", name, err)
+	}
+	change := now.Changes(*d.route)
+	if change == "" {
+		return ""
+	}
+	return fmt.Sprintf("since the daemon started, remote '%s' has changed: it now %s; check it, then restart the daemon to accept it", name, change)
+}
+
 // executeGitSync stops at the first failing step and emits GIT_SYNC_FAILED naming it.
 func (d *Daemon) executeGitSync(want *gitsync.Snapshot) bool {
 	cfg := d.Config.Git
@@ -403,6 +426,11 @@ func (d *Daemon) executeGitSync(want *gitsync.Snapshot) bool {
 	st := d.Git.Status()
 	if st.Branch != cfg.MainBranch {
 		return d.syncFailed("branch", fmt.Sprintf("checked out '%s', expected '%s'", st.Branch, cfg.MainBranch))
+	}
+	if cfg.AutoPush {
+		if msg := d.routeChange(); msg != "" {
+			return d.syncFailed("remote", msg)
+		}
 	}
 
 	// Verification ran without the agents' lock, and must not change what would be
@@ -453,10 +481,17 @@ func (d *Daemon) executeGitSync(want *gitsync.Snapshot) bool {
 		if !d.Git.Rebase(cfg.Remote + "/" + cfg.MainBranch) {
 			return d.syncFailed("rebase", d.Git.LastError)
 		}
+		// The steps above took time: look again before anything leaves this computer.
+		if msg := d.routeChange(); msg != "" {
+			return d.syncFailed("remote", msg)
+		}
 		if !d.Git.Push(cfg.Remote, cfg.MainBranch) {
 			return d.syncFailed("push", d.Git.LastError)
 		}
 		for _, branch := range cfg.SyncBranches {
+			if msg := d.routeChange(); msg != "" {
+				return d.syncFailed("remote", msg)
+			}
 			if !d.Git.FastForwardBranch(branch, cfg.MainBranch, cfg.Remote) {
 				return d.syncFailed("sync:"+branch, d.Git.LastError)
 			}
@@ -572,6 +607,10 @@ func (d *Daemon) Start(ctx context.Context, interval time.Duration) error {
 		return err
 	}
 	defer lockFile.Close() // closing the file releases the lock; the file stays
+	if d.Config.Git.AutoPush {
+		route, _ := d.Git.Route(d.Config.Git.Remote) // empty if there is no such remote
+		d.route = &route
+	}
 	// Another daemon may have moved the cursor since New read it.
 	d.cursor = d.loadCursor()
 	if err := d.SaveCursor(); err != nil {

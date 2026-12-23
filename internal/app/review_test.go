@@ -387,11 +387,12 @@ func TestOpenPRPushesBranchAndCallsGH(t *testing.T) {
 	s := f.isolated()
 	writeFile(t, filepath.Join(*s.Worktree, "greeting.txt"), "for review\n")
 	must[map[string]any](t)(f.manager.Commit(s.ID, "for review"))
-	if _, err := f.manager.OpenPR(s.ID, nil, nil); err == nil {
+	if _, err := f.manager.OpenPR(s.ID, nil, nil, nil); err == nil {
 		t.Fatal("PR accepted without a remote")
 	}
 	gitT(t, f.project, "remote", "add", "origin", remote)
-	res := must[map[string]any](t)(f.manager.OpenPR(s.ID, "Review me", nil))
+	// The remote is new since the session started, so the user has to agree to it.
+	res := must[map[string]any](t)(f.manager.OpenPR(s.ID, "Review me", nil, remote))
 	if res["url"] != "https://github.com/example/repo/pull/7" {
 		t.Fatalf("url = %v", res["url"])
 	}

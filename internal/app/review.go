@@ -16,6 +16,7 @@ import (
 
 	"github.com/Adeel0-0/agent-orchestra/internal/bus"
 	"github.com/Adeel0-0/agent-orchestra/internal/config"
+	"github.com/Adeel0-0/agent-orchestra/internal/gitsync"
 	"github.com/Adeel0-0/agent-orchestra/internal/players"
 	"github.com/Adeel0-0/agent-orchestra/internal/runner"
 )
@@ -51,6 +52,7 @@ func (m *Manager) CreateIsolatedSession(pid string, player, mdl, permission, tit
 	if base == "" {
 		return Session{}, requestErr("Isolated sessions need a git project with at least one commit")
 	}
+	m.rememberRoute(pid) // before this session can change it
 	path, branch, err := createWorktree(project.Path, m.store.Root(), pid, base)
 	if err != nil {
 		return Session{}, err
@@ -426,9 +428,10 @@ func (m *Manager) Merge(sid string) (map[string]any, error) {
 }
 
 // OpenPR pushes the session branch and opens a pull request with the GitHub CLI.
-// Both run in the project folder, whose remote and credentials belong to the user;
-// nothing in the worktree decides where the branch is pushed.
-func (m *Manager) OpenPR(sid string, title, body any) (map[string]any, error) {
+// Both run in the project folder, with the user's credentials. No file in the worktree
+// decides where the branch is pushed, but a session can change the remote, which all
+// worktrees share: a change needs the user's agreement, given in confirm (checkRoute).
+func (m *Manager) OpenPR(sid string, title, body, confirm any) (map[string]any, error) {
 	session, project, err := m.isolated(sid)
 	if err != nil {
 		return nil, err
@@ -466,9 +469,23 @@ func (m *Manager) OpenPR(sid string, title, body any) (map[string]any, error) {
 	if n, err := aheadCount(pgit, target, repo.branch); err != nil || n == 0 {
 		return nil, conflictErr("Nothing to propose: the session branch has no new commits")
 	}
+	check := func() error {
+		route, err := projectRoute(project, remote)
+		if err != nil {
+			return conflictErr("Could not read where the project pushes: " + err.Error())
+		}
+		return m.checkRoute(session.ProjectID, route, confirm)
+	}
+	if err := check(); err != nil {
+		return nil, err
+	}
 	ref := "refs/heads/" + repo.branch
 	if _, err := pgit(gitWriteTimeout, "push", "--end-of-options", remote, ref+":"+ref); err != nil {
 		return nil, conflictErr("Push failed: " + err.Error())
+	}
+	// That took time, and gh reads the settings again.
+	if err := check(); err != nil {
+		return nil, err
 	}
 	out, err := m.prCommand(project, "pr", "create", "--head", repo.branch, "--base", target, "--title", prTitle, "--body", prBody)
 	if err != nil {
@@ -510,7 +527,7 @@ func runGH(cwd string, args ...string) (string, error) {
 		return "", conflictErr("gh timed out")
 	}
 	if err != nil {
-		return "", conflictErr("gh failed: " + urlUserinfo.ReplaceAllString(lastLine(decodeReplace(stderr.buf)), "$1"))
+		return "", conflictErr("gh failed: " + gitsync.HideCredentials(lastLine(decodeReplace(stderr.buf))))
 	}
 	return decodeReplace(stdout.buf), nil
 }

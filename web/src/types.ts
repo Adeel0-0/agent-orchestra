@@ -26,6 +26,8 @@ export type ReviewState = {
   has_remote: boolean;
   gh_available: boolean;
 };
+/** What the user has to agree to before a review action goes ahead. */
+export type ReviewQuestion = { text: string; confirm: string };
 export type SearchHit = {
   session_id: string;
   title: string;

@@ -4,7 +4,8 @@ import {
   spawn,
   type ChildProcessWithoutNullStreams,
 } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 let child: ChildProcessWithoutNullStreams,
   url: string,
@@ -12,6 +13,7 @@ let child: ChildProcessWithoutNullStreams,
   runUrl: string,
   uiUrl: string,
   imageUrl: string,
+  prUrl: string,
   project: string;
 const fixtureErrors: string[] = [];
 test.beforeAll(async () => {
@@ -28,6 +30,7 @@ test.beforeAll(async () => {
     run_url: string;
     ui_url: string;
     image_url: string;
+    pr_url: string;
     project: string;
   }>((yes, no) => {
     let output = "";
@@ -55,6 +58,7 @@ test.beforeAll(async () => {
     run_url: runUrl,
     ui_url: uiUrl,
     image_url: imageUrl,
+    pr_url: prUrl,
     project,
   } = ready);
 });
@@ -473,4 +477,72 @@ test("paste an image into the message and see it in the transcript", async ({
   );
   expect(browserErrors).toEqual([]);
   await page.close();
+});
+
+test("pull request: an address changed by an agent has to be confirmed", async ({
+  page,
+}) => {
+  const browserErrors: string[] = [];
+  page.on("pageerror", (error) => browserErrors.push(error.message));
+  const folder = mkdtempSync(join(tmpdir(), "orchestra-e2e-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { encoding: "utf8" }).trim();
+  const mine = join(folder, "mine.git"),
+    other = join(folder, "other.git");
+  for (const repository of [mine, other])
+    git("init", "-q", "--bare", repository);
+  git("-C", project, "remote", "add", "origin", mine);
+  await page.goto(prUrl);
+  await expect(
+    page.getByText("Sample project", { exact: true }).first(),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "New session", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Session agent").selectOption("antigravity");
+  await page.getByRole("checkbox", { name: /Isolated copy/ }).check();
+  await page.getByRole("button", { name: "Create session" }).click();
+  const review = page.getByRole("region", { name: "Review" });
+  await expect(review.getByText(/^orchestra\//)).toBeVisible();
+  await page.getByRole("textbox", { name: "Message" }).fill(`Push to ${other}`);
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(
+    page.getByText(/changed during this turn: remote\.origin\.url/),
+  ).toBeVisible();
+  await review.getByRole("button", { name: "Commit" }).click();
+  await review.getByLabel("Commit message").fill("New greeting");
+  await review
+    .getByRole("button", { name: "Commit", exact: true })
+    .last()
+    .click();
+  await expect(review.getByText(/1 commit ahead/)).toBeVisible();
+
+  const pushed = (repository: string) => git("-C", repository, "for-each-ref");
+  await review.getByRole("button", { name: "Pull request" }).click();
+  await review.getByLabel("Pull request title").fill("New greeting");
+  await review.getByRole("button", { name: "Push and open" }).click();
+  const question = review.getByRole("alert");
+  await expect(question).toContainText(other);
+  await page.screenshot({
+    path: "test-results/push-address.png",
+    fullPage: true,
+  });
+  // Cancelling goes back to the form, with nothing pushed.
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(review.getByLabel("Pull request title")).toHaveValue(
+    "New greeting",
+  );
+  expect(pushed(mine) + pushed(other)).toBe("");
+  await review.getByRole("button", { name: "Push and open" }).click();
+  await question.getByRole("button", { name: "Push anyway" }).click();
+  await expect(
+    page.getByText("Opened pull request https://example.invalid/pull/1"),
+  ).toBeVisible();
+  expect(pushed(mine)).toBe("");
+  expect(pushed(other)).toContain("refs/heads/orchestra/");
+  expect(browserErrors).toEqual([]);
+  await page.close();
+  git("-C", project, "remote", "remove", "origin");
+  rmSync(folder, { recursive: true, force: true });
 });

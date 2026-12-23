@@ -1268,3 +1268,78 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - Note: the daemon package now takes over 10 min on this Windows machine (each Git call is slow here; ~9.5 s per bad-cursor case); CI's go test uses `-timeout 20m`. Not a hang (single test timed: 120 s, all pass).
 - Running: final full checks (`-timeout 20m`), Linux daemon + gitsync (WSL), parity. Then commit, push, PR, Auto-fix (owner asked).
 - Final checks (2026-12-21) all green: vet x3, diff-check, all Go tests outside parity (daemon 285 s), Linux daemon + gitsync PASS (WSL), parity.sh Windows 46 pass / 14 skip. Committing, pushing, opening the PR (owner asked).
+
+## 2026-12-22 Claude: technical report as a private artifact (complete, no code changes)
+
+- Owner asked for "a purely technical report": what the project is, high- and low-level design, implementation, research done, what it achieves, comparison with products on the market, and what to learn, add and improve.
+- Output: a Claude Docs document, "Agent Orchestra: technical report", https://claude.ai/artifact/GeJBxMtCEmox8jXQnU5AT9. Not a file in this repository. Not shared by Claude.
+- The same report as a web page (the owner asked for an artifact and did not recognise the document as one): "Agent Orchestra technical report", https://claude.ai/artifact/4AaQDHS8WouZPfKiwSXaAc, visible to the owner only. It is generated from the document (now revision 52, page updated 2026-12-22); a later change has to be made in both.
+- Worktree `technical-architecture-report-d5478c`, branch `claude/technical-architecture-report-d5478c` at `b036495` (merge of #58). That task changed nothing in the repository but this entry.
+- Done: all 15 sections, 5 diagrams and 1 chart. Checked: every page looked at in a PDF export (27 pages), all 31 source links open, counts of tests and lines repeated, and the main statements compared with the Go and Rust code.
+- Not run: no tests, builds, linters or agents. Test results in the report are quoted from this file and labelled as such.
+- Found while reading (not fixed, not asked for):
+  - `orchestra chat` starts agents directly and takes no writer lock, so it is outside the single-writer rule.
+  - The agent-settings guard (`guardFolder` in `internal/app/runs.go`) runs only before a relay's reviewer or a fallback agent. A new chat opened by hand in the same folder is not checked.
+  - The README says MIT License, but the repository has no license file, and GitHub shows none.
+  - `docs/rust/GO-TESTS.md` still says 392 tests at the top; its tables list 421.
+- Decisions left to the owner: which of the report's recommendations to take on. The report suggests testing again after the rebase first.
+- Writer ownership released. No processes left running.
+
+## 2026-12-22 Claude: lessons from agent-orchestrator (read only, no code changes)
+
+- Owner asked what Orchestra can learn from https://github.com/OrchestratorInc/agent-orchestrator. Its documents, parts of its Go code and its bug reports were read. Its code was not run.
+- Gaps this showed in Orchestra (the second one is fixed in the next entry; nothing else is changed yet):
+  - `internal/players/codexapp.go` keeps only the text of a Codex error. Codex also sends `codexErrorInfo` (`usageLimitExceeded`, `unauthorized`, ...) and, in `account/rateLimits/updated`, the reset time. That would settle `ClassifyError` for Codex without matching text.
+  - Worktrees share `.git/config`. Reproduced with plain Git in a scratch repository: `git remote set-url` and `git config` run in a session's worktree changed the main checkout, and the change stayed after the worktree was removed. The push in Orchestra's pull request action uses that remote. `extensions.worktreeConfig` did not prevent it. Not tried through Orchestra itself.
+  - Discard keeps no copy of uncommitted work. `gitsync.Snapshot` already builds the tree a copy would need.
+  - `removeWorktree` tries once. agent-orchestrator measured Windows holding a folder for more than 5 seconds after its processes had ended. Not reproduced here.
+  - New worktrees get no setup step, so a verify command that needs installed packages can fail there.
+- The owner asked for the report to be updated. Done in the document and the web page: these lessons, four new improvements (protect shared Git settings, save work before Discard, prepare new worktrees, teach agents the lock rule), and two corrections (agent-orchestrator confirms that its reviewers' processes are gone and can give a reviewer a folder of its own; ACP needs a tested setup per agent, not one adapter for all).
+- Writer ownership released. No processes left running.
+
+## 2026-12-22 Claude: shared Git settings (Go first): refuse to push where a session changed the way (complete)
+
+- **Owner asked:** "Fix the Git settings"; paused and resumed at the owner's request. Worktree `technical-architecture-report-d5478c`, branch `claude/technical-architecture-report-d5478c`, base `b036495` (= `origin/main`). Committed and pushed at the owner's request on 2026-12-23, with a pull request to `main`. Writer released. No processes left running.
+- **Problem, confirmed first** (tests failed on the old code): worktrees share the project's `.git/config`. After `git remote set-url`, `pushurl`, `insteadOf` or `pushInsteadOf` in a session, the pull request action pushed to the changed address, and the daemon published a handoff there.
+
+**What Orchestra does now**
+
+- **App:** before the first turn of any session in a project, `rememberRoute` records in `<data>/push-addresses.json` where the project pushes, fetches and opens pull requests, and a hash of each other setting that can send a push elsewhere (`core.sshCommand`, `remote.<name>.receivepack`, `http.*.proxy`, `credential.helper`, ...). `OpenPR` compares before the push and again before `gh`. A change is answered with 409, `error` and `confirm`; only the same request with exactly that `confirm` goes ahead, and then the new way is recorded.
+- **Notice:** after each isolated turn, a `notice` with `git_settings` names the shared settings that changed, never their values.
+- **Daemon** (with `auto_push`): `Start` records the route. A change stops the sync with `GIT_SYNC_FAILED` step `remote`, checked before the commit, before the push and before every sync branch. Restarting the daemon accepts it.
+- **Page:** shows the question with "Push anyway" and "Cancel". `ReviewBar` starts fresh for each session.
+- **Code:** `internal/gitsync/route.go`, `internal/app/gitsettings.go` (new); `errors.go`, `review.go`, `server.go`, `sessions.go`, `store.go`, `worktree.go`, `uifixture/main.go`, `daemon.go`, `web/src`, `internal/webui/dist`; `README.md`, `docs/LOCAL-API.md`. Tests: `gitsettings_test.go`, `route_test.go`, `remote_address_test.go`, `api.test.ts`, one browser test, one line in `review_test.go`, two steps of the review comparison (they send `confirm`, which Rust ignores) and one of its broken copies (`gh errors show credentials` patches a line that changed). `tests/parity/app_test.go` now reads the style sheet's name from the built page: the fixed name went stale with every rebuild, and the test then compared two "not found" answers.
+
+**Rules to keep when changing this**
+
+- Compare exactly, show carefully: whatever `CleanAddress` leaves out of an address is followed by a hash of the whole address. Only the user name and password of a normal web address are dropped without one. An address in an unusual form is never repeated.
+- Nothing is recorded silently once anything has run in the project (`Store.ProjectStarted`) or when the record is damaged: then the user is asked.
+- `pullRequestTarget` follows gh 2.103.3 (`gh-resolved`, then `upstream`, `github`, `origin`, then the rest). gh's command line is unchanged, because the comparison suite compares it with Rust. If gh changes its rule, this has to follow.
+- No new database table: the comparison suite compares the table layout with Rust.
+
+**Behaviour to mention in a pull request**
+
+- A project that already has sessions is asked about once, at its next pull request, because nobody knows what earlier sessions changed.
+- A remote added after the first session is asked about once too.
+- `HideCredentials` (error messages) now also removes a query and a password that contains `@`.
+
+**Reviews:** three passes by the `security-reviewer` agent. First: 2 HIGH, 4 MEDIUM, 5 LOW. Second: 1 HIGH (an `ssh://` address could pass for another), 1 MEDIUM (a plain session could change the address before the first record), 7 LOW. Third: nothing above LOW. All HIGH and MEDIUM findings are fixed and have tests. Left as known limits:
+
+- Two projects that share one `.git` (a subfolder or a linked worktree added as a second project): the second one records what it finds at its own first turn.
+- An agent that is stuck when its turn ends can change settings later without a notice. The push is still checked.
+- A remote added while the daemon runs is refused until a restart.
+- The app's notice covers isolated sessions only, not plain sessions or `orchestra chat`.
+
+**Checks on the final code**
+
+- Windows: all 147 `app` and 45 `daemon` tests and the 17 other packages pass; `go vet` is clean for Windows, Linux and macOS.
+- Linux (WSL, Git 2.53): all tests of `app` (143), `daemon` (45) and `gitsync` (19) pass.
+- Page: types, 18 unit tests and all 6 browser tests pass (run on their own: under load the older ones time out). The built page is byte for byte what Linux-style sources give.
+- Comparison with Rust, `.github/scripts/parity.sh Windows`: all 60 tests as expected (46 pass, 14 skipped by design). The suite's self-checks with broken copies of Go pass too, except the key tests, which need their own step and were not run.
+- 16 deliberate breaks of this fix, each in a temporary copy: the tests catch every one.
+
+**Not run:** macOS; a real pull request on GitHub; real agents.
+
+- **Rust needs the same later**, like S01: the record and check in `OpenPR`, the notice, the daemon check, `HideCredentials`.
+- **Next:** when the pull request is merged, update the technical report, which still describes this gap.
+- **Test files:** the temporary folder `D:\orchestra-test-tmp\git-settings` was deleted. `web/node_modules` was installed from the lock file and stays (ignored by Git).

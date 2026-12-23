@@ -7,13 +7,13 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
-import type { ReviewState, VerifyState } from "./types";
+import type { ReviewQuestion, ReviewState, VerifyState } from "./types";
 
 type Action = "commit" | "merge" | "pr" | "discard" | "verify";
 type Act = (
   action: Action,
   extra?: Record<string, unknown>,
-) => Promise<boolean>;
+) => Promise<boolean | ReviewQuestion>;
 
 /** Review controls for the selected session: commit, merge back, pull request,
  * discard (isolated sessions only) and verify (any session with a verify command). */
@@ -30,6 +30,10 @@ export function ReviewBar({
 }) {
   const [mode, setMode] = useState<Action | null>(null),
     [text, setText] = useState(""),
+    [question, setQuestion] = useState<
+      | (ReviewQuestion & { action: Action; extra?: Record<string, unknown> })
+      | null
+    >(null),
     [working, setWorking] = useState(false),
     [showOutput, setShowOutput] = useState(false);
   if (!review) return null;
@@ -40,14 +44,18 @@ export function ReviewBar({
   const disabled = busy || working;
   const run = async (action: Action, extra?: Record<string, unknown>) => {
     setWorking(true);
-    const ok = await act(action, extra);
+    const result = await act(action, extra);
     setWorking(false);
-    if (ok) {
+    setQuestion(
+      typeof result === "object" ? { ...result, action, extra } : null,
+    );
+    if (result === true) {
       setMode(null);
       setText("");
     }
   };
   const open = (next: Action, initial = "") => {
+    setQuestion(null);
     setMode(next);
     setText(initial);
   };
@@ -169,7 +177,27 @@ export function ReviewBar({
           </button>
         </form>
       )}
-      {mode === "pr" && (
+      {question && (
+        <div className="review-confirm" role="alert">
+          <span>{question.text}</span>
+          <button
+            className="button danger"
+            disabled={working}
+            onClick={() =>
+              void run(question.action, {
+                ...question.extra,
+                confirm: question.confirm,
+              })
+            }
+          >
+            Push anyway
+          </button>
+          <button className="button" onClick={() => setQuestion(null)}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {mode === "pr" && !question && (
         <form
           className="review-form"
           onSubmit={(event) => {
