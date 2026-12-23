@@ -1343,3 +1343,15 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Rust needs the same later**, like S01: the record and check in `OpenPR`, the notice, the daemon check, `HideCredentials`.
 - **Next:** when the pull request is merged, update the technical report, which still describes this gap.
 - **Test files:** the temporary folder `D:\orchestra-test-tmp\git-settings` was deleted. `web/node_modules` was installed from the lock file and stays (ignored by Git).
+
+## CI: slow Windows jobs split (2026-12-23)
+
+- **Owner asked:** "Split the CI jobs". Worktree `migration-efficiency-speed-4e3a5d`, branch `claude/migration-efficiency-speed-4e3a5d`, base `be61eaa`. Committed and pushed at the owner's request on 2026-12-23, with a pull request to `main`. Writer released; no processes left running.
+- **Why:** Go (windows-latest) was the slowest job in every run, about 19 minutes, and `tests/parity` alone reached 1170 s of its 1200 s limit.
+- **Changed:** `.github/workflows/ci.yml`, `.github/scripts/go-test-part.sh` (new), a comment in `.github/scripts/parity-check.sh`, `README.md`.
+  - Go on Windows runs as `packages`, `comparison`, `broken-apps` and `broken-tools`. `comparison` skips exactly the tests the two broken parts name, so a new or renamed test runs there. Go on Linux is still one job.
+  - The `parity-tools` clippy and tests and the key comparison moved from the Rust job to their own job, `rust-keys`, on both systems. No check was removed.
+- **Checked:** all 60 tests of `tests/parity` and all 27 packages are in exactly one part; apart from the `go test` line, every step of the old workflow is in the new one. The `comparison` part ran on this PC through PowerShell: 46 passed, 4 skipped (keys), 1 failed.
+- **The failure:** `TestShellToolMatches` ("the m-timeout grandchild never started"). It also fails 3 of 3 times on its own, without the new script, and no test or program code changed. The test allows 1 s for PowerShell and a child program to start. It passes in CI.
+- **Not run:** the new workflow on GitHub before the pull request; the full `broken-apps` and `broken-tools` parts here. The saving, from about 19 to 9 minutes, is an estimate.
+- **Next:** read the parts' times in the pull request's CI run (`-v` prints each test's) and move tests between `broken-apps` and `broken-tools` if one is much longer.
