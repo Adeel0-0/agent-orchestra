@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -42,15 +41,13 @@ type gitError struct {
 	err    error
 }
 
-var urlUserinfo = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@`)
-
 func (e *gitError) Error() string {
 	msg := lastLine(e.stderr)
 	if msg == "" {
 		msg = fmt.Sprintf("git %s failed: %v", e.args[0], e.err)
 	}
 	// Older git versions echo remote URLs with credentials in them.
-	return urlUserinfo.ReplaceAllString(msg, "$1")
+	return gitsync.HideCredentials(msg)
 }
 
 func lastLine(s string) string {

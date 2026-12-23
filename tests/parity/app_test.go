@@ -330,16 +330,17 @@ type appCase struct {
 
 func c(name, method, raw string) appCase { return appCase{name, method, raw} }
 
-// uiAsset is the name of the built UI's script, read from the embedded index.html.
-func uiAsset(t *testing.T) string {
+// uiAsset is the name of the built UI's script ("js") or style sheet ("css"), read from
+// the embedded index.html.
+func uiAsset(t *testing.T, kind string) string {
 	t.Helper()
 	index, err := os.ReadFile(filepath.Join("..", "..", "internal", "webui", "dist", "index.html"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`/assets/[A-Za-z0-9_.-]+\.js`).Find(index)
+	m := regexp.MustCompile(`/assets/[A-Za-z0-9_.-]+\.` + kind + `\b`).Find(index)
 	if m == nil {
-		t.Fatal("index.html names no script")
+		t.Fatalf("index.html names no .%s file", kind)
 	}
 	return string(m)
 }
@@ -492,7 +493,7 @@ func routeCases() []appCase {
 }
 
 // uiCases need the UI server: the public shell, assets, Range and the nonce exchange.
-func uiCases(asset string) []appCase {
+func uiCases(asset, css string) []appCase {
 	return []appCase{
 		c("shell", "GET", req("GET", "/", "-Authorization")),
 		c("shell HEAD", "HEAD", req("HEAD", "/", "-Authorization")),
@@ -526,7 +527,7 @@ func uiCases(asset string) []appCase {
 		c("asset If-Match junk", "GET", req("GET", asset, "-Authorization", "If-Match: junk")),
 		c("asset If-Modified-Since", "GET", req("GET", asset, "-Authorization", "If-Modified-Since: Mon, 02 Jan 2026 15:04:05 GMT")),
 		c("asset If-Unmodified-Since", "GET", req("GET", asset, "-Authorization", "If-Unmodified-Since: Mon, 02 Jan 2006 15:04:05 GMT")),
-		c("css", "GET", req("GET", "/assets/index-CaVF4ppl.css", "-Authorization", "Range: bytes=0-15")),
+		c("css", "GET", req("GET", css, "-Authorization", "Range: bytes=0-15")),
 		c("missing asset", "GET", req("GET", "/assets/missing.js", "-Authorization")),
 		c("assets folder", "GET", req("GET", "/assets/", "-Authorization")),
 		c("assets without slash", "GET", req("GET", "/assets", "-Authorization")),
@@ -581,13 +582,13 @@ func apiCases(asset string) []appCase {
 // status, headers (except Date), body and whether the connection closed.
 func TestAppServerMatches(t *testing.T) {
 	ref, cand := appTools(t)
-	asset := uiAsset(t)
+	asset := uiAsset(t, "js")
 	groups := []struct {
 		name  string
 		args  []string
 		cases []appCase
 	}{
-		{"ui", []string{"ui", "picker"}, append(append(securityCases(), routeCases()...), uiCases(asset)...)},
+		{"ui", []string{"ui", "picker"}, append(append(securityCases(), routeCases()...), uiCases(asset, uiAsset(t, "css"))...)},
 		{"api", []string{"api"}, append(securityCases(), apiCases(asset)...)},
 	}
 	for _, g := range groups {

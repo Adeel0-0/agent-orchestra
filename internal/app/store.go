@@ -752,6 +752,16 @@ func (s *Store) LastSeq(sid string) (int64, error) {
 	return seq, err
 }
 
+// ProjectStarted reports whether anything has happened yet in any session of a project.
+func (s *Store) ProjectStarted(pid string) (bool, error) {
+	var started bool
+	err := s.query(func(c *sql.Conn) error {
+		return c.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM events
+			WHERE session_id IN (SELECT id FROM sessions WHERE project_id=?))`, pid).Scan(&started)
+	})
+	return started, err
+}
+
 // BlockedSessions are sessions whose processes may still be running, with project
 // paths: status cleanup_failed or interrupted, or cleanup not confirmed yet (which
 // includes running turns).

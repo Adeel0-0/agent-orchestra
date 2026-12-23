@@ -1639,6 +1639,7 @@ kbd {
 }
 .review-confirm span {
   flex-basis: 100%;
+  overflow-wrap: anywhere;
 }
 .review-form input {
   flex: 1 1 160px;

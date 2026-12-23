@@ -93,6 +93,7 @@ type Manager struct {
 	runIdle       time.Duration // a run stops a member turn that shows no events this long
 	runVerify     func(folder, command string, opts runner.Options) runner.Result
 	runStartMu    sync.Mutex // makes the one-active-run-per-project check atomic
+	routesMu      sync.Mutex // guards the record of push addresses (gitsettings.go)
 	prCommand     func(cwd string, args ...string) (string, error)
 }
 
@@ -270,6 +271,7 @@ func (m *Manager) StartWithImages(sid string, prompt any, images []Attachment) e
 		}
 		userEvent["images"] = meta // names only; the pictures stay in the data folder
 	}
+	m.rememberRoute(session.ProjectID) // before this turn can change it
 	if _, err := m.Publish(sid, userEvent); err != nil {
 		return err
 	}
@@ -401,6 +403,7 @@ func (m *Manager) run(ctx context.Context, sid, prompt string, images []players.
 		m.heartbeat(hbCtx, sid, ls, t.cancel)
 	}()
 
+	reportGitSettings := m.watchGitSettings(sid) // before the agent can change any
 	runCtx, stopRun := context.WithCancel(ctx)
 	out := &turnOutcome{status: "idle"}
 	emit := func(e players.Event) { m.handleEvent(runCtx, stopRun, sid, e, out) }
@@ -459,6 +462,7 @@ func (m *Manager) run(ctx context.Context, sid, prompt string, images []players.
 		}
 		m.publishQuiet(sid, map[string]any{"type": players.TurnCompleted, "stop_reason": reason})
 	}
+	reportGitSettings()
 	if cleanupErr == nil {
 		// If this cannot be saved, the project is still recorded as not cleaned up, so
 		// it must stay blocked here too.

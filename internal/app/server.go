@@ -164,7 +164,12 @@ func (a *App) serve(w http.ResponseWriter, r *http.Request, h apiHandler) {
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, status, map[string]string{"error": err.Error()})
+	body := map[string]string{"error": err.Error()}
+	var ask *ConfirmError
+	if errors.As(err, &ask) {
+		body["confirm"] = ask.Confirm
+	}
+	writeJSON(w, status, body)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -515,7 +520,7 @@ func (a *App) review(w http.ResponseWriter, r *http.Request, sid string) error {
 	case "merge":
 		result, err = a.Manager.Merge(sid)
 	case "pr":
-		result, err = a.Manager.OpenPR(sid, data["title"], data["body"])
+		result, err = a.Manager.OpenPR(sid, data["title"], data["body"], data["confirm"])
 	case "verify":
 		if err = a.Manager.Verify(sid); err == nil {
 			writeJSON(w, 202, map[string]any{"status": "verifying"})

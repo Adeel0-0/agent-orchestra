@@ -24,7 +24,7 @@ import {
   Search,
   ChevronDown,
 } from "lucide-react";
-import type { Api } from "./api";
+import { ConfirmError, type Api } from "./api";
 import type {
   Project,
   Session,
@@ -43,7 +43,7 @@ import { RunForm, RunView, runDot, runLabel } from "./Runs";
 import { COMMANDS, parseCommand, type Command } from "./commands";
 import { isFresh, notificationFor } from "./notify";
 import { imageProblem, readBase64, type PendingImage } from "./images";
-import type { SearchHit } from "./types";
+import type { ReviewQuestion, SearchHit } from "./types";
 
 const NOTIFY_KEY = "orchestra-notify";
 function storedNotify(): boolean {
@@ -521,7 +521,7 @@ export function App({ api }: { api: Api }) {
   async function act(
     action: string,
     extra: Record<string, unknown> = {},
-  ): Promise<boolean> {
+  ): Promise<boolean | ReviewQuestion> {
     if (!sessionId) return false;
     setError("");
     try {
@@ -531,6 +531,8 @@ export function App({ api }: { api: Api }) {
       });
       return true;
     } catch (e) {
+      if (e instanceof ConfirmError)
+        return { text: e.message, confirm: e.confirm };
       setError(message(e));
       return false;
     } finally {
@@ -1242,7 +1244,13 @@ export function App({ api }: { api: Api }) {
         }}
         close={() => setShowDiff(false)}
       >
-        <ReviewBar review={review} verify={verify} busy={busy} act={act} />
+        <ReviewBar
+          key={sessionId}
+          review={review}
+          verify={verify}
+          busy={busy}
+          act={act}
+        />
       </DiffPane>
       {dialog === "folder" && (
         <Dialog

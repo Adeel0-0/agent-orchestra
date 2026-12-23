@@ -54,7 +54,7 @@ misclassified as client mistakes.
 | POST | `/api/sessions/{sid}/permissions/{rid}` | `{"allow":true}` or `false` |
 | GET | `/api/sessions/{sid}/diff` | Saved Git base, tracked diff, untracked filenames and truncation flag |
 | GET | `/api/sessions/{sid}/review` | What review can do now: `isolated`, `status`, `branch`, `target_branch`, `ahead`, `dirty`, `has_remote`, `gh_available`, `verify_command`, `problem` |
-| POST | `/api/sessions/{sid}/review` | `{"action":"commit","message":"..."}`, `{"action":"merge"}`, `{"action":"pr","title":"...","body":"..."}` (optional), `{"action":"discard","confirm":true}`, `{"action":"verify"}` (202) |
+| POST | `/api/sessions/{sid}/review` | `{"action":"commit","message":"..."}`, `{"action":"merge"}`, `{"action":"pr","title":"...","body":"...","confirm":"..."}` (all optional; `confirm` below), `{"action":"discard","confirm":true}`, `{"action":"verify"}` (202) |
 | GET/POST | `/api/projects/{pid}/runs` | List runs / start a race or relay (below) |
 | GET | `/api/runs/{id}` | One run: `kind`, `status`, `state` (prompt, members, rounds, verify, winner, notes, error) |
 | POST | `/api/runs/{id}/cancel` | Stop a running run; its current turns are cancelled |
@@ -87,7 +87,12 @@ base. Plain sessions use the project folder.
     conflict is aborted and nothing changes. Afterwards the worktree and branch are
     removed and the session is `merged`.
   - **pr:** pushes `refs/heads/orchestra/<id>` from the project folder to the
-    project's remote (`git.remote`, default `origin`), then `gh pr create`.
+    project's remote (`git.remote`, default `origin`), then `gh pr create`. If the way
+    there is not the one recorded before the first turn of any session in the project,
+    the answer is 409 with the reason in `error` and a `confirm` value. The same request
+    with exactly that `confirm` goes ahead and records the new way; if anything changed
+    in between, the answer is a new question. The way is checked before the push and
+    again before `gh` runs.
   - **discard:** needs `confirm: true`; removes the worktree, its uncommitted work and
     the branch Orchestra created; the session is `discarded`.
   - **verify** (any session): runs `pipeline.verify_command` from the **project's**
@@ -100,7 +105,18 @@ base. Plain sessions use the project folder.
   also skips the project's own hooks, including Git LFS `pre-push`), submodule
   recursion is off, worktree commands name the repository with
   `--git-dir/--work-tree`, a changed `.git` link or a worktree switched to another
-  branch is refused, and push and `gh` run in the project folder. Events
+  branch is refused, and push and `gh` run in the project folder. Worktrees share the
+  project's Git settings (`.git/config`), so an agent can change them for the whole
+  project. A turn of an isolated session that does ends with a `notice` whose
+  `git_settings` names them, never their values. A pull request has to be confirmed
+  (**pr** above) if one of these changed: the push or fetch address, the repository where `gh` opens pull requests, or
+  a setting that can send a push elsewhere (such as `core.sshCommand`,
+  `remote.<name>.receivepack`, `http.proxy` or `credential.helper`). The recorded way is
+  in `push-addresses.json` in the data folder. It holds no credentials: a user name and
+  password in a web address are left out, and of settings and other hidden parts only a
+  hash is kept, so that a change is noticed. An address in an unusual form is not
+  repeated in the question, because it could pass for another one; `git remote -v` shows
+  it. Events
   `review.committed`, `review.merged`, `review.pr`, `review.discarded` record each
   action in the transcript.
 
