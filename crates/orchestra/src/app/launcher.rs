@@ -85,18 +85,18 @@ impl fmt::Display for LaunchError {
 impl std::error::Error for LaunchError {}
 
 /// `~/.orchestra` (Go: `DefaultDataDir`).
-fn default_data_dir() -> Result<String, LaunchError> {
+fn default_data_dir() -> Result<PathBuf, LaunchError> {
     let (name, missing) = if cfg!(windows) {
         ("USERPROFILE", "%userprofile% is not defined")
     } else {
         ("HOME", "$HOME is not defined")
     };
     match std::env::var_os(name) {
-        Some(home) if !home.is_empty() => Ok(gopath::join(
-            Style::NATIVE,
-            &home.to_string_lossy(),
-            ".orchestra",
-        )),
+        Some(home) if !home.is_empty() => Ok(match home.to_str() {
+            Some(home) => gopath::join(Style::NATIVE, home, ".orchestra").into(),
+            // Changing a name that isn't Unicode would open another folder.
+            None => PathBuf::from(home).join(".orchestra"),
+        }),
         _ => Err(LaunchError::NoHome(missing)),
     }
 }
@@ -112,9 +112,9 @@ pub fn start_runtime(cfg: LaunchConfig) -> Result<Running, LaunchError> {
     let root = if cfg.data_dir.is_empty() {
         default_data_dir()?
     } else {
-        cfg.data_dir
+        PathBuf::from(cfg.data_dir)
     };
-    let mut store = Store::open(&PathBuf::from(root)).map_err(LaunchError::Store)?;
+    let mut store = Store::open(&root).map_err(LaunchError::Store)?;
     let warnings = store.take_warnings();
     if let Some(log) = &cfg.log {
         for warning in warnings {

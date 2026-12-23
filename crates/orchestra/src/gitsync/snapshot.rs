@@ -237,7 +237,11 @@ struct Scratch(String);
 
 impl Scratch {
     fn new(prefix: &str) -> Result<Self, PathError> {
-        let parent = std::env::temp_dir().to_string_lossy().into_owned();
+        let mut parent = std::env::temp_dir().to_string_lossy().into_owned();
+        if cfg!(unix) && parent.is_empty() {
+            // An empty TMPDIR, which Go reads as no TMPDIR.
+            "/tmp".clone_into(&mut parent);
+        }
         let mut tries = 0;
         loop {
             let mut random = [0_u8; 4];

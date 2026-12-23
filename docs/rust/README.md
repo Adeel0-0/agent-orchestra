@@ -84,7 +84,9 @@ HTTPS transport, `crates/orchestra/src/openrouter/https.rs`).
 
 `.github/workflows/rust-builds.yml` builds it with `--locked --release` on a native
 runner for each of the six targets, runs it with network access, and writes the program
-size to the job summary.
+size to the job summary. The exception is the Apple-chip Mac: GitHub often has none free, so a
+pull request builds that target on an Intel Mac without running it, and the push to `main`
+after the merge builds and runs it on an Apple-chip one (2026-12-23).
 
 | Target | Runner | Run locally | Run in CI |
 |---|---|---|---|
@@ -93,7 +95,7 @@ size to the job summary.
 | `x86_64-unknown-linux-gnu` | `ubuntu-latest` | no (see below) | yes |
 | `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` | no | yes |
 | `x86_64-apple-darwin` | `macos-15-intel` | no | yes |
-| `aarch64-apple-darwin` | `macos-15` | no (see below) | yes |
+| `aarch64-apple-darwin` | `macos-15` after a merge; on pull requests `macos-15-intel`, build only | no (see below) | after a merge |
 
 Locally, `cargo check --example build_probe` for the Linux and macOS targets whose
 standard library is installed stops in the build scripts of `ring` and `libsqlite3-sys`,

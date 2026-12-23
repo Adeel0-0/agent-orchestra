@@ -2,11 +2,15 @@ name: Rust builds
 
 # PR 1E: the build probe (bundled SQLite and HTTPS with rustls and the operating
 # system's certificate verifier) must build for all six targets and run on the real
-# hardware. Each target uses a native runner, so nothing is cross-compiled. It is kept
-# apart from ci.yml because it needs the network and runs on runners that ci.yml does
-# not use.
+# hardware. Each target uses a native runner, with one exception: GitHub often has no
+# Apple-chip Mac free and cancels the job after 15 minutes, so on pull requests an Intel
+# Mac builds that target and doesn't run it. After each merge to main, an Apple-chip Mac
+# builds and runs it. This is kept apart from ci.yml because it needs the network and runs
+# on runners that ci.yml does not use.
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -22,14 +26,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: windows-latest, target: x86_64-pc-windows-msvc }
-          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
-          - { os: macos-15-intel, target: x86_64-apple-darwin }
-          - { os: macos-15, target: aarch64-apple-darwin }
-    runs-on: ${{ matrix.os }}
+        # A push to main only needs the Apple-chip Mac: the pull request ran the rest.
+        # Started by hand, all six run on their own hardware.
+        include: >-
+          ${{ fromJSON(github.event_name == 'push' && '[
+            { "os": "macos-15", "target": "aarch64-apple-darwin" }
+          ]' || '[
+            { "os": "windows-latest", "target": "x86_64-pc-windows-msvc" },
+            { "os": "windows-11-arm", "target": "aarch64-pc-windows-msvc" },
+            { "os": "ubuntu-latest", "target": "x86_64-unknown-linux-gnu" },
+            { "os": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu" },
+            { "os": "macos-15-intel", "target": "x86_64-apple-darwin" },
+            { "os": "macos-15", "pull_request_os": "macos-15-intel", "target": "aarch64-apple-darwin" }
+          ]') }}
+    runs-on: ${{ github.event_name == 'pull_request' && matrix.pull_request_os || matrix.os }}
+    env:
+      # An Intel Mac can build the Apple-chip program but not run it.
+      BUILD_ONLY: ${{ github.event_name == 'pull_request' && matrix.pull_request_os != null }}
     timeout-minutes: 30
     defaults:
       run:
@@ -57,6 +70,7 @@ jobs:
       - name: Build the workspace
         run: cargo build --locked --release --workspace --target "${{ matrix.target }}"
       - name: Run the probe (SQLite, then one HTTPS request)
+        if: env.BUILD_ONLY != 'true'
         run: |
           probe="target/${{ matrix.target }}/release/examples/build_probe"
           if [ "$RUNNER_OS" = "Windows" ]; then
@@ -73,7 +87,7 @@ jobs:
             probe="$probe.exe"
           fi
           {
-            echo "### ${{ matrix.target }} on ${{ matrix.os }}"
+            echo "### ${{ matrix.target }} on $RUNNER_OS $RUNNER_ARCH"
             echo
             if [ -f "$probe" ]; then
               echo "| Program | Size (bytes) |"
@@ -87,5 +101,7 @@ jobs:
               echo '```text'
               cat probe-output.txt
               echo '```'
+            elif [ "$BUILD_ONLY" = true ]; then
+              echo "Built only; main runs it on its own hardware."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

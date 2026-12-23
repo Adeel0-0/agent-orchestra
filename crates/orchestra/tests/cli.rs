@@ -556,8 +556,6 @@ fn start_and_listen_run_until_interrupted() {
         read_lines(&listen.lines, 1),
         ["[LISTEN] Listening to Agent Orchestra event bus (Ctrl+C to stop)..."]
     );
-    // As in Go, the handler is installed just after that line; give it time.
-    std::thread::sleep(Duration::from_millis(500));
     for (running, want) in [(start, &[][..]), (listen, &["", "Stopped."][..])] {
         running.interrupt();
         let (code, rest, err) = running.finish();
@@ -737,4 +735,35 @@ fn serve_runs_until_interrupted() {
     assert_eq!((code, err.as_str()), (Some(0), ""));
     assert!(rest.is_empty(), "{rest:?}");
     std::net::TcpStream::connect(host).unwrap_err();
+}
+
+/// No Go test: Go's `os.TempDir` reads an empty `TMPDIR` as `/tmp`. Taken as the current
+/// folder, the copied index would end up in the recorded tree, and nothing would ship.
+#[cfg(unix)]
+#[test]
+fn an_empty_tmpdir_does_not_change_the_recorded_tree() {
+    let temp = TempDir::new();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(temp.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    fs::write(temp.join("a.txt"), "a").unwrap();
+    assert_eq!(cli(temp.path(), &["claim", "T"]).code, 0);
+    let released = Command::new(BIN)
+        .arg("release")
+        .current_dir(temp.path())
+        .env("TMPDIR", "")
+        .status()
+        .unwrap();
+    assert!(released.success());
+    git(&["add", "a.txt"]);
+    let tree = git(&["write-tree"]);
+    let log = fs::read_to_string(temp.join(".orchestra").join("events.jsonl")).unwrap();
+    assert!(log.contains(&format!("\"tree\": \"{tree}\"")), "{log}");
 }

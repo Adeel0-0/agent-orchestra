@@ -304,11 +304,12 @@ fn cmd_listen(p: &Parsed, io: &mut Io<'_>) -> i32 {
     let Some((_, bus)) = open_bus(&cfg, io) else {
         return 1;
     };
+    // Go does this just after the line; before it, Ctrl+C works as soon as the line shows.
+    stop_on_interrupt(io);
     sayln!(
         io.out,
         "[LISTEN] Listening to Agent Orchestra event bus (Ctrl+C to stop)..."
     );
-    stop_on_interrupt(io);
     let out = &mut *io.out;
     let streamed = bus.stream(&io.stop, LISTEN_POLL, p.flag("all"), |evt| {
         // Go ignores the encoder's error and then prints nothing for the payload.
@@ -390,12 +391,12 @@ pub fn start_daemon(cfg: &Config, interval: Duration, io: &mut Io<'_>) -> i32 {
             return 1;
         }
     };
+    stop_on_interrupt(io); // before the line, as in `listen`
     sayln!(
         io.out,
         "[ORCHESTRA] Agent Orchestra Conductor started (watching {})...",
         py_list(cfg.watch_paths.as_deref().unwrap_or_default())
     );
-    stop_on_interrupt(io);
     if let Err(err) = d.start(&io.stop, interval) {
         sayln!(io.err, "[FAILED] {err}");
         return 1;
