@@ -99,8 +99,7 @@ func startHolder(t *testing.T, program, kind, folder, name string) *holder {
 			h.lines <- strings.TrimSpace(sc.Text())
 		}
 		close(h.lines)
-	}()
-	go func() {
+		// Only now: Wait closes the pipe, and would lose a line that isn't read yet.
 		_ = cmd.Wait()
 		close(h.done)
 	}()
