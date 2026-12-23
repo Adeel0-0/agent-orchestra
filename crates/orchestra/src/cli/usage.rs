@@ -25,6 +25,10 @@ pub enum Action {
     Start,
     /// `init`.
     Init,
+    /// `serve`.
+    Serve,
+    /// `ui`.
+    Ui,
     /// `version`.
     Version,
     /// A command that parses like Go's but isn't ported yet.
@@ -155,14 +159,14 @@ pub const COMMANDS: [Command; 16] = [
         "Start the protected local HTTP/WebSocket API (no UI)",
         "serve [--data-dir DATA_DIR]",
         &[DATA_DIR],
-        Action::NotPorted,
+        Action::Serve,
     ),
     command(
         "ui",
         "Open the local agent workspace in your browser",
         "ui [--data-dir DATA_DIR] [--browser]",
         &[DATA_DIR, FlagSpec::new("browser", Kind::Bool)],
-        Action::NotPorted,
+        Action::Ui,
     ),
     command(
         "chat",

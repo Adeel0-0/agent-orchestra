@@ -150,7 +150,8 @@ impl Repo {
     pub(super) fn agent_finishes(&self, d: &Daemon, status: &str) {
         std::fs::write(self.repo.join("feature.py"), "def feature(): ...\n").unwrap();
         assert!(claim(&d.locks, &d.bus, "TASK-1", "claude", "", 1800, false).unwrap());
-        let res = release(&d.locks, &d.bus, "claude", status, "", false).unwrap();
+        let git = &mut d.git.clone();
+        let res = release(&d.locks, &d.bus, "claude", status, "", false, Some(git)).unwrap();
         assert!(res.released, "{res:?}");
     }
 }
@@ -375,7 +376,7 @@ fn handoff_sent_while_daemon_down_runs_on_restart() {
 fn release_payload_carries_the_released_lock() {
     let _serial = serial();
     let f = new_repo();
-    let d = f.daemon(LOCK_HELD);
+    let mut d = f.daemon(LOCK_HELD);
     f.agent_finishes(&d, "complete");
     let handoffs = events_of(&d, EventType::HandoffRequest);
     assert_eq!(handoffs.len(), 1);
@@ -386,7 +387,16 @@ fn release_payload_carries_the_released_lock() {
     assert_eq!(handoffs[0].payload.get("task_id"), Some(&text("TASK-1")));
     assert_eq!(handoffs[0].source_agent, "claude");
     // Releasing with no lock held records null.
-    release(&d.locks, &d.bus, "claude", "complete", "", false).unwrap();
+    release(
+        &d.locks,
+        &d.bus,
+        "claude",
+        "complete",
+        "",
+        false,
+        Some(&mut d.git),
+    )
+    .unwrap();
     let last = &events_of(&d, EventType::HandoffRequest)[1];
     assert_eq!(
         last.payload.get("released_lock"),
@@ -629,6 +639,9 @@ mod detail_tests;
 
 #[path = "daemon_gitsync_tests.rs"]
 mod gitsync_tests;
+
+#[path = "daemon_handoff_tests.rs"]
+mod handoff_tests;
 
 #[path = "daemon_hardening_tests.rs"]
 mod hardening_tests;

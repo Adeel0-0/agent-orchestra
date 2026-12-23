@@ -19,7 +19,9 @@ branch names that start with `-`, `+` or `:`, or are empty, and the daemon lock 
 (#41): one daemon per workspace (an OS lock on `.orchestra/daemon.lock`), a cursor that is
 not a small regular file or holds an offset outside the log starts at the end, a log that
 shrinks doesn't replay old handoffs, and the cursor's temporary file is created fresh. If a later Go
-fix changes the reference, record it in `CHECKPOINT.md`.
+fix changes the reference, record it in `CHECKPOINT.md`. The handoff fix (#58) is ported too:
+a complete handoff publishes only the tree the agent released. The fix that asks before
+pushing where a session changed the remote (#59) isn't ported yet.
 
 ## Test checklist
 
@@ -190,3 +192,11 @@ $env:PARITY_CANDIDATE_APP = (Resolve-Path target\debug\examples\app_tool.exe).Pa
 go test -count=1 -run "TestApp" ./tests/parity
 Remove-Item Env:PARITY_CANDIDATE_APP
 ```
+
+## PR 3E: launcher
+
+`orchestra-rs serve` and `orchestra-rs ui` (also no arguments) run the app server until
+Ctrl+C: `crates/orchestra/src/app/launcher.rs` and `src/cli/launch.rs`. Ctrl+C now works on
+Linux and macOS as well (`src/interrupt.rs`, tokio's `signal`), so `start` runs there too.
+`TestServeCommandMatches` and `TestUICommandMatches` (not on Windows, where it would open
+the real browser) run both programs' commands.

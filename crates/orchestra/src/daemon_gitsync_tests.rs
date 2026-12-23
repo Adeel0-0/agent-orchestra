@@ -4,14 +4,14 @@
 use super::*;
 
 /// Go: `remoteFixture`.
-struct Remote {
-    f: Repo,
+pub(super) struct Remote {
+    pub(super) f: Repo,
     _tmp: TempDir,
     origin: PathBuf,
 }
 
 /// Go: `newRemoteRepo`.
-fn new_remote_repo() -> Remote {
+pub(super) fn new_remote_repo() -> Remote {
     let f = new_repo();
     let tmp = TempDir::new();
     let origin = tmp.0.join("origin.git");
@@ -34,7 +34,7 @@ fn new_remote_repo() -> Remote {
 
 impl Remote {
     /// Go: `pushingDaemon`.
-    fn pushing_daemon(&self) -> Daemon {
+    pub(super) fn pushing_daemon(&self) -> Daemon {
         let mut d = self.f.daemon(LOCK_HELD);
         d.config.git.auto_push = true;
         d.config.git.sync_branches = vec!["go-backend".to_owned()];
@@ -42,13 +42,13 @@ impl Remote {
     }
 
     /// Go: `originSHA`.
-    fn origin_sha(&self, branch: &str) -> String {
+    pub(super) fn origin_sha(&self, branch: &str) -> String {
         git(&self.origin, &["rev-parse", branch])
     }
 }
 
 /// Go: `syncFailures`.
-fn sync_failures(d: &Daemon) -> Vec<String> {
+pub(super) fn sync_failures(d: &Daemon) -> Vec<String> {
     events_of(d, EventType::GitSyncFailed)
         .into_iter()
         .map(|e| match e.payload.get("step") {
@@ -58,7 +58,7 @@ fn sync_failures(d: &Daemon) -> Vec<String> {
         .collect()
 }
 
-fn first_error(d: &Daemon) -> String {
+pub(super) fn first_error(d: &Daemon) -> String {
     match events_of(d, EventType::GitSyncFailed)[0]
         .payload
         .get("error")

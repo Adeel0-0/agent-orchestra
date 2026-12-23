@@ -7,6 +7,7 @@
 
 pub mod find;
 pub mod gopath;
+#[cfg(windows)]
 pub mod interrupt;
 pub mod keys;
 #[cfg(windows)]

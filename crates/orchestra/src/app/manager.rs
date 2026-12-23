@@ -291,7 +291,17 @@ impl Manager {
     /// Go's `Publish`: journals `event` (with a player snapshot when its revision
     /// changed) and delivers the record to subscribers. It blocks.
     pub(crate) fn publish(&self, sid: &str, event: &Map) -> Result<crate::store::Record, ApiError> {
-        self.hub.publish_with(&self.store, sid, event, self)
+        let published = self.hub.publish_with(&self.store, sid, event, self);
+        // Go's store logs a transcript mirror that can't be written; this one keeps the
+        // message for its owner.
+        if self.log.is_some()
+            && let Ok(warnings) = with_store(&self.store, |store| Ok(store.take_warnings()))
+        {
+            for warning in warnings {
+                self.log(&warning);
+            }
+        }
+        published
     }
 
     /// Go's `publishQuiet`.

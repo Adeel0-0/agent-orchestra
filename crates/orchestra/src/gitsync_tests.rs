@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 /// A new empty temporary folder, removed when the test ends (Go: `t.TempDir`).
-struct TempDir(PathBuf);
+pub(super) struct TempDir(pub(super) PathBuf);
 
 impl TempDir {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let path =
             std::env::temp_dir().join(format!("orchestra-gitsync-{}-{n}", std::process::id()));
@@ -19,7 +19,7 @@ impl TempDir {
         Self(path)
     }
 
-    fn text(&self) -> &str {
+    pub(super) fn text(&self) -> &str {
         self.0.to_str().unwrap()
     }
 }
@@ -49,7 +49,7 @@ fn parse_porcelain_z_skips_short_entries_and_copy_sources() {
 }
 
 /// Go: the test's `git` helper. Runs git in `dir` and fails the test if it fails.
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
         .args(args)
         .current_dir(dir)

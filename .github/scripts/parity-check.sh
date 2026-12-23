@@ -24,6 +24,9 @@ expected_skips=(
 if [ "$os" != Windows ]; then
   # .cmd files run through cmd.exe only on Windows.
   expected_skips+=(TestNodeBehindAShimGetsTheArgumentsSent TestShimReceivesTheSameArguments)
+else
+  # ui would open the real browser: Windows has no way to put a fake one in its place.
+  expected_skips+=(TestUICommandMatches)
 fi
 
 tests=$(grep -E '^Test[A-Za-z0-9_]+$' "$list" || true)

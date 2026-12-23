@@ -20,7 +20,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestCLIMessagesAndExitCodes` |  | pass | `tests/cli.rs::cli_messages_and_exit_codes` (runs `orchestra-rs`; extras with Go-measured texts: `emit_payload_errors_match_go`, `a_lease_too_large_wraps_as_in_go` (x86-64), `listen_streams_events`, `run_prints_trimmed_output_and_returns_the_exit_code`, `start_checks_the_config_first` (Windows), `start_and_listen_run_until_interrupted` (Windows, Ctrl+Break), `start_is_not_available_on_linux_and_macos` (Linux, macOS), `a_started_program_does_not_hold_the_programs_stdout` (Windows), `windows_command_lines_split_like_go_except_doubled_quotes_inside_quotes` (Windows, approved PORTING row); `cli::tests::an_unknown_command_is_a_usage_error`, `help_prints_the_usage_on_stdout`, `command_help_is_found_anywhere_before_a_double_dash`, `usage_errors_match_go`, `commands_not_ported_parse_like_go_then_say_so` (approved PORTING row), `windows_arguments_turn_unpaired_surrogates_into_replacement_characters` (Windows), `unix_arguments_that_are_not_utf8_are_refused` (Linux, macOS; approved PORTING row); `cli::commands::tests::payloads_are_read_like_go_json_unmarshal`, `exit_codes_keep_the_low_32_bits`, `start_runs_the_daemon_until_stopped`, `start_reports_a_daemon_that_cannot_open`) |
+| `TestCLIMessagesAndExitCodes` |  | pass | `tests/cli.rs::cli_messages_and_exit_codes` (runs `orchestra-rs`; extras with Go-measured texts: `emit_payload_errors_match_go`, `a_lease_too_large_wraps_as_in_go` (x86-64), `listen_streams_events`, `run_prints_trimmed_output_and_returns_the_exit_code`, `start_checks_the_config_first` (Windows), `start_and_listen_run_until_interrupted` (Ctrl+Break on Windows, SIGINT elsewhere), `release_warns_when_the_work_tree_cannot_be_recorded`, `a_started_program_does_not_hold_the_programs_stdout` (Windows), `windows_command_lines_split_like_go_except_doubled_quotes_inside_quotes` (Windows, approved PORTING row); `cli::tests::an_unknown_command_is_a_usage_error`, `help_prints_the_usage_on_stdout`, `command_help_is_found_anywhere_before_a_double_dash`, `usage_errors_match_go`, `commands_not_ported_parse_like_go_then_say_so` (approved PORTING row), `windows_arguments_turn_unpaired_surrogates_into_replacement_characters` (Windows), `unix_arguments_that_are_not_utf8_are_refused` (Linux, macOS; approved PORTING row); `cli::commands::tests::payloads_are_read_like_go_json_unmarshal`, `exit_codes_keep_the_low_32_bits`, `start_runs_the_daemon_until_stopped`, `start_reports_a_daemon_that_cannot_open`) |
 | `TestFlagsMayFollowPositionalsAndRunPassesArgsThrough` |  | pass | `cli::args::tests::flags_may_follow_positionals_and_run_passes_args_through` (extras with Go-measured results: `defaults_apply_and_bools_start_off`, `only_an_exact_one_letter_alias_is_a_flag`, `there_is_no_abbreviation_matching`, `values_may_start_with_a_dash`, `a_double_dash_ends_the_flags`, `run_passes_everything_after_its_first_positional`, `usage_error_texts_match_go`, `ints_follow_go_atoi`, `floats_follow_go_parse_float`, `float_to_int_copies_go_on_this_processor`, `lists_are_quoted_like_python`; `cli::commands::tests::intervals_convert_like_go_and_never_panic`) |
 | `TestInitAndConfigErrors` |  | pass | `tests/cli.rs::init_and_config_errors` (extra: `init_messages_match_go`) |
 | `TestLauncherFilesQuoteTheExecutablePath` |  | pass | Not yet: `shortcut` isn't ported in PR 2F-B (pending PORTING row) |
@@ -70,9 +70,9 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestIsolatedSessionsGetSeparateWorktreesOutsideTheProject` |  | pass | `app::manager::isolated::tests::isolated_sessions_get_separate_worktrees_outside_the_project` (extras: `a_refused_isolated_session_leaves_nothing_behind`; `app::worktree::tests::create_worktree_checks_out_the_base_on_its_own_branch`, `create_worktree_refuses_like_go`, `session_repo_opens_a_worktree_git_made`, `gitdir_reads_relative_and_bare_paths`, `remove_worktree_without_force_keeps_unmerged_work`, `same_folder_compares_cleaned_paths`) |
 | `TestIsolatedSessionsRunTurnsInParallelWithoutTouchingEachOther` |  | pass | `app::manager::isolated::tests::isolated_sessions_run_turns_in_parallel_without_touching_each_other` |
 | `TestKeepClosesEverySessionOnTheLosingWorktreeAndCannotRunTwice` |  | pass | `app::manager::runs::tests::keep_closes_every_session_on_the_losing_worktree_and_cannot_run_twice` (extra: `a_failed_keep_can_be_repeated`) |
-| `TestLauncherRunUIOpensBrowserWithBootstrapURL` |  | pass | |
-| `TestLauncherRuntimeOwnsServerAndNonceNeverContainsAPIToken` |  | pass | |
-| `TestLauncherServePrintsURLAndTokenAndServesAPIOnly` | partly: `app::server::tests::serves_requests_over_http_and_stops`; printing in PR 3E | pass | |
+| `TestLauncherRunUIOpensBrowserWithBootstrapURL` |  | pass | `app::launcher::tests::run_ui_opens_browser_with_bootstrap_url` (extra: `run_ui_prints_the_address_when_no_browser_opens`); parity `TestUICommandMatches` |
+| `TestLauncherRuntimeOwnsServerAndNonceNeverContainsAPIToken` |  | pass | `app::launcher::tests::runtime_owns_server_and_nonce_never_contains_api_token` |
+| `TestLauncherServePrintsURLAndTokenAndServesAPIOnly` |  | pass | `app::launcher::tests::serve_prints_url_and_token_and_serves_api_only` (extras: `a_data_folder_in_use_is_refused`, `tests/cli.rs::serve_runs_until_interrupted`); parity `TestServeCommandMatches` |
 | `TestLauncherSocketIsRandomPortAndIPv4Loopback` | `app::server::tests::socket_is_random_port_and_ipv4_loopback`; parity `TestAppServerListensOnlyOnIPv4Loopback` | pass | |
 | `TestLiveDisconnectReplayRestartAndFollowupOverRealSockets` |  | pass | partly (PR 3B, the socket parts): `app::events::tests::disconnect_replay_and_restart`, `app::events::tests::replay_then_live_and_client_close_is_echoed`; parity `TestAppEventsReplayAndLiveMatch`, `TestAppEventsReplayCrossesPages`. Turns, players and the backend id in PR 3C |
 | `TestLiveShutdownClosesSubscribersWithTryAgainLater` |  | pass | `app::events::tests::shutdown_closes_subscribers_with_try_again_later`, `app::hub::tests::close_drops_subscribers`; parity `TestAppEventsShutdownClosesWithTryAgainLater` (PR 3B; the running turn in PR 3C) |
@@ -247,6 +247,18 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestGoodCursorQuirksAreKept` |  | pass | `daemon::tests::hardening_tests::good_cursor_quirks_are_kept` (extras: `detail_tests::cursor_file_is_read_like_go`, `cursor_offset_stays_within_the_log`) |
 | `TestSecondDaemonOnTheSameWorkspaceIsRefused` |  | pass | `daemon::tests::hardening_tests::second_daemon_on_the_same_workspace_is_refused` (CLI text and exit code: `cli::commands::tests::start_reports_a_daemon_already_running`) |
 | `TestTickDoesNotTakeTheDaemonLock` |  | pass | `daemon::tests::hardening_tests::tick_does_not_take_the_daemon_lock` |
+| `TestCompleteHandoffDoesNotPublishALaterWritersWork` |  | pass | `daemon::tests::handoff_tests::complete_handoff_does_not_publish_a_later_writers_work` |
+| `TestLaterWritersHandoffIsSkippedAsTreeChanged` |  | pass | `daemon::tests::handoff_tests::complete_handoff_does_not_publish_a_later_writers_work` |
+| `TestEditWithoutAClaimAfterACompleteHandoffIsNotPublished` |  | pass | `daemon::tests::handoff_tests::edit_without_a_claim_after_a_complete_handoff_is_not_published` |
+| `TestCommitAfterACompleteHandoffIsNotPublished` |  | pass | `daemon::tests::handoff_tests::commit_after_a_complete_handoff_is_not_published` |
+| `TestTreeChangedDuringVerificationIsNotPublished` |  | pass | `daemon::tests::handoff_tests::tree_changed_during_verification_is_not_published` |
+| `TestChangeDuringVerificationNamesTheFiles` |  | pass | `daemon::tests::handoff_tests::tree_changed_during_verification_is_not_published` |
+| `TestHandoffWithoutASnapshotIsNotPublishedInAGitWorkspace` |  | pass | `daemon::tests::handoff_tests::handoff_without_a_snapshot_is_not_published_in_a_git_workspace` |
+| `TestReleaseRecordsTheHandedOffTree` |  | pass | `daemon::tests::handoff_tests::release_records_the_handed_off_tree` |
+| `TestReleaseOutsideAGitWorkspaceRecordsNoSnapshot` |  | pass | `daemon::tests::handoff_tests::release_outside_a_git_workspace_records_no_snapshot` |
+| `TestHandoffShipsWhenTheRuntimeFolderIsNotIgnored` |  | pass | `daemon::tests::handoff_tests::handoff_ships_when_the_runtime_folder_is_not_ignored` |
+| `TestCommitHookThatAddsFilesIsUndone` |  | pass | `daemon::tests::handoff_tests::commit_hook_that_adds_files_is_undone` |
+| `TestReleaseReportsAMissingSnapshot` |  | pass | `daemon::tests::handoff_tests::release_reports_a_missing_snapshot` |
 
 ## `internal/gitsync`
 
@@ -257,6 +269,12 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestGitStepsRefuseNamesThatGitWouldReadAsOptions` |  | pass | `gitsync::tests::git_steps_refuse_names_that_git_would_read_as_options` (fake git on `PATH` in a child test process) |
 | `TestGitStepsStillRunWithNormalNames` |  | pass | `gitsync::tests::git_steps_still_run_with_normal_names` (same) |
 | `TestNameErrorTexts` |  | pass | `gitsync::tests::name_error_texts` |
+| `TestSnapshotLeavesTheIndexAsItIs` |  | pass | `gitsync::snapshot::tests::snapshot_leaves_the_index_as_it_is` |
+| `TestSnapshotBeforeTheFirstCommit` |  | pass | `gitsync::snapshot::tests::snapshot_before_the_first_commit` |
+| `TestRuntimeFolderIsLeftOutOfSnapshotAndStaging` |  | pass | `gitsync::snapshot::tests::runtime_folder_is_left_out_of_snapshot_and_staging` |
+| `TestTrackedFileInTheRuntimeFolderIsStaged` |  | pass | `gitsync::snapshot::tests::tracked_file_in_the_runtime_folder_is_staged` |
+| `TestRuntimeFolderIsLeftOutBeforeTheFirstCommit` |  | pass | `gitsync::snapshot::tests::runtime_folder_is_left_out_before_the_first_commit` |
+| `TestUndoCommitLeavesABranchThatMoved` |  | pass | `gitsync::snapshot::tests::undo_commit_leaves_a_branch_that_moved` |
 
 ## `internal/model`
 
