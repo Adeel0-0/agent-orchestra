@@ -382,7 +382,7 @@ func (d *Daemon) failPipeline() {
 }
 
 func (d *Daemon) syncFailed(step, errText string) bool {
-	d.emit(model.GitSyncFailed, map[string]any{"step": step, "error": errText})
+	d.emit(model.GitSyncFailed, map[string]any{"step": step, "error": gitsync.HideCredentials(errText)})
 	return false
 }
 
@@ -445,6 +445,13 @@ func (d *Daemon) executeGitSync(want *gitsync.Snapshot) bool {
 		}
 	}
 
+	// The one commit to publish: the handed-off HEAD, or the daemon's commit on top of it.
+	var work string
+	if want != nil {
+		work = want.Head
+	} else {
+		work = d.Git.Head()
+	}
 	if !st.IsClean && cfg.AutoCommit {
 		msg := cfg.CommitPrefix + " automated multi-agent handoff sync\n\nVerified by Agent Orchestra pipeline."
 		if !d.Git.StageAll() {
@@ -455,19 +462,29 @@ func (d *Daemon) executeGitSync(want *gitsync.Snapshot) bool {
 			return d.syncFailed("tree", d.treeChanged("the work tree changed after the handoff",
 				gitsync.Snapshot{Head: want.Head, Tree: staged}, *want))
 		}
+		// Someone else's commit of the same files is not this handoff's: with it, "nothing to
+		// commit" would leave the work out of the push.
+		if want != nil && d.Git.Head() != want.Head {
+			return d.syncFailed("tree", "HEAD moved after the handoff; nothing was published")
+		}
 		// Only the runtime folder changed: nothing to commit.
-		if want == nil || staged != d.Git.HeadTree() {
+		if want == nil || staged != d.Git.TreeOf(want.Head) {
 			if !d.Git.Commit(msg) {
 				return d.syncFailed("commit", d.Git.LastError)
 			}
+			work = d.Git.Head()
 			// A commit hook may stage more: the commit must hold exactly the handed-off tree.
-			if committed := d.Git.HeadTree(); want != nil && committed != want.Tree {
+			if committed := d.Git.TreeOf(work); want != nil && committed != want.Tree {
 				reason := d.treeChanged("the commit changed what was handed off",
 					gitsync.Snapshot{Head: want.Head, Tree: committed}, *want)
-				if !d.Git.UndoCommit(want.Head) {
+				if !d.Git.UndoCommit(work, want.Head) {
 					reason += "; undoing the commit failed: " + d.Git.LastError
 				}
 				return d.syncFailed("tree", reason)
+			}
+			// The same files on another parent: someone else committed at the same time.
+			if want != nil && !d.Git.IsOnTopOf(work, want.Head) {
+				return d.syncFailed("tree", "HEAD moved while the daemon committed; nothing was published")
 			}
 			d.emit(model.GitCommitted, map[string]any{"commit_message": msg})
 		}
@@ -478,21 +495,23 @@ func (d *Daemon) executeGitSync(want *gitsync.Snapshot) bool {
 		if !d.Git.Fetch(cfg.Remote) {
 			return d.syncFailed("fetch", d.Git.LastError)
 		}
-		if !d.Git.Rebase(cfg.Remote + "/" + cfg.MainBranch) {
+		work, ok := d.Git.RebaseCommit(work, cfg.MainBranch, cfg.Remote+"/"+cfg.MainBranch)
+		if !ok {
 			return d.syncFailed("rebase", d.Git.LastError)
 		}
 		// The steps above took time: look again before anything leaves this computer.
 		if msg := d.routeChange(); msg != "" {
 			return d.syncFailed("remote", msg)
 		}
-		if !d.Git.Push(cfg.Remote, cfg.MainBranch) {
+		// By its id, not as the branch, which someone else may have moved.
+		if !d.Git.FastForwardBranch(cfg.MainBranch, work, cfg.Remote) {
 			return d.syncFailed("push", d.Git.LastError)
 		}
 		for _, branch := range cfg.SyncBranches {
 			if msg := d.routeChange(); msg != "" {
 				return d.syncFailed("remote", msg)
 			}
-			if !d.Git.FastForwardBranch(branch, cfg.MainBranch, cfg.Remote) {
+			if !d.Git.FastForwardBranch(branch, work, cfg.Remote) {
 				return d.syncFailed("sync:"+branch, d.Git.LastError)
 			}
 		}
