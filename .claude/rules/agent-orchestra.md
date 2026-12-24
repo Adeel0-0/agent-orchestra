@@ -36,8 +36,11 @@ shipping program until the owner approves the switch. The plan is kept outside t
 repository; `CHECKPOINT.md` records its decisions and the current step.
 
 - **Go reference:** compare Rust with the Go commit named in `CHECKPOINT.md`
-  (`1cfc8b4` as of 2026-12-09). A Go bug or security fix goes into Go first, as its
-  own change, then into Rust, and the reference is updated.
+  (`1cfc8b4` as of 2026-12-09). Which program gets a fix (owner, 2026-12-24):
+  - **Security and data-loss bugs:** both, until the switch, because people use Go today.
+    Go first, as its own change, then Rust, and the reference is updated.
+  - **Other bugs:** Rust only. Add a `PORTING.md` row for the difference; it needs no
+    separate approval.
 - **Copy Go's behavior exactly**, including its quirks. Never guess what Go does:
   test it. Any difference must be listed in `PORTING.md` and approved by the owner.
 - **Crates:** each crate needs the owner's approval before it is added. Approved:

@@ -62,6 +62,7 @@ impl App {
             let mut images: Vec<Attachment> = Vec::new();
             if let Some(raw) = data.get("images").filter(|v| **v != Value::Null) {
                 // Refuse early, before decoding and writing up to 20 MB of images.
+                manager.settle(&sid);
                 if manager.busy(&sid) {
                     return Err(ApiError::Conflict(
                         "A turn is already running in this session".to_owned(),

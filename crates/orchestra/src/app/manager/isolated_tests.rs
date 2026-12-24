@@ -172,7 +172,7 @@ impl Review {
         self.manager.create_isolated_session(&self.pid, &new, base)
     }
 
-    fn player(&self, sid: &str) -> Arc<ControlledPlayer> {
+    pub(in crate::app::manager) fn player(&self, sid: &str) -> Arc<ControlledPlayer> {
         Arc::clone(lock(&self.players).get(sid).unwrap())
     }
 

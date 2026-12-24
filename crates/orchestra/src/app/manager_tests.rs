@@ -122,7 +122,7 @@ impl ControlledPlayer {
         *lock(&self.send) = Some(f);
     }
 
-    fn set_on_cleanup(&self, f: Box<dyn Fn() + Send + Sync>) {
+    pub(crate) fn set_on_cleanup(&self, f: Box<dyn Fn() + Send + Sync>) {
         *lock(&self.on_cleanup) = Some(f);
     }
 

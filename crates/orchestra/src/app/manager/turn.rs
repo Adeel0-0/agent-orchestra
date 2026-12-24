@@ -212,6 +212,9 @@ impl Manager {
                     "idle"
                 }
                 .to_owned();
+                if let Some(turn) = self.state().turns.get(sid) {
+                    turn.announced.cancel();
+                }
             }
             _ => {}
         }
@@ -296,6 +299,7 @@ fn finish(
         } else {
             "error"
         };
+        t.announced.cancel();
         m.publish_quiet(
             sid,
             &event(
