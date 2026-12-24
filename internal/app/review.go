@@ -469,22 +469,24 @@ func (m *Manager) OpenPR(sid string, title, body, confirm any) (map[string]any, 
 	if n, err := aheadCount(pgit, target, repo.branch); err != nil || n == 0 {
 		return nil, conflictErr("Nothing to propose: the session branch has no new commits")
 	}
-	check := func() error {
+	check := func() (gitsync.Pin, error) {
 		route, err := projectRoute(project, remote)
 		if err != nil {
-			return conflictErr("Could not read where the project pushes: " + err.Error())
+			return gitsync.Pin{}, conflictErr("Could not read where the project pushes: " + err.Error())
 		}
-		return m.checkRoute(session.ProjectID, route, confirm)
+		return route.Pin(), m.checkRoute(session.ProjectID, route, confirm)
 	}
-	if err := check(); err != nil {
+	pin, err := check()
+	if err != nil {
 		return nil, err
 	}
 	ref := "refs/heads/" + repo.branch
-	if _, err := pgit(gitWriteTimeout, "push", "--end-of-options", remote, ref+":"+ref); err != nil {
+	// To the address that was checked, even if it changes now.
+	if _, err := gitRunEnv(project, gitWriteTimeout, pin.Env, "push", "--end-of-options", pin.Remote, ref+":"+ref); err != nil {
 		return nil, conflictErr("Push failed: " + err.Error())
 	}
 	// That took time, and gh reads the settings again.
-	if err := check(); err != nil {
+	if _, err := check(); err != nil {
 		return nil, err
 	}
 	out, err := m.prCommand(project, "pr", "create", "--head", repo.branch, "--base", target, "--title", prTitle, "--body", prBody)

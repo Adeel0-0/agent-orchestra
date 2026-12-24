@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -602,5 +603,33 @@ func TestAPlainSessionIsNotWatched(t *testing.T) {
 	f.turn(s.ID, func(git func(...string)) { git("config", "user.email", "bot@example.invalid") })
 	if got := f.warnings(s.ID); len(got) != 0 {
 		t.Errorf("a session in the project folder was reported: %v", got)
+	}
+}
+
+// Git reads the settings again when it pushes, so a change made after the check must not
+// redirect the push. The made-up git makes that change just before the real one pushes.
+func TestAnAddressChangedAfterTheCheckGetsNoPush(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the made-up git is a shell script")
+	}
+	f := newReviewFixture(t)
+	mine, other := f.bare("mine.git"), f.bare("other.git")
+	gitT(t, f.project, "remote", "add", "origin", mine)
+	s := f.readyForPR()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = push ]; then '" + real + "' -C '" + f.project +
+		"' remote set-url origin '" + other + "'; fi\ndone\nexec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// The change is noticed before gh runs.
+	f.asks(s.ID, nil, "pushes to "+other+" instead of "+mine, other)
+	if refs := gitT(t, mine, "for-each-ref"); refs == "" {
+		t.Error("the checked address received nothing")
 	}
 }

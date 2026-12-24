@@ -309,19 +309,19 @@ func (e *Engine) plainNames(names ...[2]string) bool {
 }
 
 // Fetch runs `git fetch <remote> --prune`.
-func (e *Engine) Fetch(remote string) bool {
-	if !e.plainNames([2]string{"remote", remote}) {
+func (e *Engine) Fetch(remote Pin) bool {
+	if !e.plainNames([2]string{"remote", remote.Remote}) {
 		return false
 	}
-	return e.git("fetch", remote, "--prune")
+	return e.gitEnv(remote.Env, "fetch", remote.Remote, "--prune")
 }
 
 // FastForwardBranch moves remote target up to source, a commit or a local branch, with
 // `git push <remote> <source>:refs/heads/<target>`. The remote refuses anything
 // but a fast-forward, and nothing is checked out under the agents.
-func (e *Engine) FastForwardBranch(target, source, remote string) bool {
-	if !e.plainNames([2]string{"remote", remote}, [2]string{"branch", source}, [2]string{"branch", target}) {
+func (e *Engine) FastForwardBranch(target, source string, remote Pin) bool {
+	if !e.plainNames([2]string{"remote", remote.Remote}, [2]string{"branch", source}, [2]string{"branch", target}) {
 		return false
 	}
-	return e.git("push", remote, source+":refs/heads/"+target)
+	return e.gitEnv(remote.Env, "push", remote.Remote, source+":refs/heads/"+target)
 }

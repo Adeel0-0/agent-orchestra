@@ -386,25 +386,33 @@ func (d *Daemon) syncFailed(step, errText string) bool {
 	return false
 }
 
+// lookAtRemote remembers where the configured remote is, to notice a change later.
+func (d *Daemon) lookAtRemote() {
+	route, _ := d.Git.Route(d.Config.Git.Remote) // empty if there is no such remote
+	d.route = &route
+}
+
 // routeChange says how the way to the remote differs from when the daemon started, "" if
-// it does not. Any agent can change it, even from an isolated session, because worktrees
+// it does not. The remote it returns is the one it looked at: a push or fetch with it goes
+// there even if the settings change in between. Any agent can change it, even from an isolated session, because worktrees
 // share the project's Git settings; restarting the daemon accepts the change.
-func (d *Daemon) routeChange() string {
-	if d.route == nil {
-		return ""
-	}
+func (d *Daemon) routeChange() (gitsync.Pin, string) {
 	name := d.Config.Git.Remote
+	remote := gitsync.Pin{Remote: name}
+	if d.route == nil {
+		return remote, ""
+	}
 	now, err := d.Git.Route(name)
 	if missing := errors.Is(err, gitsync.ErrNoRemote); missing && d.route.Push == "" {
-		return "" // there still is no remote, and fetching will say so
+		return remote, "" // there still is no remote, and fetching will say so
 	} else if err != nil && !missing {
-		return fmt.Sprintf("could not read where remote '%s' points: %v", name, err)
+		return remote, fmt.Sprintf("could not read where remote '%s' points: %v", name, err)
 	}
 	change := now.Changes(*d.route)
 	if change == "" {
-		return ""
+		return now.Pin(), ""
 	}
-	return fmt.Sprintf("since the daemon started, remote '%s' has changed: it now %s; check it, then restart the daemon to accept it", name, change)
+	return remote, fmt.Sprintf("since the daemon started, remote '%s' has changed: it now %s; check it, then restart the daemon to accept it", name, change)
 }
 
 // executeGitSync stops at the first failing step and emits GIT_SYNC_FAILED naming it.
@@ -427,8 +435,10 @@ func (d *Daemon) executeGitSync(want *gitsync.Snapshot) bool {
 	if st.Branch != cfg.MainBranch {
 		return d.syncFailed("branch", fmt.Sprintf("checked out '%s', expected '%s'", st.Branch, cfg.MainBranch))
 	}
+	var remote gitsync.Pin
 	if cfg.AutoPush {
-		if msg := d.routeChange(); msg != "" {
+		var msg string
+		if remote, msg = d.routeChange(); msg != "" {
 			return d.syncFailed("remote", msg)
 		}
 	}
@@ -492,26 +502,37 @@ func (d *Daemon) executeGitSync(want *gitsync.Snapshot) bool {
 
 	// Everything below publishes the commit, so it only runs when pushing.
 	if cfg.AutoPush {
-		if !d.Git.Fetch(cfg.Remote) {
+		if !d.Git.Fetch(remote) {
 			return d.syncFailed("fetch", d.Git.LastError)
 		}
-		work, ok := d.Git.RebaseCommit(work, cfg.MainBranch, cfg.Remote+"/"+cfg.MainBranch)
+		// Someone who changed the address may have fetched from it too: don't put main on
+		// top of that. The commit is read first, so a change after this look comes too late.
+		upstream := cfg.Remote + "/" + cfg.MainBranch
+		if commit := d.Git.CommitOf(upstream); commit != "" {
+			upstream = commit
+		}
+		if _, msg := d.routeChange(); msg != "" {
+			return d.syncFailed("remote", msg)
+		}
+		work, ok := d.Git.RebaseCommit(work, cfg.MainBranch, upstream)
 		if !ok {
 			return d.syncFailed("rebase", d.Git.LastError)
 		}
 		// The steps above took time: look again before anything leaves this computer.
-		if msg := d.routeChange(); msg != "" {
+		remote, msg := d.routeChange()
+		if msg != "" {
 			return d.syncFailed("remote", msg)
 		}
 		// By its id, not as the branch, which someone else may have moved.
-		if !d.Git.FastForwardBranch(cfg.MainBranch, work, cfg.Remote) {
+		if !d.Git.FastForwardBranch(cfg.MainBranch, work, remote) {
 			return d.syncFailed("push", d.Git.LastError)
 		}
 		for _, branch := range cfg.SyncBranches {
-			if msg := d.routeChange(); msg != "" {
+			remote, msg := d.routeChange()
+			if msg != "" {
 				return d.syncFailed("remote", msg)
 			}
-			if !d.Git.FastForwardBranch(branch, work, cfg.Remote) {
+			if !d.Git.FastForwardBranch(branch, work, remote) {
 				return d.syncFailed("sync:"+branch, d.Git.LastError)
 			}
 		}
@@ -627,8 +648,7 @@ func (d *Daemon) Start(ctx context.Context, interval time.Duration) error {
 	}
 	defer lockFile.Close() // closing the file releases the lock; the file stays
 	if d.Config.Git.AutoPush {
-		route, _ := d.Git.Route(d.Config.Git.Remote) // empty if there is no such remote
-		d.route = &route
+		d.lookAtRemote()
 	}
 	// Another daemon may have moved the cursor since New read it.
 	d.cursor = d.loadCursor()

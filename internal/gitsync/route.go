@@ -26,6 +26,8 @@ type Route struct {
 	// Settings are the other settings that can send a push elsewhere (see steers), by
 	// name. Values can hold credentials, so only a hash of them is kept.
 	Settings map[string]string `json:"settings,omitempty"`
+
+	pin *Pin // how to use exactly this route, see Pin; never stored
 }
 
 // ErrNoRemote is ReadRoute's error when git knows no such remote.
@@ -58,7 +60,8 @@ func ReadRoute(git func(args ...string) (string, error), remote string) (Route, 
 			values[CleanName(name)] += fields[i+1] + "\x00"
 		}
 	}
-	r := Route{Fetch: cleanAddresses(fetch), Push: cleanAddresses(push), Settings: map[string]string{}}
+	r := Route{Fetch: cleanAddresses(fetch), Push: cleanAddresses(push), Settings: map[string]string{},
+		pin: newPin(remote, fetch, push, list)}
 	for name, all := range values {
 		r.Settings[name] = shortHash(all)
 	}
@@ -240,11 +243,11 @@ func CleanName(name string) string {
 }
 
 func cleanAddresses(out string) string {
-	lines := strings.Split(strings.TrimRight(strings.ReplaceAll(out, "\r\n", "\n"), "\n"), "\n")
-	for i, line := range lines {
-		lines[i] = CleanAddress(line)
+	all := lines(out)
+	for i, line := range all {
+		all[i] = CleanAddress(line)
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(all, "\n")
 }
 
 // CleanAddress makes an address fit to store, compare and show, without credentials.

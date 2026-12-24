@@ -1394,3 +1394,12 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Not run:** Windows and macOS (CI), and the key tests.
 - **Owner decisions pending:** two new PORTING rows (texts about the record, our own SHA-256), the 3E log-line row, and the six older ones.
 - **Next:** the two shared review points (Go, then Rust); then `doctor`, `models`, `chat`, `openrouter-key`, `shortcut` in Rust.
+
+## 2026-12-24 Claude: a push goes to the address that was checked (Go first)
+
+- **Status / writer:** Go change done, committed and pushed, not reviewed, no PR yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, restarted from `origin/main` `cd64440` (#64 merged, its CI green).
+- **Why:** the two medium points of the security review of #64, shared by Go and Rust. Git reads the settings again for every command, so a remote changed between the check and the push redirected it; and the daemon could rebase main onto commits fetched from a changed address.
+- **Fix:** `internal/gitsync/pin.go`. `ReadRoute` also describes the remote it read under a one-time name, in the environment of one git command (`GIT_CONFIG_COUNT`, Git 2.31, which the app already needs for `--path-format`). The addresses are one-time words rewritten by our own `insteadOf` rule, because git rewrites an address only once: a plain address could still be redirected by a rule for the whole address (tried). The daemon's fetch and pushes and the app's push use it. The daemon also looks at the address again between the fetch and the rebase, after reading which commit to rebase onto.
+- **Not covered:** a setting that is not of the remote (such as a new `core.sshCommand`), added in that moment and taken back before the next look. `gh` still reads the settings itself, right after the second look.
+- **Checks:** `pin_test.go`, four new daemon tests and one app test, with a made-up git that changes the remote just before the real one pushes or fetches (not on Windows); 7 deliberately broken builds caught.
+- **Next:** security review and PR (ask the owner), then the same in Rust; then `doctor`, `models`, `chat`, `openrouter-key`, `shortcut`.

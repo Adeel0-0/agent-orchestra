@@ -72,6 +72,11 @@ func projectGit(project string) gitFn {
 // fsmonitor hooks and pagers and never prompts; it also disables hooks, and keeps
 // stderr so failures can be explained. Output is capped at gitOutputLimit.
 func gitRun(cwd string, timeout time.Duration, args ...string) (string, error) {
+	return gitRunEnv(cwd, timeout, nil, args...)
+}
+
+// gitRunEnv is gitRun with extra environment variables.
+func gitRunEnv(cwd string, timeout time.Duration, env map[string]string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	argv := append([]string{"-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"}, noHooks...)
@@ -82,6 +87,9 @@ func gitRun(cwd string, timeout time.Duration, args ...string) (string, error) {
 	}
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true")
+	for name, value := range env {
+		cmd.Env = append(cmd.Env, name+"="+value)
+	}
 	stdout := &capWriter{limit: gitOutputLimit, full: func() {}}
 	stderr := &capWriter{limit: 64 * 1024, full: func() {}}
 	cmd.Stdout, cmd.Stderr = stdout, stderr

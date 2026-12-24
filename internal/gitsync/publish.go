@@ -11,6 +11,11 @@ import (
 // Head is the commit at HEAD, "" before the first commit or if git fails.
 func (e *Engine) Head() string { return e.output("rev-parse", "--verify", "-q", "HEAD") }
 
+// CommitOf is the commit that name stands for now, "" if there is none.
+func (e *Engine) CommitOf(name string) string {
+	return e.output("rev-parse", "--verify", "-q", name+"^{commit}")
+}
+
 // TreeOf is commit's tree, "" if git fails.
 func (e *Engine) TreeOf(commit string) string {
 	return e.output("rev-parse", "--verify", "-q", commit+"^{tree}")
@@ -39,7 +44,7 @@ func (e *Engine) RebaseCommit(commit, branch, upstream string) (string, bool) {
 	if !e.run("diff-index", "--quiet", "--ignore-submodules", "HEAD", "--").Success {
 		return "", e.fail("cannot rebase: there are uncommitted changes")
 	}
-	onto := e.output("rev-parse", "--verify", "-q", upstream+"^{commit}")
+	onto := e.CommitOf(upstream)
 	if onto == "" {
 		return "", e.fail("invalid upstream '" + upstream + "'")
 	}
