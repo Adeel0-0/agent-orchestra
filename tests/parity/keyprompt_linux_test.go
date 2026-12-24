@@ -3,7 +3,6 @@ package parity
 import (
 	"bytes"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -176,7 +175,21 @@ func TestKeyCommandEndsWhileTheKeyringHangs(t *testing.T) {
 			}
 		}()
 		user, terminal := openTerminal(t)
-		go io.Copy(io.Discard, user)
+		shown := make(chan struct{})
+		go func() {
+			var seen []byte
+			buf := make([]byte, 1024)
+			for told := false; ; {
+				n, err := user.Read(buf)
+				if seen = append(seen, buf[:n]...); !told && bytes.Contains(seen, []byte("(hidden): ")) {
+					close(shown)
+					told = true
+				}
+				if err != nil {
+					return
+				}
+			}
+		}()
 		cmd := exec.Command(path, "openrouter-key")
 		cmd.Dir, cmd.Env = root, append(shutOut(root, root), "DBUS_SESSION_BUS_ADDRESS=unix:path="+bus.Addr().String())
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, terminal, terminal
@@ -185,6 +198,11 @@ func TestKeyCommandEndsWhileTheKeyringHangs(t *testing.T) {
 			t.Fatal(err)
 		}
 		timer := time.AfterFunc(stepTimeout, func() { cmd.Process.Kill() })
+		select {
+		case <-shown: // what is typed before the prompt is dropped
+		case <-time.After(stepTimeout):
+			t.Errorf("%s showed no prompt", path)
+		}
 		user.WriteString("sk-or-v1-made-up\n")
 		select {
 		case conn := <-asked:

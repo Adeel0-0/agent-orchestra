@@ -6,5 +6,5 @@ import "golang.org/x/sys/unix"
 
 const (
 	ioctlGetTermios = unix.TCGETS
-	ioctlSetTermios = unix.TCSETS
+	ioctlSetTermios = unix.TCSETSF // also drops what was typed and not read
 )

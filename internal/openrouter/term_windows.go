@@ -6,28 +6,63 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"unicode/utf16"
 
 	"golang.org/x/sys/windows"
 )
 
+var flushConsoleInput = windows.NewLazySystemDLL("kernel32.dll").NewProc("FlushConsoleInputBuffer")
+
+// dropTyped drops what was typed and not read. If that fails, nothing else can be done.
+func dropTyped(h windows.Handle) { flushConsoleInput.Call(uintptr(h)) }
+
 // readHiddenLine reads a console line one character at a time with echo, line
 // editing and Ctrl+C processing off, like Python's getpass on Windows: Enter
-// ends, Backspace deletes, Ctrl+C cancels. A redirected stdin (pipe, file, or a
-// mintty pty) is refused rather than read with echo.
+// ends, Backspace deletes, Ctrl+C cancels, and so does Ctrl+Break. A redirected stdin
+// (pipe, file, or a mintty pty) is refused rather than read with echo.
+//
+// What was typed before the prompt was visible, so it is dropped. So is what follows the
+// line, such as the rest of a pasted text: the shell would run it.
 func readHiddenLine(stdin *os.File, out io.Writer) (string, error) {
 	h := windows.Handle(stdin.Fd())
 	var mode uint32
 	if err := windows.GetConsoleMode(h, &mode); err != nil {
 		return "", ErrNotInteractive
 	}
+	// Ctrl+Break is not a character: without this it would end the program at once and
+	// leave the console without echo.
+	breaks := make(chan os.Signal, 1)
+	signal.Notify(breaks, os.Interrupt)
+	defer signal.Stop(breaks)
 	raw := mode &^ (windows.ENABLE_ECHO_INPUT | windows.ENABLE_LINE_INPUT | windows.ENABLE_PROCESSED_INPUT)
 	if err := windows.SetConsoleMode(h, raw); err != nil {
 		return "", ErrNotInteractive
 	}
 	defer windows.SetConsoleMode(h, mode)
+	dropTyped(h)
+	defer dropTyped(h)
 	fmt.Fprint(out, keyPrompt)
 	defer fmt.Fprint(out, "\r\n")
+
+	type result struct {
+		line string
+		err  error
+	}
+	lines := make(chan result, 1)
+	go func() {
+		line, err := readConsoleLine(h)
+		lines <- result{line, err}
+	}()
+	select {
+	case r := <-lines:
+		return r.line, r.err
+	case <-breaks:
+		return "", ErrCancelled
+	}
+}
+
+func readConsoleLine(h windows.Handle) (string, error) {
 	var units []uint16
 	for {
 		var buf [1]uint16
