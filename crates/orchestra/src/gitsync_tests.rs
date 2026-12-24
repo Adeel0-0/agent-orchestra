@@ -89,7 +89,8 @@ fn status_against_a_real_repository() {
         "modified file: {st:?}"
     );
     assert!(
-        !e.fast_forward_branch("main", "main", "nowhere") && !e.last_error.is_empty(),
+        !e.fast_forward_branch("main", "main", "nowhere", &Route::default())
+            && !e.last_error.is_empty(),
         "failed push must record its error"
     );
     let plain = TempDir::new();
@@ -106,7 +107,7 @@ fn failed_steps_record_their_error_and_errors_are_cut() {
     let repo = TempDir::new();
     git(&repo.0, &["init", "-q", "-b", "main"]);
     let mut e = Engine::new(repo.text());
-    assert!(!e.fast_forward_branch("main", "main", "nowhere"));
+    assert!(!e.fast_forward_branch("main", "main", "nowhere", &Route::default()));
     assert!(!e.last_error.is_empty());
     assert_eq!(
         last_chars(&"é".repeat(2500)).chars().count(),
@@ -168,9 +169,9 @@ fn git_steps_refuse_names_that_git_would_read_as_options() {
     };
     let steps: [(&str, Step); 15] = [
         (r#"Fetch("--upload-pack=...")"#, |e| {
-            e.fetch("--upload-pack=mk")
+            e.fetch(&Pin::by_name("--upload-pack=mk"))
         }),
-        (r#"Fetch("-x")"#, |e| e.fetch("-x")),
+        (r#"Fetch("-x")"#, |e| e.fetch(&Pin::by_name("-x"))),
         (r#"RebaseCommit(upstream "-xmk")"#, |e| {
             e.rebase_commit("c", "main", "-xmk").is_some()
         }),
@@ -178,35 +179,35 @@ fn git_steps_refuse_names_that_git_would_read_as_options() {
             e.rebase_commit("c", "main", "--exec=mk").is_some()
         }),
         (r#"FastForwardBranch(remote "-")"#, |e| {
-            e.fast_forward_branch("dev", "main", "--receive-pack=mk")
+            e.fast_forward_branch("dev", "main", "--receive-pack=mk", &Route::default())
         }),
         (r#"FastForwardBranch(source "-")"#, |e| {
-            e.fast_forward_branch("dev", "--force", "origin")
+            e.fast_forward_branch("dev", "--force", "origin", &Route::default())
         }),
         (r#"FastForwardBranch(target "-")"#, |e| {
-            e.fast_forward_branch("-x", "main", "origin")
+            e.fast_forward_branch("-x", "main", "origin", &Route::default())
         }),
         (r#"FastForwardBranch(target "+")"#, |e| {
-            e.fast_forward_branch("+main", "main", "origin")
+            e.fast_forward_branch("+main", "main", "origin", &Route::default())
         }),
         (r#"FastForwardBranch(target ":")"#, |e| {
-            e.fast_forward_branch(":main", "main", "origin")
+            e.fast_forward_branch(":main", "main", "origin", &Route::default())
         }),
         (r#"FastForwardBranch(remote "")"#, |e| {
-            e.fast_forward_branch("dev", "main", "")
+            e.fast_forward_branch("dev", "main", "", &Route::default())
         }),
-        (r#"Fetch("")"#, |e| e.fetch("")),
+        (r#"Fetch("")"#, |e| e.fetch(&Pin::by_name(""))),
         (r#"RebaseCommit(branch "+x")"#, |e| {
             e.rebase_commit("c", "+x", "origin/main").is_some()
         }),
         (r#"FastForwardBranch(source "+")"#, |e| {
-            e.fast_forward_branch("dev", "+main", "origin")
+            e.fast_forward_branch("dev", "+main", "origin", &Route::default())
         }),
         (r#"FastForwardBranch(source "")"#, |e| {
-            e.fast_forward_branch("dev", "", "origin")
+            e.fast_forward_branch("dev", "", "origin", &Route::default())
         }),
         (r#"FastForwardBranch(source ":")"#, |e| {
-            e.fast_forward_branch("dev", ":x", "origin")
+            e.fast_forward_branch("dev", ":x", "origin", &Route::default())
         }),
     ];
     for (name, step) in steps {
@@ -256,9 +257,9 @@ fn git_steps_still_run_with_normal_names() {
     let root = TempDir::new();
     let mut e = Engine::new(root.text());
     assert!(
-        e.fetch("origin")
-            && e.fast_forward_branch("dev", "main", "origin")
-            && e.fast_forward_branch("feature/x-1", "0a1b2c", "my-remote"),
+        e.fetch(&Pin::by_name("origin"))
+            && e.fast_forward_branch("dev", "main", "origin", &Route::default())
+            && e.fast_forward_branch("feature/x-1", "0a1b2c", "my-remote", &Route::default()),
         "a normal name was refused: {:?}",
         e.last_error
     );

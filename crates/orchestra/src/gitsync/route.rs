@@ -9,6 +9,7 @@ use std::fmt;
 
 use super::Engine;
 use super::address::{clean_addresses, clean_name, hide_credentials, list, places, short_hash};
+use super::pin::{Pin, lines};
 
 /// The route to a remote (Go: `Route`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,6 +25,27 @@ pub struct Route {
     /// The other settings that can send a push elsewhere (see [`steers`]), by name. Values
     /// can hold credentials, so only a hash of them is kept.
     pub settings: BTreeMap<String, String>,
+    /// How to use exactly this route; never stored or shown.
+    pub checked: Checked,
+}
+
+/// What git needs to go exactly the way that was read. The addresses are as git has them, so
+/// they can hold passwords.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Checked {
+    /// For a fetch, see [`Route::fetch_from`].
+    pub(super) pin: Option<Pin>,
+    /// The push addresses, see [`PushGuard`](super::pushguard::PushGuard); none for a route
+    /// that wasn't read from a repository.
+    pub(super) push_to: Vec<String>,
+    /// `remote.<name>.receivepack`, "" if it is not set.
+    pub(super) receive_pack: String,
+}
+
+impl fmt::Debug for Checked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Checked(..)")
+    }
 }
 
 /// Why a route couldn't be read.
@@ -69,8 +91,13 @@ pub fn read_route(
         .map_err(RouteError::Failed)?;
     let config = git(&["config", "--list", "-z", "--show-scope"]).map_err(RouteError::Failed)?;
     let mut values = BTreeMap::<String, String>::new();
+    let program = format!("remote.{remote}.receivepack\n");
+    let mut receive_pack = String::new();
     let mut fields = config.split('\0'); // scope, setting, scope, setting, ...
     while let (Some(scope), Some(setting)) = (fields.next(), fields.next()) {
+        if let Some(value) = setting.strip_prefix(&program) {
+            value.clone_into(&mut receive_pack); // the last one counts
+        }
         // The system's settings are not an agent's to change, and "command" is what
         // Orchestra passes with -c.
         if scope == "system" || scope == "command" {
@@ -92,6 +119,11 @@ pub fn read_route(
             .into_iter()
             .map(|(name, all)| (name, short_hash(&all)))
             .collect(),
+        checked: Checked {
+            pin: Pin::new(remote, &fetch, &config),
+            push_to: lines(&push),
+            receive_pack,
+        },
     })
 }
 

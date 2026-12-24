@@ -19,6 +19,7 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+pub(crate) use command::exit_text;
 pub use command::{Command, Options};
 pub use run::{DEFAULT_TIMEOUT, RunResult, Runner, extract_json};
 pub use stream::{Process, StartStreamError, StreamError, StreamOptions, start_stream};

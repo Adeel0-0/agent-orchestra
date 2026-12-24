@@ -617,6 +617,7 @@ fn the_record_is_written_and_read_as_in_go() {
         push: "A\nB".to_owned(),
         pull_requests: "U".to_owned(),
         settings: settings.map(|(k, v)| (k.to_owned(), v.to_owned())).into(),
+        ..Route::default()
     };
     let routes = Routes::from([("p1".to_owned(), full), ("p2".to_owned(), Route::default())]);
     let want = r#"{
@@ -783,4 +784,34 @@ fn a_plain_session_is_not_watched() {
         git(&project, &["config", "user.email", "bot@example.invalid"]);
     });
     assert!(f.warnings(&s).is_empty(), "{:?}", f.warnings(&s));
+}
+
+/// Go: `TestAnAddressChangedAfterTheCheckGetsNoPush`. Git reads the settings again when it
+/// pushes, so a change made after the check must not redirect the push.
+#[cfg(unix)]
+#[test]
+fn an_address_changed_after_the_check_gets_no_push() {
+    let dir = crate::app::test_dir::TestDir::new("racing-git");
+    let Some(race) = crate::test_child::racing_git(
+        "app::manager::gitsettings::tests::an_address_changed_after_the_check_gets_no_push",
+        dir.path(),
+    ) else {
+        return;
+    };
+    let Some(f) = Review::new("an_address_changed_after_the_check") else {
+        return;
+    };
+    let (mine, other) = (f.bare("mine.git"), f.bare("other.git"));
+    let (m, o) = (address(&mine), address(&other));
+    f.add_origin(m);
+    let s = f.ready_for_pr();
+    let repo = f.project.display();
+    race.before(
+        "push",
+        &format!("git -C '{repo}' remote set-url origin '{o}'"),
+    );
+    // Git refuses the push, and the user gets the question about the change.
+    let about = format!("pushes to {o} instead of {m}");
+    f.asks(&s.id, &NO, &about, &[&mine, &other]);
+    race.assert_raced();
 }

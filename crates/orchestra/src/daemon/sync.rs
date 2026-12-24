@@ -47,8 +47,12 @@ impl Daemon {
             );
             return self.sync_failed("branch", &msg);
         }
-        if cfg.auto_push && self.route_changed() {
-            return false;
+        let mut route = Route::default();
+        if cfg.auto_push {
+            match self.same_route() {
+                Some(now) => route = now,
+                None => return false,
+            }
         }
 
         // Verification ran without the agents' lock, and must not change what would be
@@ -75,7 +79,7 @@ impl Daemon {
         }
 
         // Everything below publishes the commit, so it only runs when pushing.
-        if cfg.auto_push && !self.publish(&cfg, &work) {
+        if cfg.auto_push && !self.publish(&cfg, &work, &route) {
             return false;
         }
 
@@ -101,66 +105,100 @@ impl Daemon {
     /// Brings the remote's main branch and the sync branches up to `work`, rebased onto the
     /// remote's commits (Go: the pushing half of `executeGitSync`). `false` once a failure
     /// was emitted.
-    fn publish(&mut self, cfg: &GitSync, work: &str) -> bool {
-        if !self.git.fetch(&cfg.remote) {
+    fn publish(&mut self, cfg: &GitSync, work: &str, route: &Route) -> bool {
+        if !self.git.fetch(&route.fetch_from(&cfg.remote)) {
             return self.sync_failed("fetch", &self.git.last_error);
         }
-        let upstream = format!("{}/{}", cfg.remote, cfg.main_branch);
+        // Someone who changed the address may have fetched from it too: don't put main on
+        // top of that. The commit is read first, so a change after this look comes too late.
+        let name = format!("{}/{}", cfg.remote, cfg.main_branch);
+        let upstream = self.git.commit_of(&name);
+        let Some(route) = self.same_route() else {
+            return false;
+        };
+        if self.route.is_some() && route.push.is_empty() {
+            // There was no remote to look at, and yet the fetch found one.
+            let msg = format!("remote '{}' came and went during the sync", cfg.remote);
+            return self.sync_failed("remote", &msg);
+        }
+        if upstream.is_empty() {
+            return self.sync_failed("rebase", &format!("invalid upstream '{name}'"));
+        }
         let Some(work) = self.git.rebase_commit(work, &cfg.main_branch, &upstream) else {
             return self.sync_failed("rebase", &self.git.last_error);
         };
         // The steps above took time: look again before anything leaves this computer.
-        if self.route_changed() {
+        let Some(route) = self.same_route() else {
             return false;
-        }
+        };
         // By its id, not as the branch, which someone else may have moved.
         if !self
             .git
-            .fast_forward_branch(&cfg.main_branch, &work, &cfg.remote)
+            .fast_forward_branch(&cfg.main_branch, &work, &cfg.remote, &route)
         {
-            return self.sync_failed("push", &self.git.last_error);
+            return self.push_failed("push");
         }
         for branch in &cfg.sync_branches {
-            if self.route_changed() {
+            let Some(route) = self.same_route() else {
                 return false;
-            }
-            if !self.git.fast_forward_branch(branch, &work, &cfg.remote) {
-                return self.sync_failed(&format!("sync:{branch}"), &self.git.last_error);
+            };
+            if !self
+                .git
+                .fast_forward_branch(branch, &work, &cfg.remote, &route)
+            {
+                return self.push_failed(&format!("sync:{branch}"));
             }
         }
         true
     }
 
-    /// Whether the way to the remote changed since the daemon started, which is then emitted
-    /// as a failure of step `remote`.
-    fn route_changed(&self) -> bool {
-        let change = self.route_change();
-        !change.is_empty() && !self.sync_failed("remote", &change)
+    /// Reports a failed push at `step`, or at `remote` if git refused it because the way to
+    /// the remote had changed (Go: `pushFailed`).
+    fn push_failed(&self, step: &str) -> bool {
+        self.same_route().is_some() && self.sync_failed(step, &self.git.last_error)
     }
 
-    /// How the way to the remote differs from when the daemon started, "" if it does not (Go:
-    /// `routeChange`). Any agent can change it, even from an isolated session, because
-    /// worktrees share the project's Git settings; restarting the daemon accepts the change.
-    fn route_change(&self) -> String {
+    /// The way to the remote if it is the one from when the daemon started. Otherwise emits
+    /// the change as a failure of step `remote`.
+    fn same_route(&self) -> Option<Route> {
+        match self.route_change() {
+            Ok(route) => Some(route),
+            Err(change) => {
+                self.sync_failed("remote", &change);
+                None
+            }
+        }
+    }
+
+    /// Looks at the way to the remote, or says how it differs from when the daemon started
+    /// (Go: `routeChange`). A push or fetch with the returned route goes nowhere else, even if
+    /// the settings change in between. Any agent can change it, even from an isolated session,
+    /// because worktrees share the project's Git settings; restarting the daemon accepts the
+    /// change.
+    fn route_change(&self) -> Result<Route, String> {
         let Some(before) = &self.route else {
-            return String::new();
+            return Ok(Route::default());
         };
         let name = &self.config.git.remote;
         let now = match self.git.route(name) {
             Ok(now) => now,
             // There still is no remote, and fetching will say so.
-            Err(RouteError::NoRemote(_)) if before.push.is_empty() => return String::new(),
+            Err(RouteError::NoRemote(_)) if before.push.is_empty() => return Ok(Route::default()),
             Err(RouteError::NoRemote(_)) => Route::default(),
-            Err(err) => return format!("could not read where remote '{name}' points: {err}"),
+            Err(err) => {
+                return Err(format!(
+                    "could not read where remote '{name}' points: {err}"
+                ));
+            }
         };
         let change = now.changes(before);
         if change.is_empty() {
-            return change;
+            return Ok(now);
         }
-        format!(
+        Err(format!(
             "since the daemon started, remote '{name}' has changed: it now {change}; check it, \
              then restart the daemon to accept it"
-        )
+        ))
     }
 
     /// Stages everything and commits it if it is exactly the work handed off (Go: the

@@ -156,7 +156,7 @@ impl Manager {
 
     /// Allows a push if nothing about the way there changed since the route was recorded, or
     /// if the user agreed to exactly this change ([`ApiError::Confirm`]), which is then
-    /// recorded (Go: `checkRoute`, after the check in `OpenPR`).
+    /// recorded (Go: `checkRoute`, after the check in `OpenPR`). Returns the route it looked at.
     ///
     /// # Errors
     ///
@@ -167,7 +167,7 @@ impl Manager {
         project: &str,
         remote: &str,
         agreed: &Value,
-    ) -> Result<(), ApiError> {
+    ) -> Result<Route, ApiError> {
         let route = project_route(project, remote).map_err(|err| {
             ApiError::Conflict(format!("Could not read where the project pushes: {err}"))
         })?;
@@ -181,13 +181,13 @@ impl Manager {
         let before = routes.get(pid).cloned().unwrap_or_default();
         let changes = route.changes(&before);
         if changes.is_empty() {
-            return Ok(());
+            return Ok(route);
         }
         let confirm = route.key(&before);
         if matches!(agreed, Value::String(agreed) if *agreed == confirm) {
-            routes.insert(pid.to_owned(), route);
+            routes.insert(pid.to_owned(), route.clone());
             self.save_routes(&routes);
-            return Ok(());
+            return Ok(route);
         }
         let msg = if before.push.is_empty() {
             let place = places(&route.push);

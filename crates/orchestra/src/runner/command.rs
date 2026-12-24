@@ -1,7 +1,7 @@
 //! What to run, and how Go's `exec.Command` and `Cmd.Start` turn it into a process.
 
 use std::collections::BTreeMap;
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use orchestra_platform::find;
@@ -247,4 +247,27 @@ fn path_exts() -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// Go's `ExitError.Error`.
+pub(crate) fn exit_text(status: ExitStatus) -> String {
+    if let Some(code) = status.code() {
+        return format!("exit status {code}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            let name = match signal {
+                2 => "interrupt".to_owned(),
+                6 => "aborted".to_owned(),
+                9 => "killed".to_owned(),
+                11 => "segmentation fault".to_owned(),
+                15 => "terminated".to_owned(),
+                n => format!("signal {n}"),
+            };
+            return format!("signal: {name}");
+        }
+    }
+    status.to_string()
 }
