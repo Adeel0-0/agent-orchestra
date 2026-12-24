@@ -373,7 +373,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestConcurrentSendIsRefused` |  | pass | `openrouter::player::tests::concurrent_send_is_refused` |
 | `TestContextEstimateUsesReportedPromptTokens` |  | pass | `openrouter::player::tests::context_estimate_uses_reported_prompt_tokens` |
 | `TestContextIncludesProjectInstructions` |  | pass | `openrouter::player::tests::context_includes_project_instructions` |
-| `TestCredentialsUseKeyringNames` |  | pass | Not in this PR: the names are `orchestra_platform::keys::SERVICE`/`ACCOUNT` (PR 1D) and the keyring parity tests |
+| `TestCredentialsUseKeyringNames` |  | pass | `orchestra_platform::keys::tests::keys_are_validated_and_errors_hide_the_reason` (the names, the checks and the errors; `cli::key::tests::save_key_interactive` for the command; the real keyring under test names in the key test tool) |
 | `TestDecodeBlobFallsBackToUTF8` |  | pass (windows only) | `orchestra_platform::keys::windows::tests::decode_blob_falls_back_to_utf8` (Windows) |
 | `TestDeniedCommandReturnsResultToModelWithoutExecution` |  | pass | `openrouter::player::tests::denied_command_returns_result_to_model_without_execution` |
 | `TestExternalCancelStopsConsumptionDuringIdleRead` |  | pass | `openrouter::client::tests::external_cancel_stops_consumption_during_idle_read`, and over a real socket `openrouter::https::tests::external_cancel_stops_consumption_during_idle_read` |

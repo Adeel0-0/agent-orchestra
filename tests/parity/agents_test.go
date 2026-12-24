@@ -288,10 +288,11 @@ func TestModelsWithoutAConnectionMatches(t *testing.T) {
 }
 
 // openrouter-key refuses to read a key that would be shown or comes from a file, before it
-// asks anything. That never reaches the keyring, so it runs on every system.
+// asks anything. This runs on every system, so what the pipe holds is no valid key: a broken
+// program that read it could still not save it over the user's own.
 func TestKeyWithoutATerminalIsRefused(t *testing.T) {
 	for _, program := range []string{program(t, referenceEnv), program(t, candidateEnv)} {
-		for name, stdin := range map[string]io.Reader{"nothing": nil, "a pipe": strings.NewReader("sk-made-up\n")} {
+		for name, stdin := range map[string]io.Reader{"nothing": nil, "a pipe": strings.NewReader("sk made up\n")} {
 			root := emptyWorkspace(t)
 			var stdout, stderr bytes.Buffer
 			cmd := exec.Command(program, "openrouter-key")

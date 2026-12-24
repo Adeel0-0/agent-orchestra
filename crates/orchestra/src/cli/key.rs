@@ -3,6 +3,8 @@
 //! it and saves it in the OS keyring. The key is never printed, logged or part of an error.
 
 use std::fmt;
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::time::Duration;
 
 use orchestra_platform::keys::{self, KeyError};
 
@@ -10,6 +12,11 @@ use super::Io;
 
 /// The prompt (Go: `keyPrompt`).
 const PROMPT: &str = "OpenRouter API key (hidden): ";
+
+/// How often Ctrl+C is looked for, and a terminal that has nothing to read yet.
+const POLL: Duration = Duration::from_millis(25);
+/// The exit code after Ctrl+C.
+const INTERRUPTED_EXIT: i32 = 130;
 
 /// Why no key was typed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +44,7 @@ pub(super) fn cmd_openrouter_key(io: &mut Io<'_>) -> i32 {
 
 fn save(
     read: impl FnOnce(&mut Io<'_>) -> Result<String, PromptError>,
-    set: impl FnOnce(&str) -> Result<(), KeyError>,
+    set: impl FnOnce(&str) -> Result<(), KeyError> + Send + 'static,
     io: &mut Io<'_>,
 ) -> i32 {
     let key = match read(io) {
@@ -46,11 +53,29 @@ fn save(
             let _ = writeln!(io.err, "{err}");
             return match err {
                 PromptError::NotInteractive => 2,
-                PromptError::Cancelled => 130,
+                PromptError::Cancelled => INTERRUPTED_EXIT,
             };
         }
     };
-    match set(&key) {
+    // The keyring may wait for ever (a locked one asks the user), and Ctrl+C is still caught
+    // from the prompt, so it must be looked for here.
+    let (saved, outcome) = channel();
+    let started = std::thread::Builder::new().spawn(move || {
+        let _ = saved.send(set(&key));
+    });
+    if started.is_err() {
+        let _ = writeln!(io.err, "{}", KeyError::Save);
+        return 2;
+    }
+    let outcome = loop {
+        match outcome.recv_timeout(POLL) {
+            Ok(outcome) => break outcome,
+            Err(RecvTimeoutError::Timeout) if io.stop.is_stopped() => return INTERRUPTED_EXIT,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break Err(KeyError::Save),
+        }
+    };
+    match outcome {
         Ok(()) => {
             let _ = writeln!(io.out, "OpenRouter key saved in the OS keyring.");
             0
@@ -72,11 +97,6 @@ fn prompt(io: &mut Io<'_>) {
 #[cfg(unix)]
 fn read_hidden(io: &mut Io<'_>) -> Result<String, PromptError> {
     use std::io::IsTerminal as _;
-    use std::sync::mpsc::{RecvTimeoutError, channel};
-    use std::time::Duration;
-
-    /// How often Ctrl+C is looked for.
-    const POLL: Duration = Duration::from_millis(25);
 
     if !std::io::stdin().is_terminal() {
         return Err(PromptError::NotInteractive);
@@ -122,6 +142,8 @@ fn read_line() -> Option<String> {
             Ok(1) if byte[0] == b'\n' => break,
             Ok(1) => line.push(byte[0]),
             Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            // Another program left the terminal in non-blocking mode: Go waits too.
+            Err(err) if err.kind() == ErrorKind::WouldBlock => std::thread::sleep(POLL),
             _ if line.is_empty() => return None,
             _ => break,
         }

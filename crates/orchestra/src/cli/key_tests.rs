@@ -6,7 +6,7 @@ use crate::core::bus::StopSignal;
 
 fn run(
     read: Result<&str, PromptError>,
-    set: impl FnOnce(&str) -> Result<(), KeyError>,
+    set: impl FnOnce(&str) -> Result<(), KeyError> + Send + 'static,
 ) -> (i32, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let mut io = Io {
@@ -23,12 +23,12 @@ fn run(
 /// Go: `TestSaveKeyInteractive`, and `cmdOpenRouterKey`'s exit codes.
 #[test]
 fn save_key_interactive() {
-    let mut saved = String::new();
-    let ran = run(Ok("sk-typed"), |key| {
-        key.clone_into(&mut saved);
+    let (saved, key) = channel();
+    let ran = run(Ok("sk-typed"), move |key| {
+        saved.send(key.to_owned()).unwrap();
         Ok(())
     });
-    assert_eq!(saved, "sk-typed");
+    assert_eq!(key.recv().unwrap(), "sk-typed");
     let done = "OpenRouter key saved in the OS keyring.\n".to_owned();
     assert_eq!(ran, (0, done, String::new()));
 
@@ -53,5 +53,31 @@ fn a_key_that_cannot_be_saved_is_exit_2() {
     assert_eq!(
         err,
         "Unable to save the OpenRouter key in the OS keyring.\n"
+    );
+}
+
+/// Ctrl+C ends the command while a keyring that waits for the user is asked.
+#[test]
+fn ctrl_c_ends_a_save_that_hangs() {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let stop = StopSignal::new();
+    let mut io = Io {
+        out: &mut out,
+        err: &mut err,
+        stop: stop.clone(),
+        catch_interrupt: false,
+    };
+    let code = save(
+        |_| Ok("sk-typed".to_owned()),
+        move |_| {
+            stop.stop();
+            std::thread::sleep(Duration::from_secs(10));
+            Ok(())
+        },
+        &mut io,
+    );
+    assert_eq!(
+        (code, out.as_slice(), err.as_slice()),
+        (130, &b""[..], &b""[..])
     );
 }

@@ -91,12 +91,13 @@ func TestShortcutMatches(t *testing.T) {
 		}
 	}
 	for name, c := range map[string]struct {
-		skip    bool
-		folder  string // where the program is
-		env     []string
-		prepare func(t *testing.T, base string)
-		steps   [][]string
-		want    string
+		skip     bool
+		folder   string // where the program is
+		env      []string
+		prepare  func(t *testing.T, base string)
+		steps    [][]string
+		want     string
+		launcher string // where it goes, if not in the usual place
 	}{
 		"add and remove":     {folder: "bin", steps: [][]string{add, add, remove, remove}, want: "Added "},
 		"a name with quotes": {skip: windows, folder: `my "tools" $HOME \x\ it's` + " `a` é", steps: [][]string{add}, want: "Added "},
@@ -110,11 +111,15 @@ func TestShortcutMatches(t *testing.T) {
 			write(t, filepath.Join(base, launcher, "file"))
 		}, steps: [][]string{add, remove}, want: "exit status 1"},
 		"no folder known": {folder: "bin", env: []string{"HOME=", "XDG_DATA_HOME=", "APPDATA="}, steps: [][]string{add, remove}, want: "exit status 1"},
-		"no XDG folder":   {skip: runtime.GOOS != "linux", folder: "bin", env: []string{"XDG_DATA_HOME="}, steps: [][]string{add, remove}, want: "/home/.local/share/applications/"},
+		"no XDG folder":   {skip: runtime.GOOS != "linux", folder: "bin", env: []string{"XDG_DATA_HOME="}, steps: [][]string{add, remove}, want: "/home/.local/share/applications/", launcher: filepath.Join("home", ".local", "share", "applications", "agent-orchestra.desktop")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if c.skip {
 				t.Skip("not on " + runtime.GOOS)
+			}
+			launcher := launcher
+			if c.launcher != "" {
+				launcher = c.launcher
 			}
 			shows := func(program string) string {
 				root := emptyWorkspace(t)

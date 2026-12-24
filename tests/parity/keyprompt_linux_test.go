@@ -3,8 +3,11 @@ package parity
 import (
 	"bytes"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -42,20 +45,49 @@ func openTerminal(t *testing.T) (user, program *os.File) {
 	return user, program
 }
 
+// startWithoutWaiting starts cmd with its terminal (fd) in non-blocking mode, as another
+// program can leave it. os/exec takes that mode away when it starts a program, so a shell
+// starts first and becomes the program once the mode is set.
+func startWithoutWaiting(t *testing.T, cmd *exec.Cmd, fd int) {
+	t.Helper()
+	wait, start, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wait.Close()
+	defer start.Close()
+	cmd.ExtraFiles = []*os.File{wait} // 3
+	cmd.Args = []string{"sh", "-c", `read _ <&3; exec 3<&-; exec "$0" "$@"`, cmd.Path, cmd.Args[1]}
+	cmd.Path = "/bin/sh"
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.SetNonblock(fd, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := start.WriteString("\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestKeyPromptMatches(t *testing.T) {
 	ref, cand := program(t, referenceEnv), program(t, candidateEnv)
 	const secret = "sk-or-v1-made-up"
-	for name, c := range map[string]struct{ types, want string }{
-		"a key":                  {secret + "\n", "exit status 2\r\nUnable to save"},
-		"an edited key":          {"x" + "\x7f" + secret + "\n", "Unable to save"},
-		"only the first line":    {secret + "\nmore\n", "Unable to save"},
-		"a key with a space":     {secret + " x\n", "no whitespace"},
-		"nothing":                {"\n", "no whitespace"},
-		"bytes that aren't text": {secret + "\xff\n", "Unable to save"},
-		"Ctrl+C":                 {"\x03", "exit status 130"},
-		"Ctrl+C after a key":     {secret + "\x03", "exit status 130"},
-		"Ctrl+D":                 {"\x04", "exit status 130"},
-		"Ctrl+D after a key":     {secret + "\x04\x04", "Unable to save"},
+	for name, c := range map[string]struct {
+		types, want string
+		wait        time.Duration
+	}{
+		"a terminal that doesn't wait": {secret + "\n", "Unable to save", 100 * time.Millisecond},
+		"a key":                        {secret + "\n", "exit status 2\r\nUnable to save", 0},
+		"an edited key":                {secret + " \x7f\n", "Unable to save", 0}, // with the space it is refused
+		"only the first line":          {secret + "\nmore\n", "Unable to save", 0},
+		"a key with a space":           {secret + " x\n", "no whitespace", 0},
+		"nothing":                      {"\n", "no whitespace", 0},
+		"bytes that aren't text":       {secret + "\xff\n", "Unable to save", 0},
+		"Ctrl+C":                       {"\x03", "exit status 130", 0},
+		"Ctrl+C after a key":           {secret + "\x03", "exit status 130", 0},
+		"Ctrl+D":                       {"\x04", "exit status 130", 0},
+		"Ctrl+D after a key":           {secret + "\x04\x04", "Unable to save", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			shows := func(path string) string {
@@ -87,7 +119,9 @@ func TestKeyPromptMatches(t *testing.T) {
 				cmd.Dir, cmd.Env = root, shutOut(root, root)
 				cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, terminal, terminal
 				cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
-				if err := cmd.Start(); err != nil {
+				if c.wait > 0 {
+					startWithoutWaiting(t, cmd, int(terminal.Fd()))
+				} else if err := cmd.Start(); err != nil {
 					t.Fatal(err)
 				}
 				timer := time.AfterFunc(stepTimeout, func() { cmd.Process.Kill() })
@@ -97,6 +131,7 @@ func TestKeyPromptMatches(t *testing.T) {
 						t.Fatalf("no prompt: %q", screen())
 					}
 				}
+				time.Sleep(c.wait)
 				if _, err := user.WriteString(c.types); err != nil {
 					t.Fatal(err)
 				}
@@ -121,5 +156,47 @@ func TestKeyPromptMatches(t *testing.T) {
 				t.Errorf("%q\nreference:\n%q", got, want)
 			}
 		})
+	}
+}
+
+// A keyring can wait for the user for ever. Ctrl+C must still end the command then. Go dies
+// of the signal; Rust, which still catches it, exits with the code a shell shows for that.
+func TestKeyCommandEndsWhileTheKeyringHangs(t *testing.T) {
+	for _, path := range []string{program(t, referenceEnv), program(t, candidateEnv)} {
+		root := emptyWorkspace(t)
+		bus, err := net.Listen("unix", filepath.Join(t.TempDir(), "bus"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer bus.Close()
+		asked := make(chan net.Conn, 1)
+		go func() {
+			if conn, err := bus.Accept(); err == nil {
+				asked <- conn // and never answered
+			}
+		}()
+		user, terminal := openTerminal(t)
+		go io.Copy(io.Discard, user)
+		cmd := exec.Command(path, "openrouter-key")
+		cmd.Dir, cmd.Env = root, append(shutOut(root, root), "DBUS_SESSION_BUS_ADDRESS=unix:path="+bus.Addr().String())
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, terminal, terminal
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		timer := time.AfterFunc(stepTimeout, func() { cmd.Process.Kill() })
+		user.WriteString("sk-or-v1-made-up\n")
+		select {
+		case conn := <-asked:
+			defer conn.Close()
+		case <-time.After(stepTimeout):
+			t.Errorf("%s never asked the keyring", path)
+		}
+		user.WriteString("\x03")
+		cmd.Wait()
+		timer.Stop()
+		if got := cmd.ProcessState.String(); got != "signal: interrupt" && got != "exit status 130" {
+			t.Errorf("%s: %s", path, got)
+		}
 	}
 }
