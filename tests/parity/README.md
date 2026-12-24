@@ -433,7 +433,8 @@ openrouter.ai is a server in the test, behind a proxy that connects to nothing e
 `models` without a connection is also compared on Windows: it reads no key, and the proxy
 it is told to use doesn't exist.
 `shortcut` runs on every system (`shortcut_test.go`): the home folder, the Start menu folder
-and the XDG folder are all temporary.
+and the XDG folder are all temporary. `openrouter-key` runs on a terminal of its own on Linux
+(`keyprompt_linux_test.go`), with the keyring shut out, so nothing is ever saved.
 
 ## Not covered yet
 

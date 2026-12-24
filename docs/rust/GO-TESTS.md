@@ -373,14 +373,14 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestConcurrentSendIsRefused` |  | pass | `openrouter::player::tests::concurrent_send_is_refused` |
 | `TestContextEstimateUsesReportedPromptTokens` |  | pass | `openrouter::player::tests::context_estimate_uses_reported_prompt_tokens` |
 | `TestContextIncludesProjectInstructions` |  | pass | `openrouter::player::tests::context_includes_project_instructions` |
-| `TestCredentialsUseKeyringNames` |  | pass | Not in this PR: the names are `orchestra_platform::keys::SERVICE`/`ACCOUNT` (PR 1D) and the keyring parity tests; `SetKey`/`KeyPresent` come with the `openrouter-key` command |
+| `TestCredentialsUseKeyringNames` |  | pass | Not in this PR: the names are `orchestra_platform::keys::SERVICE`/`ACCOUNT` (PR 1D) and the keyring parity tests |
 | `TestDecodeBlobFallsBackToUTF8` |  | pass (windows only) | `orchestra_platform::keys::windows::tests::decode_blob_falls_back_to_utf8` (Windows) |
 | `TestDeniedCommandReturnsResultToModelWithoutExecution` |  | pass | `openrouter::player::tests::denied_command_returns_result_to_model_without_execution` |
 | `TestExternalCancelStopsConsumptionDuringIdleRead` |  | pass | `openrouter::client::tests::external_cancel_stops_consumption_during_idle_read`, and over a real socket `openrouter::https::tests::external_cancel_stops_consumption_during_idle_read` |
 | `TestFailedCommandCleanupEndsTheTurnAndIsReported` |  | pass | `openrouter::player::tests::failed_command_cleanup_ends_the_turn_and_is_reported` |
 | `TestFragmentedCallsEditThenFollowupWithUsage` |  | pass | `openrouter::player::tests::fragmented_calls_edit_then_followup_with_usage` |
 | `TestHTTPErrorExplainsReasonAndRedactsActualKey` |  | pass | `openrouter::client::tests::http_error_explains_reason_and_redacts_actual_key`, and over a real socket `openrouter::https::tests::http_error_explains_reason_and_redacts_actual_key` |
-| `TestHiddenPromptRefusesNonTerminal` |  | pass | Not yet: the `openrouter-key` command is not ported |
+| `TestHiddenPromptRefusesNonTerminal` |  | pass | `tests/cli.rs::openrouter_key_refuses_a_stdin_that_is_no_terminal` (extras: `orchestra_platform::terminal::tests::a_line_is_edited_like_go`; the comparison suite's `TestKeyWithoutATerminalIsRefused`, and `TestKeyPromptMatches` on a real terminal, Linux only) |
 | `TestIdleReadTimeoutFailsTheStream` |  | pass | `openrouter::client::tests::idle_read_timeout_fails_the_stream`, and over a real socket `openrouter::https::tests::idle_read_timeout_fails_the_stream` |
 | `TestImagesStayReferencesInHistoryAndBecomeDataURLsInRequests` |  | pass | `openrouter::images::tests::images_stay_references_in_history_and_become_data_urls_in_requests` |
 | `TestLargeInstructionFilesFitFresh32kContext` |  | pass | `openrouter::player::tests::large_instruction_files_fit_fresh_32k_context` |
@@ -407,7 +407,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestSSECommentsMultilineUsageAndDone` |  | pass | `openrouter::client::tests::sse_comments_multiline_usage_and_done` |
 | `TestSSEMidstreamErrorIsNotSuccess` |  | pass | `openrouter::client::tests::sse_midstream_error_is_not_success` |
 | `TestSSETruncatedOrInvalidStreamIsError` |  | pass | `openrouter::client::tests::sse_truncated_or_invalid_stream_is_error` |
-| `TestSaveKeyInteractive` |  | pass | Not yet: the `openrouter-key` command is not ported |
+| `TestSaveKeyInteractive` |  | pass | `cli::key::tests::save_key_interactive` (extra: `a_key_that_cannot_be_saved_is_exit_2`) |
 | `TestSecurityAddLineQuotesEachField` |  | pass | `keys::keychain_text::tests::the_save_command_quotes_like_go` |
 | `TestSecurityAddLineRefusesLineBreaksAndNUL` |  | pass | `keys::keychain_text::tests::the_save_command_refuses_line_breaks_and_nul` |
 | `TestStepLimitFinishesWithError` |  | pass | `openrouter::player::tests::step_limit_finishes_with_error` |

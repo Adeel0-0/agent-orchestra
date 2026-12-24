@@ -816,3 +816,15 @@ fn shortcut_creates_and_removes_the_launcher() {
         assert!(!path.exists());
     }
 }
+
+/// Go: `TestHiddenPromptRefusesNonTerminal`. It stops before any keyring call.
+#[test]
+fn openrouter_key_refuses_a_stdin_that_is_no_terminal() {
+    let temp = TempDir::new();
+    let r = cli(temp.path(), &["openrouter-key"]);
+    assert_eq!((r.code, r.out.as_str()), (2, ""));
+    assert_eq!(
+        r.err,
+        "Run orchestra openrouter-key in an interactive terminal; the key is entered hidden.\n"
+    );
+}

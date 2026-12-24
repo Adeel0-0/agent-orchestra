@@ -286,3 +286,21 @@ func TestModelsWithoutAConnectionMatches(t *testing.T) {
 		}
 	}
 }
+
+// openrouter-key refuses to read a key that would be shown or comes from a file, before it
+// asks anything. That never reaches the keyring, so it runs on every system.
+func TestKeyWithoutATerminalIsRefused(t *testing.T) {
+	for _, program := range []string{program(t, referenceEnv), program(t, candidateEnv)} {
+		for name, stdin := range map[string]io.Reader{"nothing": nil, "a pipe": strings.NewReader("sk-made-up\n")} {
+			root := emptyWorkspace(t)
+			var stdout, stderr bytes.Buffer
+			cmd := exec.Command(program, "openrouter-key")
+			cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = root, shutOut(root, root), stdin, &stdout, &stderr, time.Second
+			err := cmd.Run()
+			got := fmt.Sprintf("%v: %s%s", err, stdout.String(), stderr.String())
+			if got != "exit status 2: Run orchestra openrouter-key in an interactive terminal; the key is entered hidden.\n" {
+				t.Errorf("%s, stdin is %s: %q", program, name, got)
+			}
+		}
+	}
+}

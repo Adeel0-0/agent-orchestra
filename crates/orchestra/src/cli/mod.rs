@@ -4,7 +4,8 @@
 //! see [`args`]. The coordination commands (`init`, `status`, `claim`, `release`,
 //! `emit`, `listen`, `run`, `start`, `version`) are ported; `status`, `claim`,
 //! `release` and `start` call [`crate::daemon`]. So are `serve` and `ui`
-//! ([`crate::app::launcher`]), `doctor`, `models` and `shortcut`.
+//! ([`crate::app::launcher`]), `doctor`, `models`, `shortcut` and
+//! `openrouter-key`.
 //! Every other Go command parses exactly as in Go, then reports that it isn't available
 //! yet.
 //!
@@ -19,6 +20,7 @@ use crate::core::bus::StopSignal;
 mod agents;
 pub mod args;
 pub mod commands;
+mod key;
 mod launch;
 mod shortcut;
 pub mod usage;

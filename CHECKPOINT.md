@@ -1438,10 +1438,12 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Checks:** 9 unit tests with texts printed by Go; 11 deliberately broken Rust builds caught by the unit and the comparison tests.
 - **Next:** `openrouter-key` and `shortcut`; then `chat`.
 
-## 2026-12-24 Claude: `shortcut` in Rust
+## 2026-12-24 Claude: `shortcut` and `openrouter-key` in Rust
 
 - **Status / writer:** done, not reviewed, no PR yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `995eb2c` (#68 merged, all 19 checks green). Go reference unchanged: `20f6b48`.
 - **Port:** `cli/shortcut.rs`. `PathError` now uses Go's wording for system errors on Linux and macOS (`not a directory`, not `Not a directory`), which the owner's decision of 2026-12-03 asked for once the Rust command line prints them.
 - **Checks:** both Go tests; the new `TestShortcutMatches` (66 comparison tests in all) runs the real command on every system with temporary folders: awkward program paths, old launchers, files and folders in the way, missing variables, a linked program; on Windows it reads the .lnk back. 9 deliberately broken Rust builds: 8 caught; the ninth (links not resolved) makes no difference on Linux, where the system already names the real file.
-- **`openrouter-key` is waiting for the owner:** hiding what is typed on Linux and macOS needs rustix's `termios` feature (`=1.1.6`, already used; the feature adds no crate). Windows needs nothing new.
-- **Next:** `openrouter-key`, then `chat`.
+- **`openrouter-key`:** the owner approved rustix's `termios` feature (`=1.1.6`, no new crate) on 2026-12-24. `orchestra_platform::terminal` turns the echo off (Linux, macOS) or reads single characters (Windows) and always puts the terminal back; `cli/key.rs` asks and saves.
+- **Checks for it:** all three Go tests; `TestKeyPromptMatches` runs both programs on a real terminal (Linux, keyring shut out): ten ways to end the prompt, the key never on the screen, the terminal as before. `TestKeyWithoutATerminalIsRefused` runs on every system. 8 deliberately broken Rust builds caught.
+- **Not tested:** the prompt on a real Windows console or a Mac, and saving the real key from the command (a test must not touch the user's key; the keyring code itself has its own tests).
+- **Next:** reviews and the PR (ask the owner); then `chat`, the last command.

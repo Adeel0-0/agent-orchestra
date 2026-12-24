@@ -33,6 +33,8 @@ pub enum Action {
     Doctor,
     /// `models`.
     Models,
+    /// `openrouter-key`.
+    OpenRouterKey,
     /// `shortcut`.
     Shortcut,
     /// `version`.
@@ -213,7 +215,7 @@ pub const COMMANDS: [Command; 16] = [
         "Save the OpenRouter key in the OS keyring (hidden terminal input)",
         "openrouter-key",
         &[],
-        Action::NotPorted,
+        Action::OpenRouterKey,
     ),
     command(
         "models",
