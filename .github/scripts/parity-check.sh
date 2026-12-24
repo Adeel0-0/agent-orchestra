@@ -27,6 +27,8 @@ if [ "$os" != Windows ]; then
 else
   # ui would open the real browser: Windows has no way to put a fake one in its place.
   expected_skips+=(TestUICommandMatches)
+  # doctor and models could reach the real keyring and network there.
+  expected_skips+=(TestDoctorMatches TestModelsMatch)
 fi
 
 tests=$(grep -E '^Test[A-Za-z0-9_]+$' "$list" || true)

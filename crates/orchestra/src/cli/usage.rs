@@ -29,6 +29,10 @@ pub enum Action {
     Serve,
     /// `ui`.
     Ui,
+    /// `doctor`.
+    Doctor,
+    /// `models`.
+    Models,
     /// `version`.
     Version,
     /// A command that parses like Go's but isn't ported yet.
@@ -152,7 +156,7 @@ pub const COMMANDS: [Command; 16] = [
         "Check which agent CLIs are installed and logged in",
         "doctor [--json]",
         &[JSON],
-        Action::NotPorted,
+        Action::Doctor,
     ),
     command(
         "serve",
@@ -214,7 +218,7 @@ pub const COMMANDS: [Command; 16] = [
         "List OpenRouter models that support tools (public catalog; no key needed)",
         "models [--json]",
         &[JSON],
-        Action::NotPorted,
+        Action::Models,
     ),
 ];
 

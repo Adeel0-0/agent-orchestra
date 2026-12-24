@@ -4,7 +4,7 @@
 //! see [`args`]. The coordination commands (`init`, `status`, `claim`, `release`,
 //! `emit`, `listen`, `run`, `start`, `version`) are ported; `status`, `claim`,
 //! `release` and `start` call [`crate::daemon`]. So are `serve` and `ui`
-//! ([`crate::app::launcher`]).
+//! ([`crate::app::launcher`]), `doctor` and `models`.
 //! Every other Go command parses exactly as in Go, then reports that it isn't available
 //! yet.
 //!
@@ -16,6 +16,7 @@ use std::io::Write;
 
 use crate::core::bus::StopSignal;
 
+mod agents;
 pub mod args;
 pub mod commands;
 mod launch;
@@ -27,7 +28,8 @@ use usage::{COMMANDS, check_positionals};
 /// The exit code of a usage error.
 pub const USAGE_EXIT: i32 = 2;
 
-/// Where a command writes, and the signal that stops `listen`, `start`, `serve` and `ui`
+/// Where a command writes, and the signal that stops `listen`, `start`, `serve`, `ui` and
+/// `models`
 /// (Go: the interrupt that cancels their context).
 pub struct Io<'a> {
     /// Go's `out`: normal output.

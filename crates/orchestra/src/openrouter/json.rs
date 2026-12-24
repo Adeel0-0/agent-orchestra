@@ -206,15 +206,65 @@ pub fn number_value(v: Option<&Arg>, allow_bool: bool) -> Option<f64> {
 #[must_use]
 pub fn go_marshal(v: &Arg) -> Option<String> {
     let mut out = String::new();
-    write_go(&mut out, v).then_some(out)
+    write_go(&mut out, v, &GO_MARSHAL).then_some(out)
 }
 
-fn write_go(out: &mut String, v: &Arg) -> bool {
+/// Go's `players.DumpsJSON` of a decoded value: like Python's `json.dumps(v,
+/// ensure_ascii=False)` with sorted keys, and numbers as written.
+#[must_use]
+pub fn go_dumps(v: &Arg) -> String {
+    let mut out = String::new();
+    if write_go(&mut out, v, &GO_DUMPS) {
+        out
+    } else {
+        go_v(v) // decoded JSON never gets here
+    }
+}
+
+/// Go's `%v` of a decoded value: numbers as written, `[a b]`, `map[k:v]` with sorted keys.
+#[must_use]
+pub fn go_v(v: &Arg) -> String {
+    match v {
+        Arg::Null => "<nil>".to_owned(),
+        Arg::Bool(b) => b.to_string(),
+        Arg::String(s) | Arg::Number(s) => s.clone(),
+        Arg::Float(f) => crate::players::format_g(*f),
+        Arg::Int(i) => i.to_string(),
+        Arg::Array(items) => {
+            let items: Vec<String> = items.iter().map(go_v).collect();
+            format!("[{}]", items.join(" "))
+        }
+        Arg::Object(m) => {
+            let members: Vec<String> = m.iter().map(|(k, v)| format!("{k}:{}", go_v(v))).collect();
+            format!("map[{}]", members.join(" "))
+        }
+    }
+}
+
+/// How [`write_go`] writes JSON.
+struct Style {
+    escape_html: bool,
+    comma: &'static str,
+    colon: &'static str,
+}
+
+const GO_MARSHAL: Style = Style {
+    escape_html: true,
+    comma: ",",
+    colon: ":",
+};
+const GO_DUMPS: Style = Style {
+    escape_html: false,
+    comma: ", ",
+    colon: ": ",
+};
+
+fn write_go(out: &mut String, v: &Arg, style: &Style) -> bool {
     match v {
         Arg::Null => out.push_str("null"),
         Arg::Bool(true) => out.push_str("true"),
         Arg::Bool(false) => out.push_str("false"),
-        Arg::String(s) => gojson::encode_string_compact(s, true, out),
+        Arg::String(s) => gojson::encode_string_compact(s, style.escape_html, out),
         Arg::Number(text) => {
             // Go writes an empty json.Number as 0 and refuses one that isn't a number.
             if text.is_empty() {
@@ -237,11 +287,11 @@ fn write_go(out: &mut String, v: &Arg) -> bool {
             out.push('{');
             for (i, (k, value)) in m.iter().enumerate() {
                 if i > 0 {
-                    out.push(',');
+                    out.push_str(style.comma);
                 }
-                gojson::encode_string_compact(k, true, out);
-                out.push(':');
-                if !write_go(out, value) {
+                gojson::encode_string_compact(k, style.escape_html, out);
+                out.push_str(style.colon);
+                if !write_go(out, value, style) {
                     return false;
                 }
             }
@@ -251,9 +301,9 @@ fn write_go(out: &mut String, v: &Arg) -> bool {
             out.push('[');
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
-                    out.push(',');
+                    out.push_str(style.comma);
                 }
-                if !write_go(out, item) {
+                if !write_go(out, item, style) {
                     return false;
                 }
             }

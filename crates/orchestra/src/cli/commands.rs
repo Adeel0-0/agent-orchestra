@@ -8,6 +8,7 @@ use std::time::Duration;
 use orchestra_platform::gopath::{self, Style};
 
 use super::Io;
+use super::agents;
 use super::args::{Parsed, go_float_to_int, py_list};
 use super::launch;
 use super::usage::{Action, Command};
@@ -42,6 +43,8 @@ pub fn dispatch(c: &Command, p: &Parsed, io: &mut Io<'_>) -> i32 {
         Action::Init => cmd_init(p, io),
         Action::Serve => launch::cmd_serve(p, io),
         Action::Ui => launch::cmd_ui(p, io),
+        Action::Doctor => agents::cmd_doctor(p, io),
+        Action::Models => agents::cmd_models(p, io),
         Action::Version => {
             sayln!(io.out, "{}", version_string());
             0
