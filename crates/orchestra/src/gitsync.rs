@@ -3,17 +3,22 @@
 //! failure's error output.
 
 pub mod address;
+mod pin;
 mod publish;
+mod pushguard;
 pub mod route;
 mod snapshot;
 
 pub use address::hide_credentials;
+pub use pin::Pin;
+pub use pushguard::PushGuard;
 pub use route::Route;
 pub use snapshot::Snapshot;
 
 use std::collections::BTreeMap;
 
 use orchestra_platform::go_quote;
+use orchestra_platform::gopath::{self, Style};
 
 use crate::runner::{Command, Options, RunResult, Runner};
 
@@ -144,23 +149,55 @@ impl Engine {
 
     /// `git fetch <remote> --prune` (Go: `Fetch`). A remote git would misread is refused
     /// without running git.
-    pub fn fetch(&mut self, remote: &str) -> bool {
-        if !self.plain_names(&[("remote", remote)]) {
+    pub fn fetch(&mut self, remote: &Pin) -> bool {
+        if !self.plain_names(&[("remote", &remote.remote)]) {
             return false;
         }
-        self.git(&["fetch", remote, "--prune"])
+        self.git_env(&remote.env, &["fetch", &remote.remote, "--prune"])
     }
 
     /// Moves the remote branch `target` up to `source`, a commit or a local branch, with
     /// `git push <remote> <source>:refs/heads/<target>` (Go: `FastForwardBranch`). The
     /// remote refuses anything but a fast-forward, and nothing is checked out under the
-    /// agents. Names git would misread are refused without running git.
-    pub fn fast_forward_branch(&mut self, target: &str, source: &str, remote: &str) -> bool {
+    /// agents. Names git would misread are refused without running git. With a route that was
+    /// read from the repository, git refuses to push to any other address.
+    pub fn fast_forward_branch(
+        &mut self,
+        target: &str,
+        source: &str,
+        remote: &str,
+        route: &Route,
+    ) -> bool {
         if !self.plain_names(&[("remote", remote), ("branch", source), ("branch", target)]) {
             return false;
         }
         let refspec = format!("{source}:refs/heads/{target}");
-        self.git(&["push", remote, &refspec])
+        if route.checked.push_to.is_empty() {
+            return self.git(&["push", remote, &refspec]);
+        }
+        let git_dir = self.git_path(&["--git-common-dir"]);
+        let hooks = self.git_path(&["--git-path", "hooks"]);
+        let guard = match PushGuard::new(&git_dir, &hooks, route) {
+            Ok(guard) => guard,
+            Err(err) => return self.fail(err),
+        };
+        let (config, push) = (guard.config(), guard.push());
+        let mut args: Vec<&str> = config.iter().chain(&push).map(String::as_str).collect();
+        args.extend([remote, &refspec]);
+        self.git_env(guard.env(), &args)
+    }
+
+    /// A folder that `git rev-parse` names, as an absolute path; "" if git fails (Go:
+    /// `gitPath`).
+    fn git_path(&self, args: &[&str]) -> String {
+        let args: Vec<&str> = std::iter::once("rev-parse")
+            .chain(args.iter().copied())
+            .collect();
+        let path = self.output(&args);
+        if path.is_empty() || gopath::is_abs(Style::NATIVE, &path) {
+            return path;
+        }
+        gopath::join(Style::NATIVE, &self.root, &path)
     }
 }
 

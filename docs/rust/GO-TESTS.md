@@ -2,11 +2,11 @@
 
 Generated from `main` at `4a3bdd7`. The 3 Go tests added by the Job Object fix (#23)
 the 1 added by the `.cmd` guard fix (#24) and the 10 added by the transcript and keyring
-hardening (#29) were added by hand; the Go reference is now `5dd361f`. The 16 added by the
+hardening (#29) were added by hand; the Go reference is now `20f6b48`. The 16 added by the
 `Run` cmd guard and git option-name fix (runner, gitsync, app and daemon, 2026-12-07) were also added
 by hand and are not in the counts below. So were the 13 added by the daemon lock, cursor and temp-file fix
 (daemon and bus, 2026-12-08), and those of the handoff, push-address and exact-commit fixes
-(#58, #59 and #63; daemon, gitsync and app, 2026-12-23). Each Go test needs a Rust test
+(#58, #59, #63 and #65; daemon, gitsync and app, 2026-12-23 and 2026-12-24). Each Go test needs a Rust test
 that checks the same behavior, or a reason, approved by the owner, why it doesn't.
 Write the Rust test before the Rust code, and put its name in the **Rust test** column.
 
@@ -177,6 +177,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestAChangeInAnIncludedFileIsReported` |  | pass | `app::manager::gitsettings::tests::a_change_in_an_included_file_is_reported` |
 | `TestABrokenGitConfigIsReported` |  | pass | `app::manager::gitsettings::tests::a_broken_git_config_is_reported` |
 | `TestAPlainSessionIsNotWatched` |  | pass | `app::manager::gitsettings::tests::a_plain_session_is_not_watched` |
+| `TestAnAddressChangedAfterTheCheckGetsNoPush` |  | skip | `app::manager::gitsettings::tests::an_address_changed_after_the_check_gets_no_push` (made-up git, not on Windows) |
 
 ## `internal/bus`
 
@@ -301,6 +302,10 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestAnAddressChangedAfterTheFirstPushStopsTheSyncBranches` |  | pass | `daemon::tests::remote_tests::an_address_changed_after_the_first_push_stops_the_sync_branches` |
 | `TestRestartingTheDaemonAcceptsTheNewAddress` |  | pass | `daemon::tests::remote_tests::restarting_the_daemon_accepts_the_new_address` |
 | `TestAChangedAddressDoesNotMatterWithoutPushing` |  | pass | `daemon::tests::remote_tests::a_changed_address_does_not_matter_without_pushing` |
+| `TestAnAddressChangedAfterTheLastCheckGetsNothing` |  | skip | `daemon::tests::remote_tests::an_address_changed_after_the_last_check_gets_nothing` (made-up git, not on Windows) |
+| `TestCommitsFromAChangedAddressAreNotTaken` |  | pass | `daemon::tests::remote_tests::commits_from_a_changed_address_are_not_taken`; the second case is `commits_from_an_address_changed_just_before_the_fetch_are_not_taken` (made-up git, not on Windows) |
+| `TestABranchFetchedFromAChangedAddressIsNotRebasedOnto` |  | pass | `daemon::tests::remote_tests::a_branch_fetched_from_a_changed_address_is_not_rebased_onto` |
+| `TestARemoteThatComesAndGoesIsNotTrusted` |  | skip | `daemon::tests::remote_tests::a_remote_that_comes_and_goes_is_not_trusted` (made-up git, not on Windows) |
 
 ## `internal/gitsync`
 
@@ -326,6 +331,15 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestReadRouteTellsAMissingRemoteFromAFailure` |  | pass | `gitsync::route::tests::read_route_tells_a_missing_remote_from_a_failure` |
 | `TestReadRouteSeesWhatSteersAPush` |  | pass | `gitsync::route::tests::read_route_sees_what_steers_a_push` |
 | `TestSnapshotSeesAnEditMadeRightAfterStaging` |  | pass | `gitsync::snapshot::tests::snapshot_sees_an_edit_made_right_after_staging` |
+| `TestAFetchGoesWhereTheRouteLed` |  | pass | `gitsync::pin::tests::a_fetch_goes_where_the_route_led` (the 5 cases in one loop) |
+| `TestAPinKeepsSettingsFromTheEnvironment` |  | pass | `gitsync::pin::tests::a_pin_keeps_settings_from_the_environment` (in a child process) |
+| `TestAFetchByNameWithoutAPin` |  | pass | `gitsync::pin::tests::a_fetch_by_name_without_a_pin` |
+| `TestAPushGoesNowhereElse` |  | pass | `gitsync::pin::tests::a_push_goes_nowhere_else` (the 5 cases in one loop) |
+| `TestAGuardedPushIsTheUsualPush` |  | pass | `gitsync::pin::tests::a_guarded_push_is_the_usual_push` |
+| `TestAGuardedPushWorksWithGitLFS` |  | pass | `gitsync::pin::tests::a_guarded_push_works_with_git_lfs` (skipped without git-lfs, as in Go) |
+| `TestTheGuardDoesNotFollowTheProjectsHook` |  | pass | `gitsync::pin::tests::the_guard_does_not_follow_the_projects_hook` |
+| `TestAPushRunsTheProgramThatWasChecked` |  | pass | `gitsync::pin::tests::a_push_runs_the_program_that_was_checked` |
+| `TestAPushGuardNeedsACheckedAddress` |  | pass | `gitsync::pin::tests::a_push_guard_needs_a_checked_address` (extra: `a_route_does_not_show_the_addresses_git_has`) |
 
 ## `internal/model`
 

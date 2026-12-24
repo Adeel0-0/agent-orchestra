@@ -7,6 +7,7 @@
 //! session's worktree also name the repository explicitly (see
 //! [`super::worktree::SessionRepo`]).
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
@@ -122,6 +123,22 @@ pub(crate) fn go_seconds(d: Duration) -> String {
 /// (Windows) or the time ran out, or `git is not installed`; [`GitRunError::Failed`]
 /// when git failed.
 pub(crate) fn git_run(cwd: &str, timeout: Duration, args: &[&str]) -> Result<String, GitRunError> {
+    git_run_with(cwd, timeout, &[], &BTreeMap::new(), args)
+}
+
+/// [`git_run`] with more settings (`-c`, `name=value`), which win over its own, and
+/// environment variables (Go: `gitRunWith`).
+///
+/// # Errors
+///
+/// As [`git_run`].
+pub(crate) fn git_run_with(
+    cwd: &str,
+    timeout: Duration,
+    config: &[String],
+    env: &BTreeMap<String, String>,
+    args: &[&str],
+) -> Result<String, GitRunError> {
     // Go's `context.WithTimeout` at the start. Go checks the context after `cmd.Run`,
     // so once this has passed the result is the timeout however git ended, and its
     // `Start` refuses a context that has already ended, so git never starts.
@@ -144,10 +161,9 @@ pub(crate) fn git_run(cwd: &str, timeout: Duration, args: &[&str]) -> Result<Str
         &hooks,
         "-c",
         "submodule.recurse=false",
-        "--no-pager",
-        "-C",
-        cwd,
     ];
+    argv.extend(config.iter().map(String::as_str));
+    argv.extend(["--no-pager", "-C", cwd]);
     argv.extend_from_slice(args);
     let Some(git) = find::resolve("git") else {
         if expired() {
@@ -165,11 +181,16 @@ pub(crate) fn git_run(cwd: &str, timeout: Duration, args: &[&str]) -> Result<Str
         return Err(timed_out());
     }
     let left = deadline.map_or(timeout, |d| d.saturating_duration_since(Instant::now()));
+    let mut vars = vec![("GIT_TERMINAL_PROMPT", "0"), ("GIT_EDITOR", "true")];
+    vars.extend(
+        env.iter()
+            .map(|(name, value)| (name.as_str(), value.as_str())),
+    );
     let ran = run(&Launch {
         program: &git,
         argv: &argv,
         cwd: None,
-        env: &[("GIT_TERMINAL_PROMPT", "0"), ("GIT_EDITOR", "true")],
+        env: &vars,
         stdout_limit: GIT_OUTPUT_LIMIT,
         timeout: left,
     });
@@ -324,7 +345,7 @@ fn wait(child: &mut Child, timeout: Duration) -> (Option<ExitStatus>, bool) {
 }
 
 /// Go's `ExitError.Error`.
-fn exit_text(status: ExitStatus) -> String {
+pub(crate) fn exit_text(status: ExitStatus) -> String {
     if let Some(code) = status.code() {
         return format!("exit status {code}");
     }

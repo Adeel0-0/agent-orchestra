@@ -12,6 +12,7 @@ fn route(fetch: &str, push: &str, pulls: &str, settings: &[(&str, &str)]) -> Rou
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect(),
+        checked: Checked::default(),
     }
 }
 

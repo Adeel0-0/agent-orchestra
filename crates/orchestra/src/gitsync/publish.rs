@@ -12,6 +12,12 @@ impl Engine {
         self.output(&["rev-parse", "--verify", "-q", "HEAD"])
     }
 
+    /// The commit that `name` stands for now, "" if there is none (Go: `CommitOf`).
+    #[must_use]
+    pub fn commit_of(&self, name: &str) -> String {
+        self.output(&["rev-parse", "--verify", "-q", &format!("{name}^{{commit}}")])
+    }
+
     /// `commit`'s tree, "" if git fails (Go: `TreeOf`).
     #[must_use]
     pub fn tree_of(&self, commit: &str) -> String {
@@ -45,12 +51,7 @@ impl Engine {
             self.fail("cannot rebase: there are uncommitted changes".to_owned());
             return None;
         }
-        let onto = self.output(&[
-            "rev-parse",
-            "--verify",
-            "-q",
-            &format!("{upstream}^{{commit}}"),
-        ]);
+        let onto = self.commit_of(upstream);
         if onto.is_empty() {
             self.fail(format!("invalid upstream '{upstream}'"));
             return None;

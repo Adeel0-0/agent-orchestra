@@ -214,7 +214,7 @@ fn or_empty(tree: &str) -> &str {
 
 /// A new private folder in the system's temporary folder, removed when dropped (Go:
 /// `os.MkdirTemp` and `defer os.RemoveAll`).
-pub(super) struct Scratch(String);
+pub(super) struct Scratch(pub(super) String);
 
 impl Scratch {
     pub(super) fn new(prefix: &str) -> Result<Self, PathError> {
@@ -223,14 +223,19 @@ impl Scratch {
             // An empty TMPDIR, which Go reads as no TMPDIR.
             "/tmp".clone_into(&mut parent);
         }
+        Self::new_in(&parent, prefix)
+    }
+
+    /// A new folder in `parent` (Go: `os.MkdirTemp`).
+    pub(super) fn new_in(parent: &str, prefix: &str) -> Result<Self, PathError> {
         let mut tries = 0;
         loop {
             let mut random = [0_u8; 4];
             getrandom::fill(&mut random).map_err(|err| {
-                PathError::new("mkdir", &parent, io::Error::other(err.to_string()))
+                PathError::new("mkdir", parent, io::Error::other(err.to_string()))
             })?;
             let name = format!("{prefix}{}", u32::from_le_bytes(random));
-            let path = gopath::join(Style::NATIVE, &parent, &name);
+            let path = gopath::join(Style::NATIVE, parent, &name);
             tries += 1;
             match make_private_dir(&path) {
                 Ok(()) => return Ok(Self(path)),

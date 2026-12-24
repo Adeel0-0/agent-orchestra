@@ -11,13 +11,14 @@ use orchestra_platform::find;
 use orchestra_platform::gopath::{self, Style};
 
 use super::{ApiError, Manager, closed_status, conflict, event, with_store};
-use crate::app::gitrun::{GIT_TIMEOUT, GIT_WRITE_TIMEOUT, GitRunError, last_line};
+use crate::app::gitrun::{GIT_TIMEOUT, GIT_WRITE_TIMEOUT, GitRunError, git_run_with, last_line};
 use crate::app::turns::first_line;
 use crate::app::worktree::{
     BRANCH_PREFIX, FORGED_LINK, GitFn, SessionRepo, ahead_count, changed_paths, current_branch,
     project_git, remove_worktree, worktree_root,
 };
 use crate::core::config::{self, Config};
+use crate::gitsync::{PushGuard, Route};
 use crate::gojson::Value;
 use crate::players::Map;
 use crate::store::{Session, py_strip};
@@ -309,15 +310,18 @@ impl Manager {
             ));
         }
         let check = || self.check_route(&s.session.project_id, &s.project, &remote, confirm);
-        check()?;
-        let refspec = format!("refs/heads/{0}:refs/heads/{0}", repo.branch);
-        pgit(
-            GIT_WRITE_TIMEOUT,
-            &["push", "--end-of-options", &remote, &refspec],
-        )
-        .map_err(|err| ApiError::Conflict(format!("Push failed: {err}")))?;
-        // That took time, and gh reads the settings again.
-        check()?;
+        let route = check()?;
+        let branch = format!("refs/heads/{}", repo.branch);
+        let pushed = push_along(&s.project, &remote, &branch, &route);
+        // That took time, and gh reads the settings again. A push that was refused because
+        // they changed is this question too.
+        match (pushed, check()) {
+            (_, Err(ask @ ApiError::Confirm { .. })) => return Err(ask),
+            (Err(err), _) => return Err(ApiError::Conflict(format!("Push failed: {err}"))),
+            (Ok(()), again) => {
+                again?;
+            }
+        }
         let args = [
             "pr",
             "create",
@@ -391,6 +395,30 @@ fn fill_state(state: &mut Map, project: &str, repo: &SessionRepo, cfg: Option<&C
         Value::Bool(has_remote(&pgit, &remote_name(cfg))),
     );
     set("gh_available", Value::Bool(find::resolve("gh").is_some()));
+}
+
+/// Pushes `name` to the project's remote, and to no other address than those in `route` (Go:
+/// `pushAlong`). None of the project's hooks run.
+fn push_along(project: &str, remote: &str, name: &str, route: &Route) -> Result<(), String> {
+    let dir = project_git(project)(
+        GIT_TIMEOUT,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .map_err(|err| err.to_string())?;
+    let guard = PushGuard::new(dir.trim(), "", route)?;
+    let refspec = format!("{name}:{name}");
+    let push = guard.push();
+    let mut args: Vec<&str> = push.iter().map(String::as_str).collect();
+    args.extend(["--end-of-options", remote, &refspec]);
+    git_run_with(
+        project,
+        GIT_WRITE_TIMEOUT,
+        &guard.config(),
+        guard.env(),
+        &args,
+    )
+    .map(drop)
+    .map_err(|err| err.to_string())
 }
 
 /// Refuses an empty commit, and one that would record a repository the agent created

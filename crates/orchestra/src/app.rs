@@ -36,7 +36,7 @@ mod errors;
 mod events;
 mod gh;
 mod gitread;
-mod gitrun;
+pub(crate) mod gitrun;
 mod gohttp;
 mod httptime;
 mod hub;
