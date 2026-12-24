@@ -26,6 +26,12 @@ type Route struct {
 	// Settings are the other settings that can send a push elsewhere (see steers), by
 	// name. Values can hold credentials, so only a hash of them is kept.
 	Settings map[string]string `json:"settings,omitempty"`
+
+	// How to use exactly this route; never stored or shown.
+	pin    *Pin     // for a fetch, see FetchFrom
+	pushTo []string // the push addresses as git has them, see PushGuard
+	// receivePack is remote.<name>.receivepack, "" if it is not set.
+	receivePack string
 }
 
 // ErrNoRemote is ReadRoute's error when git knows no such remote.
@@ -45,9 +51,12 @@ func ReadRoute(git func(args ...string) (string, error), remote string) (Route, 
 	if err != nil {
 		return Route{}, err
 	}
-	values := map[string]string{}
+	values, receivePack := map[string]string{}, ""
 	fields := strings.Split(list, "\x00") // scope, setting, scope, setting, ...
 	for i := 0; i+1 < len(fields); i += 2 {
+		if value, ok := strings.CutPrefix(fields[i+1], "remote."+remote+".receivepack\n"); ok {
+			receivePack = value // the last one counts
+		}
 		// The system's settings are not an agent's to change, and "command" is what
 		// Orchestra passes with -c.
 		if fields[i] == "system" || fields[i] == "command" {
@@ -58,7 +67,8 @@ func ReadRoute(git func(args ...string) (string, error), remote string) (Route, 
 			values[CleanName(name)] += fields[i+1] + "\x00"
 		}
 	}
-	r := Route{Fetch: cleanAddresses(fetch), Push: cleanAddresses(push), Settings: map[string]string{}}
+	r := Route{Fetch: cleanAddresses(fetch), Push: cleanAddresses(push), Settings: map[string]string{},
+		pin: newPin(remote, fetch, list), pushTo: lines(push), receivePack: receivePack}
 	for name, all := range values {
 		r.Settings[name] = shortHash(all)
 	}
@@ -240,11 +250,11 @@ func CleanName(name string) string {
 }
 
 func cleanAddresses(out string) string {
-	lines := strings.Split(strings.TrimRight(strings.ReplaceAll(out, "\r\n", "\n"), "\n"), "\n")
-	for i, line := range lines {
-		lines[i] = CleanAddress(line)
+	all := lines(out)
+	for i, line := range all {
+		all[i] = CleanAddress(line)
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(all, "\n")
 }
 
 // CleanAddress makes an address fit to store, compare and show, without credentials.
