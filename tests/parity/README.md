@@ -432,6 +432,8 @@ made-up agents, D-Bus (the keyring) points at a socket that doesn't exist, and
 openrouter.ai is a server in the test, behind a proxy that connects to nothing else.
 `models` without a connection is also compared on Windows: it reads no key, and the proxy
 it is told to use doesn't exist.
+`shortcut` runs on every system (`shortcut_test.go`): the home folder, the Start menu folder
+and the XDG folder are all temporary.
 
 ## Not covered yet
 

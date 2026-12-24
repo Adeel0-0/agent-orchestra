@@ -767,3 +767,52 @@ fn an_empty_tmpdir_does_not_change_the_recorded_tree() {
     let log = fs::read_to_string(temp.join(".orchestra").join("events.jsonl")).unwrap();
     assert!(log.contains(&format!("\"tree\": \"{tree}\"")), "{log}");
 }
+
+/// Go: `TestShortcutCreatesAndRemovesTheLauncher`. Every folder it could use is temporary.
+#[test]
+fn shortcut_creates_and_removes_the_launcher() {
+    let temp = TempDir::new();
+    let home = temp.path();
+    let app_data = home.join("AppData").join("Roaming");
+    let data = home.join(".local").join("share");
+    let run = |args: &[&str]| {
+        let out = Command::new(BIN)
+            .args(args)
+            .current_dir(home)
+            .env("APPDATA", &app_data) // the Windows Start menu lives under it
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env("XDG_DATA_HOME", &data)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (out.status.code(), text(out.stdout), text(out.stderr))
+    };
+    let path = if cfg!(windows) {
+        app_data.join(r"Microsoft\Windows\Start Menu\Programs\Agent Orchestra.lnk")
+    } else if cfg!(target_os = "macos") {
+        home.join("Applications").join("Agent Orchestra.command")
+    } else {
+        data.join("applications").join("agent-orchestra.desktop")
+    };
+    let (code, out, err) = run(&["shortcut"]);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert_eq!(
+        out,
+        format!(
+            "Added {}\nIt opens the Orchestra workspace in your browser. Remove it with: orchestra shortcut --remove\n",
+            path.display()
+        )
+    );
+    assert!(fs::metadata(&path).unwrap().len() > 0);
+    // Removing again is not an error.
+    for _ in 0..2 {
+        let removed = format!("Removed {}\n", path.display());
+        assert_eq!(
+            run(&["shortcut", "--remove"]),
+            (Some(0), removed, String::new())
+        );
+        assert!(!path.exists());
+    }
+}

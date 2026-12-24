@@ -11,6 +11,7 @@ use super::Io;
 use super::agents;
 use super::args::{Parsed, go_float_to_int, py_list};
 use super::launch;
+use super::shortcut;
 use super::usage::{Action, Command};
 use crate::core::bus::{EventBus, LockManager};
 use crate::core::config::{self, Config, PathError, is_not_exist, json};
@@ -45,6 +46,7 @@ pub fn dispatch(c: &Command, p: &Parsed, io: &mut Io<'_>) -> i32 {
         Action::Ui => launch::cmd_ui(p, io),
         Action::Doctor => agents::cmd_doctor(p, io),
         Action::Models => agents::cmd_models(p, io),
+        Action::Shortcut => shortcut::cmd_shortcut(p, io),
         Action::Version => {
             sayln!(io.out, "{}", version_string());
             0
