@@ -7,13 +7,15 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 
 use orchestra_platform::keys::{self, KeyError};
+use orchestra_platform::terminal::{self, Hidden};
 
 use super::Io;
+use crate::core::bus::StopSignal;
 
 /// The prompt (Go: `keyPrompt`).
 const PROMPT: &str = "OpenRouter API key (hidden): ";
 
-/// How often Ctrl+C is looked for, and a terminal that has nothing to read yet.
+/// How often a signal is looked for, and a terminal that has nothing to read yet.
 const POLL: Duration = Duration::from_millis(25);
 /// The exit code after Ctrl+C.
 const INTERRUPTED_EXIT: i32 = 130;
@@ -39,7 +41,14 @@ impl fmt::Display for PromptError {
 }
 
 pub(super) fn cmd_openrouter_key(io: &mut Io<'_>) -> i32 {
-    save(read_hidden, keys::set_key, io)
+    let set = |key: &str| {
+        let saved = keys::set_key(key);
+        // The keyring may have taken its time (a locked one asks the user). A key pasted
+        // again meanwhile must not reach the shell.
+        terminal::drop_typed();
+        saved
+    };
+    save(read_hidden, set, io)
 }
 
 fn save(
@@ -87,48 +96,92 @@ fn save(
     }
 }
 
-/// Shows the prompt at once: it doesn't end a line.
-fn prompt(io: &mut Io<'_>) {
-    let _ = write!(io.out, "{PROMPT}");
-    let _ = io.out.flush();
+/// Shows the prompt at once: it doesn't end a line. `false` when its reader is gone, as in
+/// `openrouter-key | tee log` after Ctrl+C.
+fn prompt(io: &mut Io<'_>) -> bool {
+    let shown = write!(io.out, "{PROMPT}").and_then(|()| io.out.flush());
+    !shown.is_err_and(|err| err.kind() == std::io::ErrorKind::BrokenPipe)
 }
 
-/// Reads one line with the terminal's echo off, also putting it back after Ctrl+C.
-#[cfg(unix)]
+/// Reads one line with the terminal's echo off, and puts the terminal back however that ends
+/// (Go: `readHiddenLine`).
 fn read_hidden(io: &mut Io<'_>) -> Result<String, PromptError> {
     use std::io::IsTerminal as _;
 
     if !std::io::stdin().is_terminal() {
         return Err(PromptError::NotInteractive);
     }
-    // Before the echo is turned off: Ctrl+C must not end the program without putting the
-    // terminal back.
-    if !super::commands::stop_on_interrupt(io) {
+    // First: nothing may end the program while the echo is off.
+    let cancelled = StopSignal::new();
+    if let Err(err) = catch(&io.stop, &cancelled) {
+        let _ = writeln!(
+            io.err,
+            "orchestra-rs: warning: Ctrl+C can't be caught: {err}"
+        );
         return Err(PromptError::NotInteractive);
     }
-    let echo = orchestra_platform::terminal::EchoOff::new().ok_or(PromptError::NotInteractive)?;
-    prompt(io);
+    let hidden = Hidden::new().ok_or(PromptError::NotInteractive)?;
+    let result = if prompt(io) {
+        wait_for_line(&cancelled)
+    } else {
+        Err(PromptError::Cancelled)
+    };
+    drop(hidden); // before the new line: writing can fail or wait
+    let _ = write!(io.out, "{NEW_LINE}");
+    result
+}
+
+/// What ends the prompt's line.
+const NEW_LINE: &str = if cfg!(windows) { "\r\n" } else { "\n" };
+
+/// The line is read on a thread of its own, which nothing can wake if no more is typed.
+fn wait_for_line(cancelled: &StopSignal) -> Result<String, PromptError> {
     let (typed, line) = channel();
     let reader = std::thread::Builder::new().spawn(move || {
         let _ = typed.send(read_line());
     });
-    let result = loop {
-        if reader.is_err() || io.stop.is_stopped() {
-            break Err(PromptError::Cancelled);
+    if reader.is_err() {
+        return Err(PromptError::Cancelled);
+    }
+    loop {
+        if cancelled.is_stopped() {
+            return Err(PromptError::Cancelled);
         }
         match line.recv_timeout(POLL) {
-            Ok(line) => break line.ok_or(PromptError::Cancelled),
+            Ok(line) => return line.ok_or(PromptError::Cancelled),
             Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break Err(PromptError::Cancelled),
+            Err(RecvTimeoutError::Disconnected) => return Err(PromptError::Cancelled),
         }
-    };
-    let _ = writeln!(io.out);
-    drop(echo);
-    result
+    }
+}
+
+/// From now on `cancelled` is given by everything that must cancel the prompt, and `stop` by
+/// what would have ended the program: that also ends the saving after it.
+#[cfg(unix)]
+fn catch(stop: &StopSignal, cancelled: &StopSignal) -> std::io::Result<()> {
+    use orchestra_platform::terminal::{PROMPT_SIGNALS, ends_program};
+
+    let (stop, cancelled) = (stop.clone(), cancelled.clone());
+    crate::interrupt::on_signals(&PROMPT_SIGNALS, move |signal| {
+        if ends_program(signal) {
+            stop.stop();
+        }
+        cancelled.stop();
+    })
+}
+
+/// Ctrl+Break, and Ctrl+C while the key is saved: at the prompt that is a character.
+#[cfg(not(unix))]
+fn catch(stop: &StopSignal, cancelled: &StopSignal) -> std::io::Result<()> {
+    let (stop, cancelled) = (stop.clone(), cancelled.clone());
+    crate::interrupt::on_interrupt(move || {
+        stop.stop();
+        cancelled.stop();
+    })
 }
 
 /// One line of stdin, byte by byte, so nothing after it is taken; `None` when it ends or
-/// fails before the first byte.
+/// fails before the first byte, or because the terminal is gone.
 #[cfg(unix)]
 fn read_line() -> Option<String> {
     use std::io::{ErrorKind, Read as _};
@@ -144,29 +197,17 @@ fn read_line() -> Option<String> {
             Err(err) if err.kind() == ErrorKind::Interrupted => {}
             // Another program left the terminal in non-blocking mode: Go waits too.
             Err(err) if err.kind() == ErrorKind::WouldBlock => std::thread::sleep(POLL),
-            _ if line.is_empty() => return None,
+            _ if line.is_empty() || terminal::is_gone() => return None,
             _ => break,
         }
     }
     Some(keys::text_from_bytes(&line))
 }
 
-/// Reads one line from the console character by character: Ctrl+C is one of them.
+/// One line of the console, character by character.
 #[cfg(windows)]
-fn read_hidden(io: &mut Io<'_>) -> Result<String, PromptError> {
-    use orchestra_platform::terminal::{RawConsole, edited_line};
-
-    let console = RawConsole::new().ok_or(PromptError::NotInteractive)?;
-    prompt(io);
-    let line = edited_line(|| console.next_unit());
-    let _ = write!(io.out, "\r\n");
-    drop(console);
-    line.ok_or(PromptError::Cancelled)
-}
-
-#[cfg(not(any(unix, windows)))]
-fn read_hidden(_: &mut Io<'_>) -> Result<String, PromptError> {
-    Err(PromptError::NotInteractive)
+fn read_line() -> Option<String> {
+    terminal::edited_line(terminal::next_unit)
 }
 
 #[cfg(test)]

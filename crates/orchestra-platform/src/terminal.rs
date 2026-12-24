@@ -1,9 +1,9 @@
 //! Reading a secret from the terminal without showing it (Go: `readHiddenLine` in
 //! `internal/openrouter/term_{unix,windows}.go`).
 //!
-//! Linux and macOS keep line editing and only stop the echo ([`EchoOff`]); the caller reads
-//! the line. Windows gives single characters ([`RawConsole`]) and [`edited_line`] does the
-//! editing. Both put the terminal back when they are dropped.
+//! [`Hidden`] stops the echo until it is dropped. Linux and macOS keep line editing; the
+//! caller reads the line. Windows gives single characters (`next_unit`) and [`edited_line`]
+//! does the editing.
 
 #[cfg(unix)]
 mod unix;
@@ -11,22 +11,24 @@ mod unix;
 mod windows;
 
 #[cfg(unix)]
-pub use unix::EchoOff;
+pub use unix::{Hidden, PROMPT_SIGNALS, drop_typed, ends_program, is_gone};
 #[cfg(windows)]
-pub use windows::RawConsole;
+pub use windows::{Hidden, drop_typed, next_unit};
 
-/// Ctrl+C as a character.
+/// Ctrl+C and Ctrl+Z as characters. Neither is a part of a key.
 const CTRL_C: u16 = 3;
+const CTRL_Z: u16 = 26;
 
 /// The line typed on a console that gives single UTF-16 units: Enter ends it, Backspace
-/// deletes a character, Ctrl+C cancels (`None`), and so does `next` when it has no more.
+/// deletes a character, Ctrl+C and Ctrl+Z cancel (`None`), and so does `next` when it has no
+/// more.
 #[cfg_attr(not(windows), allow(dead_code, reason = "tested on every system"))]
 pub fn edited_line(mut next: impl FnMut() -> Option<u16>) -> Option<String> {
     let mut units: Vec<u16> = Vec::new();
     loop {
         match next()? {
             0x0d | 0x0a => return Some(String::from_utf16_lossy(&units)),
-            CTRL_C => return None,
+            CTRL_C | CTRL_Z => return None,
             0x08 => {
                 units.pop();
                 // The other half of a character outside the basic plane.
@@ -62,6 +64,7 @@ mod tests {
             ("\u{8}\u{8}a\r", Some("a")),
             ("a😀\u{8}b\r", Some("ab")),
             ("ab\u{3}c\r", None),
+            ("ab\u{1a}c\r", None),
             ("no end", None),
         ] {
             assert_eq!(typed(text).as_deref(), want, "{text:?}");

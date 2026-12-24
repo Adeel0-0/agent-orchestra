@@ -1459,3 +1459,11 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Broken Go builds:** 7, all caught. The new tests also ran 12 times on one CPU.
 - **Not tested:** the Windows and macOS code (it compiles; no console or Mac here or in CI's tests).
 - **Next:** the same in Rust, with these cases in `TestKeyPromptMatches`; then `chat`.
+
+## 2026-12-24 Claude: #70 in Rust
+
+- **Status / writer:** done, not reviewed, no PR yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `d79ceb4` (#70 merged; 18 of its 19 checks green, the Intel Mac build got no machine). **Go reference is now `d79ceb4`:** Rust has every security and data-loss fix up to it.
+- **Port:** `orchestra_platform::terminal` (one `Hidden` guard for every system, `drop_typed`), `interrupt::on_signals` (tokio's `signal` feature, already approved), `cli/key.rs`. Windows also catches Ctrl+Break, and the prompt and the saving use the same code on every system.
+- **Checks:** `TestKeyPromptMatches` has 18 cases now and looks at what is left for the shell; three new comparison tests (output in a pipe, a second paste while saving, a hangup). They run both programs, also on a single CPU. 6 deliberately broken Rust builds caught. 72 comparison tests in all.
+- **Not tested:** the Windows and macOS prompt on a real console, as in Go.
+- **Next:** reviews and the PR (ask the owner); then `chat`, the last command.

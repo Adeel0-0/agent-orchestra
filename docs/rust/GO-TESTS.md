@@ -2,11 +2,11 @@
 
 Generated from `main` at `4a3bdd7`. The 3 Go tests added by the Job Object fix (#23)
 the 1 added by the `.cmd` guard fix (#24) and the 10 added by the transcript and keyring
-hardening (#29) were added by hand; the Go reference is now `20f6b48`. The 16 added by the
+hardening (#29) were added by hand; the Go reference is now `d79ceb4`. The 16 added by the
 `Run` cmd guard and git option-name fix (runner, gitsync, app and daemon, 2026-12-07) were also added
 by hand and are not in the counts below. So were the 13 added by the daemon lock, cursor and temp-file fix
 (daemon and bus, 2026-12-08), and those of the handoff, push-address and exact-commit fixes
-(#58, #59, #63 and #65; daemon, gitsync and app, 2026-12-23 and 2026-12-24). Each Go test needs a Rust test
+(#58, #59, #63, #65 and #70; daemon, gitsync, app and openrouter, 2026-12-23 and 2026-12-24). Each Go test needs a Rust test
 that checks the same behavior, or a reason, approved by the owner, why it doesn't.
 Write the Rust test before the Rust code, and put its name in the **Rust test** column.
 
@@ -408,6 +408,16 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestSSEMidstreamErrorIsNotSuccess` |  | pass | `openrouter::client::tests::sse_midstream_error_is_not_success` |
 | `TestSSETruncatedOrInvalidStreamIsError` |  | pass | `openrouter::client::tests::sse_truncated_or_invalid_stream_is_error` |
 | `TestSaveKeyInteractive` |  | pass | `cli::key::tests::save_key_interactive` (extra: `a_key_that_cannot_be_saved_is_exit_2`) |
+| `TestHiddenPromptReadsOneLine` |  | not built | the comparison suite's `TestKeyPromptMatches` (`a key`) (both programs on a real terminal, Linux only) |
+| `TestCtrlDEndsTheLine` |  | not built | the comparison suite's `TestKeyPromptMatches` (`Ctrl+D after a key`) (both programs on a real terminal, Linux only) |
+| `TestCtrlZCancelsTheHiddenPrompt` |  | not built | the comparison suite's `TestKeyPromptMatches` (`Ctrl+Z after a key`) (both programs on a real terminal, Linux only) |
+| `TestASignalCancelsTheHiddenPrompt` |  | not built | the comparison suite's `TestKeyPromptMatches` (`Ctrl+C`, `terminated`, `hung up`, `Ctrl+\`, `stopped`) (both programs on a real terminal, Linux only) |
+| `TestAStoppedHiddenPromptIsCancelledWhenItGoesOn` |  | not built | the comparison suite's `TestKeyPromptMatches` (`going on after a stop`) (both programs on a real terminal, Linux only) |
+| `TestTheRestOfAPasteIsDropped` |  | not built | the comparison suite's `TestKeyPromptMatches` (`only the first line`) (both programs on a real terminal, Linux only) |
+| `TestWhatWasTypedBeforeThePromptIsDropped` |  | not built | the comparison suite's `TestKeyPromptMatches` (`typed before the prompt`) (both programs on a real terminal, Linux only) |
+| `TestAReaderThatIsGoneLeavesTheEchoOn` |  | not built | the comparison suite's `TestKeyPromptIntoAPipeMatches` (both programs on a real terminal, Linux only) |
+| `TestAHangupDoesNotSaveAPartOfTheKey` |  | not built | the comparison suite's `TestKeyPromptThatHangsUpSavesNothing` (both programs on a real terminal, Linux only) |
+| `TestAKeyPastedAgainWhileSavingIsDropped` |  | not built | the comparison suite's `TestKeyPastedAgainWhileSavingIsDropped` (both programs on a real terminal, Linux only) |
 | `TestSecurityAddLineQuotesEachField` |  | pass | `keys::keychain_text::tests::the_save_command_quotes_like_go` |
 | `TestSecurityAddLineRefusesLineBreaksAndNUL` |  | pass | `keys::keychain_text::tests::the_save_command_refuses_line_breaks_and_nul` |
 | `TestStepLimitFinishesWithError` |  | pass | `openrouter::player::tests::step_limit_finishes_with_error` |

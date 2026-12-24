@@ -2,7 +2,6 @@
 //! real prompt is run on a terminal in `tests/parity`. Nothing here reaches a keyring.
 
 use super::*;
-use crate::core::bus::StopSignal;
 
 fn run(
     read: Result<&str, PromptError>,
