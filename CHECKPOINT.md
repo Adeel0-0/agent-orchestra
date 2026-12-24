@@ -1451,9 +1451,11 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 
 ## 2026-12-24 Claude: the key prompt always puts the terminal back (Go first)
 
-- **Status / writer:** Go change done, not reviewed, no PR yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `05175c0` (#69 merged, all 19 checks green).
+- **Status / writer:** Go change done and reviewed; the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `05175c0` (#69 merged, all 19 checks green).
 - **Why:** three points of the security review of #69 that Go has too. After Ctrl+Z and `fg` the typed key was visible; the rest of a pasted text went to the shell; a signal left the terminal without echo.
 - **Fix (`internal/openrouter/term_*.go`):** Linux and macOS: Ctrl+Z, SIGTERM, SIGHUP and SIGQUIT cancel the prompt like Ctrl+C (exit 130), and so does going on after a SIGSTOP. Ctrl+Z is not ignored, because the terminal then drops what was typed so far and the rest would be saved as the key. What was typed before the prompt or after the line is dropped. Windows: Ctrl+Break cancels too, and the console's input is dropped the same way.
 - **Checks:** `term_linux_test.go` runs the prompt in its own process on a real terminal; every new test failed before the fix. `TestKeyCommandEndsWhileTheKeyringHangs` now waits for the prompt before it types.
+- **Security review:** nothing high; 2 medium and 6 low. Fixed: with the output in a pipe (`| tee log`) Ctrl+C could still leave the terminal without echo; a hangup right after Ctrl+D could save a part of the key; a key pasted again while the keyring was asked reached the shell; Ctrl+Z on Windows became part of the key; one new test failed at random. Left: a few low points; the owner has the details outside this public repository.
+- **Broken Go builds:** 7, all caught. The new tests also ran 12 times on one CPU.
 - **Not tested:** the Windows and macOS code (it compiles; no console or Mac here or in CI's tests).
-- **Next:** security review and PR (ask the owner); the same in Rust, with these cases in `TestKeyPromptMatches`; then `chat`.
+- **Next:** the same in Rust, with these cases in `TestKeyPromptMatches`; then `chat`.

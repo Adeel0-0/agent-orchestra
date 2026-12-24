@@ -14,12 +14,13 @@ import (
 
 var flushConsoleInput = windows.NewLazySystemDLL("kernel32.dll").NewProc("FlushConsoleInputBuffer")
 
-// dropTyped drops what was typed and not read. If that fails, nothing else can be done.
-func dropTyped(h windows.Handle) { flushConsoleInput.Call(uintptr(h)) }
+// dropTyped drops what was typed on the stdin console and not read. If that fails, nothing
+// else can be done.
+func dropTyped(stdin *os.File) { flushConsoleInput.Call(stdin.Fd()) }
 
 // readHiddenLine reads a console line one character at a time with echo, line
 // editing and Ctrl+C processing off, like Python's getpass on Windows: Enter
-// ends, Backspace deletes, Ctrl+C cancels, and so does Ctrl+Break. A redirected stdin
+// ends, Backspace deletes, Ctrl+C and Ctrl+Z cancel, and so does Ctrl+Break. A redirected stdin
 // (pipe, file, or a mintty pty) is refused rather than read with echo.
 //
 // What was typed before the prompt was visible, so it is dropped. So is what follows the
@@ -39,11 +40,11 @@ func readHiddenLine(stdin *os.File, out io.Writer) (string, error) {
 	if err := windows.SetConsoleMode(h, raw); err != nil {
 		return "", ErrNotInteractive
 	}
+	defer fmt.Fprint(out, "\r\n") // after the console is back: writing can fail or wait
 	defer windows.SetConsoleMode(h, mode)
-	dropTyped(h)
-	defer dropTyped(h)
+	dropTyped(stdin)
+	defer dropTyped(stdin)
 	fmt.Fprint(out, keyPrompt)
-	defer fmt.Fprint(out, "\r\n")
 
 	type result struct {
 		line string
@@ -76,7 +77,7 @@ func readConsoleLine(h windows.Handle) (string, error) {
 		switch c := buf[0]; c {
 		case '\r', '\n':
 			return string(utf16.Decode(units)), nil
-		case 3: // Ctrl+C
+		case 3, 26: // Ctrl+C, and Ctrl+Z, which is no part of a key
 			return "", ErrCancelled
 		case '\b':
 			if len(units) > 0 {

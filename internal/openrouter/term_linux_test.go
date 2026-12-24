@@ -26,8 +26,14 @@ func TestPromptHelper(t *testing.T) {
 	if os.Getenv(promptHelperEnv) == "" {
 		t.Skip("only as another test's process")
 	}
-	line, err := readHiddenLine(os.Stdin, os.Stdout)
 	result := os.NewFile(3, "result")
+	if os.Getenv(promptHelperEnv) == "save" {
+		useVault(t, &slowVault{memoryVault{stored: map[string]string{}}, result})
+		fmt.Fprint(result, SaveKeyInteractive(os.Stdin, os.Stdout))
+		result.Close()
+		os.Exit(0)
+	}
+	line, err := readHiddenLine(os.Stdin, os.Stdout)
 	if errors.Is(err, ErrCancelled) {
 		fmt.Fprint(result, "cancelled")
 	} else {
@@ -35,6 +41,18 @@ func TestPromptHelper(t *testing.T) {
 	}
 	result.Close()
 	os.Exit(0)
+}
+
+// slowVault is a keyring that takes its time: it says "asked " and saves after a while.
+type slowVault struct {
+	memoryVault
+	asked io.Writer
+}
+
+func (v *slowVault) Set(service, account, value string) error {
+	fmt.Fprint(v.asked, "asked ")
+	time.Sleep(300 * time.Millisecond)
+	return v.memoryVault.Set(service, account, value)
 }
 
 type prompt struct {
@@ -61,8 +79,15 @@ func newPrompt(t *testing.T) *prompt {
 	p.user, err = os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
 	must(err)
 	t.Cleanup(func() { p.user.Close() })
-	must(unix.IoctlSetPointerInt(int(p.user.Fd()), unix.TIOCSPTLCK, 0))
-	n, err := unix.IoctlGetInt(int(p.user.Fd()), unix.TIOCGPTN)
+	// Not Fd(): that would make Close wait for the reader below.
+	raw, err := p.user.SyscallConn()
+	must(err)
+	var n int
+	must(raw.Control(func(fd uintptr) {
+		if err = unix.IoctlSetPointerInt(int(fd), unix.TIOCSPTLCK, 0); err == nil {
+			n, err = unix.IoctlGetInt(int(fd), unix.TIOCGPTN)
+		}
+	}))
 	must(err)
 	p.terminal, err = os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|unix.O_NOCTTY, 0)
 	must(err)
@@ -107,6 +132,13 @@ func (p *prompt) eventually(what string, done func() bool) {
 // start runs the prompt and returns once it is shown.
 func (p *prompt) start() {
 	p.t.Helper()
+	p.run("read", p.terminal)
+	p.eventually("the prompt", func() bool { return strings.Contains(p.screen(), keyPrompt) })
+}
+
+// run starts the helper with its output to stdout.
+func (p *prompt) run(mode string, stdout *os.File) {
+	p.t.Helper()
 	read, write, err := os.Pipe()
 	if err != nil {
 		p.t.Fatal(err)
@@ -115,15 +147,21 @@ func (p *prompt) start() {
 	p.result = read
 	p.t.Cleanup(func() { read.Close() })
 	p.cmd = exec.Command(os.Args[0], "-test.run=^TestPromptHelper$")
-	p.cmd.Env = append(os.Environ(), promptHelperEnv+"=1")
-	p.cmd.Stdin, p.cmd.Stdout, p.cmd.Stderr, p.cmd.ExtraFiles = p.terminal, p.terminal, p.terminal, []*os.File{write}
+	p.cmd.Env = append(os.Environ(), promptHelperEnv+"="+mode)
+	p.cmd.Stdin, p.cmd.Stdout, p.cmd.Stderr, p.cmd.ExtraFiles = p.terminal, stdout, p.terminal, []*os.File{write}
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	if err := p.cmd.Start(); err != nil {
 		p.t.Fatal(err)
 	}
 	timer := time.AfterFunc(20*time.Second, func() { p.cmd.Process.Kill() })
 	p.t.Cleanup(func() { timer.Stop(); p.cmd.Process.Kill(); p.cmd.Wait() })
-	p.eventually("the prompt", func() bool { return strings.Contains(p.screen(), keyPrompt) })
+}
+
+// typesHalf types a part of a key and lets the terminal take it in.
+func (p *prompt) typesHalf(text string) {
+	p.t.Helper()
+	p.types(text)
+	time.Sleep(100 * time.Millisecond)
 }
 
 // ends waits for the end and checks what the prompt returned, that the terminal is as it was
@@ -142,11 +180,18 @@ func (p *prompt) ends(want string) {
 	if *after != p.before {
 		p.t.Error("the terminal was not put back")
 	}
-	if strings.Contains(p.screen(), "sk-") {
-		p.t.Errorf("the screen shows the key: %q", p.screen())
-	}
 	if left, err := unix.IoctlGetInt(p.fd, unix.TIOCINQ); err != nil || left != 0 {
 		p.t.Errorf("%d bytes are left for the next program (%v)", left, err)
+	}
+	// The terminal doesn't count a line that has no end yet, so end it. The mark also comes
+	// after everything else on the screen.
+	p.types("=\n")
+	p.eventually("the mark", func() bool { return strings.Contains(p.screen(), "=") })
+	if left, err := unix.IoctlGetInt(p.fd, unix.TIOCINQ); err != nil || left != len("=\n") {
+		p.t.Errorf("a part of a line is left for the next program: %d bytes (%v)", left, err)
+	}
+	if strings.Contains(p.screen(), "sk-") {
+		p.t.Errorf("the screen shows the key: %q", p.screen())
 	}
 }
 
@@ -173,7 +218,7 @@ func TestASignalCancelsTheHiddenPrompt(t *testing.T) {
 		t.Run(sig.String(), func(t *testing.T) {
 			p := newPrompt(t)
 			p.start()
-			p.types("sk-half")
+			p.typesHalf("sk-half")
 			p.cmd.Process.Signal(sig)
 			p.ends("cancelled")
 		})
@@ -212,4 +257,68 @@ func TestWhatWasTypedBeforeThePromptIsDropped(t *testing.T) {
 	p.start()
 	p.types("sk-typed\n")
 	p.ends(`"sk-typed" <nil>`)
+}
+
+// `openrouter-key | tee log`: Ctrl+C ends tee too. Writing to it must not end the program
+// before the terminal is back.
+func TestAReaderThatIsGoneLeavesTheEchoOn(t *testing.T) {
+	for name, early := range map[string]bool{"before the prompt": true, "after the prompt": false} {
+		t.Run(name, func(t *testing.T) {
+			p := newPrompt(t)
+			reader, stdout, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if early {
+				reader.Close()
+			}
+			p.run("read", stdout)
+			stdout.Close()
+			if !early {
+				if _, err := io.ReadFull(reader, make([]byte, len(keyPrompt))); err != nil {
+					t.Fatal(err)
+				}
+				reader.Close()
+				p.cmd.Process.Signal(syscall.SIGINT)
+			}
+			p.ends("cancelled")
+		})
+	}
+}
+
+// A closed window or a lost connection must not save the part that was typed.
+func TestAHangupDoesNotSaveAPartOfTheKey(t *testing.T) {
+	for i := 0; i < 10; i++ { // the end of the input and the signal race
+		p := newPrompt(t)
+		p.start()
+		p.typesHalf("sk-half\x04") // Ctrl+D hands over what was typed so far
+		p.user.Close()
+		// Nothing at all: a second hangup ended the program after it had cancelled.
+		if got, _ := io.ReadAll(p.result); string(got) != "cancelled" && len(got) != 0 {
+			t.Fatalf("the prompt returned %q", got)
+		}
+	}
+}
+
+// Ctrl+D twice ends a line without Enter, as before.
+func TestCtrlDEndsTheLine(t *testing.T) {
+	p := newPrompt(t)
+	p.start()
+	p.typesHalf("sk-typed\x04")
+	p.types("\x04")
+	p.ends(`"sk-typed" <nil>`)
+}
+
+// The echo is back while the keyring is asked, so a second paste is seen, but it must not
+// reach the shell.
+func TestAKeyPastedAgainWhileSavingIsDropped(t *testing.T) {
+	p := newPrompt(t)
+	p.run("save", p.terminal)
+	p.eventually("the prompt", func() bool { return strings.Contains(p.screen(), keyPrompt) })
+	p.types("sk-typed\n")
+	if _, err := io.ReadFull(p.result, make([]byte, len("asked "))); err != nil {
+		t.Fatal(err)
+	}
+	p.types("again\n")
+	p.ends("<nil>")
 }
