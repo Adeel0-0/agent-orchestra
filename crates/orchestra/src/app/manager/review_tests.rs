@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -590,17 +591,13 @@ fn nested_repositories_are_found_in_the_raw_diff() {
     assert!(nested_repositories("").is_empty());
 }
 
-/// How long the made-up agents below need to clean up after their last event.
-const CLEANUP: Duration = Duration::from_millis(400);
-
 /// Starts a turn that changes a file, and returns once its end was announced. The agent is
-/// then still cleaning up.
-fn announced_turn(f: &Review) -> Session {
+/// then still cleaning up, until the channel gets a message.
+fn announced_turn(f: &Review) -> (Session, mpsc::Sender<()>) {
     let session = f.isolated();
     let file = worktree(&session).join("greeting.txt");
     f.on_send(&session.id, move || write_file(&file, "changed\n"));
-    f.player(&session.id)
-        .set_on_cleanup(Box::new(|| std::thread::sleep(CLEANUP)));
+    let cleaned = f.player(&session.id).hold_cleanup();
     f.start(&session.id, "go").unwrap();
     let until = Instant::now() + Duration::from_secs(5);
     while f.events(&session.id, TURN_COMPLETED).is_empty() {
@@ -608,7 +605,7 @@ fn announced_turn(f: &Review) -> Session {
         std::thread::sleep(Duration::from_millis(2));
     }
     assert!(f.manager.busy(&session.id), "the turn is already over");
-    session
+    (session, cleaned)
 }
 
 /// No Go test: Go refuses this (`PORTING.md`). The page lets the user commit as soon as it is
@@ -618,8 +615,13 @@ fn a_commit_right_after_the_end_of_a_turn_waits_for_it() {
     let Some(f) = Review::new("a_commit_right_after_the_end") else {
         return;
     };
-    let session = announced_turn(&f);
+    let (session, cleaned) = announced_turn(&f);
+    let agent = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        cleaned.send(()).unwrap();
+    });
     f.manager.commit(&session.id, &s("right away")).unwrap();
+    agent.join().unwrap();
     let subject = git(&worktree(&session), &["log", "-1", "--format=%s"]);
     assert_eq!(subject, "right away");
 }
@@ -631,10 +633,11 @@ fn a_commit_does_not_wait_for_ever() {
     let Some(f) = Review::with("a_commit_does_not_wait_for_ever", short) else {
         return;
     };
-    let session = announced_turn(&f);
+    let (session, cleaned) = announced_turn(&f);
     assert_eq!(
         conflict_text(f.manager.commit(&session.id, &s("too early"))),
         "Wait for the running turn to finish, or stop it first"
     );
+    cleaned.send(()).unwrap();
     f.finish_turn(&session.id);
 }

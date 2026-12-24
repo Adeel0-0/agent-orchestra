@@ -277,9 +277,7 @@ fn images_are_not_stored_when_the_session_is_busy() {
 #[test]
 fn a_message_right_after_the_end_of_a_turn_waits_for_it() {
     let player = ControlledPlayer::seeing();
-    player.set_on_cleanup(Box::new(|| {
-        std::thread::sleep(std::time::Duration::from_millis(400));
-    }));
+    let cleaned = player.hold_cleanup();
     player.proceed.set(); // every turn ends at once
     let (f, folder, _) = fixture("turns-settle", Arc::clone(&player));
     let sid = new_session(&f, &folder, "{}");
@@ -293,10 +291,14 @@ fn a_message_right_after_the_end_of_a_turn_waits_for_it() {
     for (turns, body) in bodies.into_iter().enumerate() {
         let r = post(&f, &format!("/api/sessions/{sid}/messages"), body);
         assert_eq!(r.code, 202, "message {}: {}", turns + 1, r.body);
-        while ended() <= turns {
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        eventually("the end of the turn", || ended() > turns);
         assert!(f.app.inner.manager.busy(&sid), "the turn is already over");
+        // The agent is done a moment after the next message was sent.
+        let cleaned = cleaned.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            let _ = cleaned.send(());
+        });
     }
     f.app.inner.manager.wait(&sid);
 }

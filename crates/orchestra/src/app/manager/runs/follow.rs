@@ -86,6 +86,8 @@ impl Manager {
             .enable_time()
             .build()
             .map_err(|err| RunError(format!("could not follow session {sid}: {err}")))?;
+        // A message sent by hand may just be ending: its end is not this turn's.
+        self.settle(sid);
         let mut after = with_store(&self.store, |s| s.last_seq(sid))?;
         let mut sub = self.hub.subscribe(&self.store, sid, after)?;
         self.start(sid, &Value::String(prompt.to_owned()), &[])

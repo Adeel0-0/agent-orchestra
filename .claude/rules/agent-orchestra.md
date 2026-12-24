@@ -42,7 +42,9 @@ repository; `CHECKPOINT.md` records its decisions and the current step.
   - **Other bugs:** Rust only. Add a `PORTING.md` row for the difference; it needs no
     separate approval.
 - **Copy Go's behavior exactly**, including its quirks. Never guess what Go does:
-  test it. Any difference must be listed in `PORTING.md` and approved by the owner.
+  test it. Any difference must be listed in `PORTING.md` and approved by the owner
+  (the fix of an ordinary bug, above, counts as approved). Ask when it is not clear
+  whether something is a bug or a quirk to copy.
 - **Crates:** each crate needs the owner's approval before it is added. Approved:
   `serde` (with `derive`), `serde_json` and `getrandom`; for `orchestra-platform`
   only, `windows-sys` (Windows) and `rustix` (Linux and macOS), with the features

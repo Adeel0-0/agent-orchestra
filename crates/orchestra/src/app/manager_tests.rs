@@ -122,6 +122,16 @@ impl ControlledPlayer {
         *lock(&self.send) = Some(f);
     }
 
+    /// Makes every cleanup wait for one message on the returned channel.
+    pub(crate) fn hold_cleanup(&self) -> mpsc::Sender<()> {
+        let (go_on, asked) = mpsc::channel();
+        let asked = Mutex::new(asked);
+        self.set_on_cleanup(Box::new(move || {
+            let _ = lock(&asked).recv_timeout(Duration::from_secs(30));
+        }));
+        go_on
+    }
+
     pub(crate) fn set_on_cleanup(&self, f: Box<dyn Fn() + Send + Sync>) {
         *lock(&self.on_cleanup) = Some(f);
     }
