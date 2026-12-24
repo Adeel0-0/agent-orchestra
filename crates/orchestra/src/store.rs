@@ -667,6 +667,21 @@ impl Store {
         )?)
     }
 
+    /// Whether anything has happened yet in any session of a project (Go's
+    /// `ProjectStarted`).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sql`].
+    pub fn project_started(&self, pid: &str) -> Result<bool, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM events
+\t\t\tWHERE session_id IN (SELECT id FROM sessions WHERE project_id=?))",
+            [pid],
+            |r| r.get(0),
+        )?)
+    }
+
     /// The saved player snapshot, or `None`.
     ///
     /// # Errors

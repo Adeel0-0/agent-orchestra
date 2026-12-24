@@ -142,6 +142,19 @@ func (s *reviewServer) waitVerified(t *testing.T, i, n int) {
 	}
 }
 
+// waitAsked waits until the made-up agent of session i asked for a permission: its turn
+// has begun then.
+func (s *reviewServer) waitAsked(t *testing.T, i int) {
+	t.Helper()
+	deadline := time.Now().Add(turnSettleLimit)
+	for !strings.Contains(s.command(t, "journal "+s.sessions[i]), "permission.requested") {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: session %d asked for nothing within %s", s.tool, i, turnSettleLimit)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func (s *reviewServer) reviewJournal(t *testing.T, i int) string {
 	t.Helper()
 	text, ok := strings.CutPrefix(s.command(t, "journal "+s.sessions[i]), "journal ")
@@ -320,17 +333,48 @@ func reviewSteps() []reviewStep {
 		reviewState("ahead state", "{sid1}"),
 
 		// Pull requests, to the bare repository and the made-up gh. The remote was added,
-		// and is changed below, after the session started: Go goes ahead only when confirm
-		// repeats the address. The Rust port has no such check yet and ignores confirm.
+		// and is changed below, after the session started: it goes ahead only when confirm
+		// repeats what the question says.
+		action("pr to a new address", "{sid1}", conflict, `{"action":"pr","title":"A title"}`),
+		action("pr agreeing to anything", "{sid1}", conflict, `{"action":"pr","title":"A title","confirm":true}`),
 		action("pr", "{sid1}", ok, `{"action":"pr","title":"A title","body":"Some text, 1 + 1.","confirm":"../remote.git"}`),
 		action("pr null texts", "{sid1}", "", `{"action":"pr","title":null,"body":null}`),
 		action("pr failing", "{sid1}", conflict, `{"action":"pr","title":"fail","body":"b"}`),
+		// Each of these is changed back by the next step. None of the secrets may show.
+		// (The title is needed: on Windows, cmd.exe would misread the session's own.)
+		action("pr with another ssh command", "{sid1}", conflict, `{"action":"pr","confirm":"../remote.git"}`).after(
+			inProject("config", "core.sshCommand", "ssh -i fake-secret")),
+		action("pr that would open elsewhere", "{sid1}", conflict, `{"action":"pr"}`).after(func(t *testing.T, s *reviewServer) {
+			runGit(t, project(s), "config", "--unset", "core.sshCommand")
+			runGit(t, project(s), "remote", "add", "upstream", "https://me:fake-secret@example.invalid/x.git?token=fake-secret")
+		}),
+		action("pr to two addresses", "{sid1}", conflict, `{"action":"pr"}`).after(func(t *testing.T, s *reviewServer) {
+			runGit(t, project(s), "remote", "remove", "upstream")
+			runGit(t, project(s), "config", "--add", "remote.origin.pushurl", "../remote.git")
+			runGit(t, project(s), "config", "--add", "remote.origin.pushurl", "ssh://trusted.invalid#@evil.invalid/x\u00e9")
+		}),
+		action("pr after changing it back", "{sid1}", ok, `{"action":"pr","title":"Again"}`).after(
+			inProject("config", "--unset-all", "remote.origin.pushurl")),
+		// A turn that changes settings the whole project shares ends with a notice.
+		named("ask", prompt("{sid1}", "ask")),
+		// Cancelled, not allowed: the end of an allowed turn races with the answer's event.
+		reviewStep{name: "stop asking", method: "POST", raw: req("POST", "/api/sessions/{sid1}/cancel")}.after(func(t *testing.T, s *reviewServer) {
+			s.waitAsked(t, 1)
+			runGit(t, project(s), "config", "alias.x", "fake-secret")
+			runGit(t, project(s), "config", "url.https://me:fake-secret@example.invalid/.insteadOf", "gh:")
+			runGit(t, project(s), "config", "branch.main.description", "a routine note")
+		}),
 		action("pr NUL title", "{sid1}", conflict, `{"action":"pr","title":"a\u0000b","body":"b"}`),
 		action("pr number title", "{sid1}", bad, `{"action":"pr","title":1}`),
 		action("pr empty title", "{sid1}", bad, `{"action":"pr","title":" "}`),
 		action("pr long body", "{sid1}", bad, jsonText(map[string]any{"action": "pr", "title": "t", "body": strings.Repeat("b", 20001)})),
 		action("pr without its remote folder", "{sid1}", conflict, `{"action":"pr","title":"t","body":"b","confirm":"./nowhere.git"}`).after(
 			inProject("remote", "set-url", "origin", "./nowhere.git")),
+		// Agreed to, so the record holds the setting's fingerprint, which must be Go's. The
+		// push itself still fails.
+		action("pr agreeing to a setting", "{sid1}", conflict,
+			`{"action":"pr","confirm":"./nowhere.git\u0000core.sshcommand cba6d6f3af47e74e"}`).after(
+			inProject("config", "core.sshCommand", "ssh -i fake-secret")),
 		action("pr other remote", "{sid1}", conflict, `{"action":"pr","title":"t","body":"b"}`).after(func(t *testing.T, s *reviewServer) {
 			must(t, os.WriteFile(filepath.Join(project(s), "orchestra.json"), []byte(`{"git":{"remote":"up-stream"}}`), 0o600))
 		}),
@@ -465,7 +509,8 @@ func TestAppReviewMatches(t *testing.T) {
 			t.Errorf("journal of session %d: %s", i, firstDifference(want, got))
 		}
 		if i == 1 {
-			for _, part := range []string{"review.committed", "review.pr", "review.merged", "verify.started", `"ok": false`, "[earlier output cut]"} {
+			for _, part := range []string{"review.committed", "review.pr", "review.merged", "verify.started", `"ok": false`, "[earlier output cut]",
+				`"git_settings": ["alias.x", "url.https://example.invalid/.insteadof"]`} {
 				if !strings.Contains(want, part) {
 					t.Errorf("the reference journal has no %s:\n%s", part, want)
 				}
@@ -488,13 +533,29 @@ func TestAppReviewMatches(t *testing.T) {
 			runGit(t, dir, "for-each-ref", "--format=%(refname)"),
 			runGit(t, dir, "status", "--porcelain"),
 			runGit(t, s.remote, "for-each-ref", "--format=%(refname)"),
+			s.fakeIDs(s.pushAddresses(t)),
 		}, "\n---\n"))
 	}
 	if want, got := left(ref), left(cand); want != got {
 		t.Errorf("the folders differ: %s", firstDifference(want, got))
 	} else if !strings.Contains(want, "changed\n") || !strings.Contains(want, "refs/heads/orchestra/{id}") {
 		t.Errorf("the reference merged or pushed nothing:\n%s", want)
+	} else if !strings.Contains(want, `"push": "./nowhere.git"`) || !strings.Contains(want, `"core.sshcommand": "cba6d6f3af47e74e"`) || strings.Contains(want, "secret") {
+		t.Errorf("the reference recorded no push address, or a secret:\n%s", want)
 	}
+}
+
+// pushAddresses is the record of where the projects push, which both programs keep in the
+// same file of the data folder.
+func (s *reviewServer) pushAddresses(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(s.data, "push-addresses.json"))
+	must(t, err)
+	return string(data)
+}
+
+func (s *reviewServer) fakeIDs(text string) string {
+	return strings.ReplaceAll(text, s.project, "{pid}")
 }
 
 // brokenReviewTools are mistakes a Rust port of the review actions could make.
@@ -517,6 +578,8 @@ var brokenReviewTools = []broken{
 	{"gh errors show credentials", "internal/app/review.go",
 		`gitsync.HideCredentials(lastLine(decodeReplace(stderr.buf)))`,
 		`lastLine(decodeReplace(stderr.buf)) + gitsync.HideCredentials("")`},
+	{"a pull request goes anywhere", "internal/app/gitsettings.go", `if changes == "" {`, `if changes != "-" {`},
+	{"changed Git settings are not reported", "internal/app/sessions.go", "	reportGitSettings()\n", "	_ = reportGitSettings\n"},
 }
 
 // The review test must notice a candidate tool with each of these mistakes (see

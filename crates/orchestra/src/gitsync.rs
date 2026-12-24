@@ -2,8 +2,13 @@
 //! `orchestra/git_sync.py`). Every step goes through one helper that records the last
 //! failure's error output.
 
+pub mod address;
+mod publish;
+pub mod route;
 mod snapshot;
 
+pub use address::hide_credentials;
+pub use route::Route;
 pub use snapshot::Snapshot;
 
 use std::collections::BTreeMap;
@@ -146,33 +151,7 @@ impl Engine {
         self.git(&["fetch", remote, "--prune"])
     }
 
-    /// Rebases onto `upstream` (Go: `Rebase`). If that fails it runs `git rebase --abort`
-    /// so the tree is left as it was, and keeps the rebase's own error in
-    /// [`Engine::last_error`]. An upstream git would misread is refused without running
-    /// git (and without `--abort`).
-    pub fn rebase(&mut self, upstream: &str) -> bool {
-        if !self.plain_names(&[("upstream", upstream)]) {
-            return false;
-        }
-        if self.git(&["rebase", upstream]) {
-            return true;
-        }
-        let original = self.last_error.clone();
-        self.git(&["rebase", "--abort"]);
-        self.last_error = original;
-        false
-    }
-
-    /// `git push <remote> <branch>` (Go: `Push`). Names git would misread are refused
-    /// without running git.
-    pub fn push(&mut self, remote: &str, branch: &str) -> bool {
-        if !self.plain_names(&[("remote", remote), ("branch", branch)]) {
-            return false;
-        }
-        self.git(&["push", remote, branch])
-    }
-
-    /// Moves the remote branch `target` up to the local `source` with
+    /// Moves the remote branch `target` up to `source`, a commit or a local branch, with
     /// `git push <remote> <source>:refs/heads/<target>` (Go: `FastForwardBranch`). The
     /// remote refuses anything but a fast-forward, and nothing is checked out under the
     /// agents. Names git would misread are refused without running git.

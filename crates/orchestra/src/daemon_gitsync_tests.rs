@@ -7,7 +7,7 @@ use super::*;
 pub(super) struct Remote {
     pub(super) f: Repo,
     _tmp: TempDir,
-    origin: PathBuf,
+    pub(super) origin: PathBuf,
 }
 
 /// Go: `newRemoteRepo`.

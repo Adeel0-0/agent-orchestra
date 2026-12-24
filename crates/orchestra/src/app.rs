@@ -417,7 +417,15 @@ impl App {
             resp.error("Internal Server Error", 500);
             return;
         }
-        write_json(resp, status, error_json(&err.to_string()));
+        let mut json = error_json(&err.to_string());
+        if let ApiError::Confirm { confirm, .. } = err {
+            // Go's map: sorted keys.
+            let mut text = String::from("{\"confirm\":");
+            gojson::encode_string_compact(confirm, false, &mut text);
+            text.push(',');
+            json.replace_range(..1, &text);
+        }
+        write_json(resp, status, json);
     }
 
     /// Runs `f` with the store on a blocking thread.

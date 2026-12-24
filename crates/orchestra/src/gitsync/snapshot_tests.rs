@@ -79,7 +79,10 @@ fn runtime_folder_is_left_out_of_snapshot_and_staging() {
     assert!(e.stage_all(), "{}", e.last_error);
     assert_eq!(staged(&repo), "a.txt");
     assert_eq!(e.staged_tree(), before.tree);
-    assert_eq!(e.changed_between(&e.head_tree(), &before.tree), ["a.txt"]);
+    assert_eq!(
+        e.changed_between(&e.tree_of("HEAD"), &before.tree),
+        ["a.txt"]
+    );
 }
 
 /// Go: `TestTrackedFileInTheRuntimeFolderIsStaged`.
@@ -122,11 +125,14 @@ fn undo_commit_leaves_a_branch_that_moved() {
     commit("someone else's");
     let theirs = head();
     let mut e = Engine::new(repo.text());
-    assert!(!e.undo_commit(&base), "undid a commit that isn't the tip");
+    assert!(
+        !e.undo_commit(&ours, &base),
+        "undid a commit that isn't the tip"
+    );
     assert_eq!(e.last_error, "HEAD moved since the commit; not undoing it");
     assert_eq!(head(), theirs);
     git(&repo.0, &["reset", "-q", "--soft", &ours]);
-    assert!(e.undo_commit(&base), "{}", e.last_error);
+    assert!(e.undo_commit(&ours, &base), "{}", e.last_error);
     assert_eq!(head(), base);
 }
 
@@ -139,8 +145,9 @@ fn undo_the_first_commit() {
     git(&repo.0, &["add", "."]);
     git(&repo.0, &["commit", "-q", "-m", "first"]);
     let mut e = Engine::new(repo.text());
-    assert!(e.undo_commit(""), "{}", e.last_error);
-    assert_eq!(e.head_tree(), "");
+    let first = e.head();
+    assert!(e.undo_commit(&first, ""), "{}", e.last_error);
+    assert_eq!(e.head(), "");
     assert_eq!(git(&repo.0, &["ls-files"]), "a.txt");
 }
 
@@ -159,4 +166,33 @@ fn scratch_folders_are_private_and_removed() {
     }
     drop(tmp);
     assert!(!path.exists());
+}
+
+/// Go: `TestSnapshotSeesAnEditMadeRightAfterStaging`. Git compares a file's time with the
+/// index's to notice an edit made right after staging, so the copy keeps the index's time.
+#[test]
+fn snapshot_sees_an_edit_made_right_after_staging() {
+    let repo = new_test_repo();
+    let (file, index) = (repo.0.join("a.txt"), repo.0.join(".git").join("index"));
+    // The same second for the file, before and after the edit, and for the index.
+    let secs = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() - 3600;
+    let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    let set_time = |path: &std::path::Path| {
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(then).unwrap();
+    };
+    write(&repo, "a.txt", "old");
+    set_time(&file);
+    git(&repo.0, &["add", "."]);
+    write(&repo, "a.txt", "new");
+    set_time(&file);
+    set_time(&index);
+    // Git also compares the file's change time, which a test can't set.
+    git(&repo.0, &["config", "core.trustctime", "false"]);
+    let snap = Engine::new(repo.text()).snapshot().unwrap();
+    let held = git(
+        &repo.0,
+        &["cat-file", "-p", &format!("{}:a.txt", snap.tree)],
+    );
+    assert_eq!(held, "new");
 }

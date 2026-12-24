@@ -36,7 +36,7 @@ fn act(manager: &Arc<Manager>, sid: &str, data: &Map) -> Result<(u16, Map), ApiE
             Map::new()
         }
         "merge" => manager.merge(sid)?,
-        "pr" => manager.open_pr(sid, get("title"), get("body"))?,
+        "pr" => manager.open_pr(sid, get("title"), get("body"), get("confirm"))?,
         "verify" => {
             manager.verify(sid)?;
             let status = Value::String("verifying".to_owned());

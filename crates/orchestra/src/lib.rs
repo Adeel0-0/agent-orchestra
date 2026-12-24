@@ -17,6 +17,7 @@ mod interrupt;
 pub mod openrouter;
 pub mod players;
 pub mod runner;
+mod sha256;
 pub mod store;
 #[cfg(test)]
 mod test_child;

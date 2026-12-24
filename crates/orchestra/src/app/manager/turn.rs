@@ -4,6 +4,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use super::gitsettings::Watch;
 use super::{
     BLOCKED_LEASE_SECONDS, Latch, Lease, Manager, Outcome, Parked, Turn, WRITER_LEASE_SECONDS,
     error_map, event, lock, panic_text, with_store,
@@ -90,6 +91,7 @@ impl TurnJob {
                 hb_done.cancel();
             }));
         }
+        let watch = m.watch_git_settings(&sid); // before the agent can change any
         let run = t.ctx.child();
         let out = Arc::new(Mutex::new(Outcome {
             status: "idle".to_owned(),
@@ -144,6 +146,7 @@ impl TurnJob {
             send_err,
             hb_ctx,
             hb_done,
+            watch,
         };
         finish(&m, &sid, &t, &ls, &*player, &run, &out, ending);
     }
@@ -230,6 +233,8 @@ struct Ending {
     send_err: Option<SendError>,
     hb_ctx: Context,
     hb_done: Latch,
+    /// The shared Git settings before the turn.
+    watch: Option<Watch>,
 }
 
 /// The end of Go's `run`: the turn's status, the player's cleanup, the closing events,
@@ -249,6 +254,7 @@ fn finish(
         send_err,
         hb_ctx,
         hb_done,
+        watch,
     } = ending;
     let (failure, completed, out_status) = {
         let mut out = lock(out);
@@ -297,6 +303,9 @@ fn finish(
                 vec![("stop_reason", Value::String(reason.to_owned()))],
             ),
         );
+    }
+    if let Some(watch) = &watch {
+        m.report_git_settings(sid, watch);
     }
     if cleanup_err.is_none() {
         // If this cannot be saved, the project is still recorded as not cleaned

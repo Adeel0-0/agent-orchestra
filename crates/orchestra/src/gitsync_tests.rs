@@ -89,7 +89,7 @@ fn status_against_a_real_repository() {
         "modified file: {st:?}"
     );
     assert!(
-        !e.push("nowhere", "main") && !e.last_error.is_empty(),
+        !e.fast_forward_branch("main", "main", "nowhere") && !e.last_error.is_empty(),
         "failed push must record its error"
     );
     let plain = TempDir::new();
@@ -99,19 +99,15 @@ fn status_against_a_real_repository() {
     );
 }
 
-/// Extra: a failed rebase is undone, and the error kept is the rebase's own; the error
-/// keeps only its last 2000 characters.
+/// Extra: a failed step records its error (Go: the end of
+/// `TestStatusAgainstARealRepository`), and only the last 2000 characters are kept.
 #[test]
-fn failed_rebase_keeps_its_own_error_and_errors_are_cut() {
+fn failed_steps_record_their_error_and_errors_are_cut() {
     let repo = TempDir::new();
     git(&repo.0, &["init", "-q", "-b", "main"]);
     let mut e = Engine::new(repo.text());
-    assert!(!e.rebase("no-such-upstream"));
-    assert!(
-        e.last_error.contains("no-such-upstream"),
-        "{:?}",
-        e.last_error
-    );
+    assert!(!e.fast_forward_branch("main", "main", "nowhere"));
+    assert!(!e.last_error.is_empty());
     assert_eq!(
         last_chars(&"é".repeat(2500)).chars().count(),
         MAX_ERROR_CHARS
@@ -170,17 +166,17 @@ fn git_steps_refuse_names_that_git_would_read_as_options() {
     else {
         return;
     };
-    let steps: [(&str, Step); 17] = [
+    let steps: [(&str, Step); 15] = [
         (r#"Fetch("--upload-pack=...")"#, |e| {
             e.fetch("--upload-pack=mk")
         }),
         (r#"Fetch("-x")"#, |e| e.fetch("-x")),
-        (r#"Push(remote, "-x")"#, |e| e.push("origin", "-x")),
-        (r#"Push("--receive-pack=...", branch)"#, |e| {
-            e.push("--receive-pack=mk", "main")
+        (r#"RebaseCommit(upstream "-xmk")"#, |e| {
+            e.rebase_commit("c", "main", "-xmk").is_some()
         }),
-        (r#"Rebase("-xmk")"#, |e| e.rebase("-xmk")),
-        (r#"Rebase("--exec=mk")"#, |e| e.rebase("--exec=mk")),
+        (r#"RebaseCommit(upstream "--exec")"#, |e| {
+            e.rebase_commit("c", "main", "--exec=mk").is_some()
+        }),
         (r#"FastForwardBranch(remote "-")"#, |e| {
             e.fast_forward_branch("dev", "main", "--receive-pack=mk")
         }),
@@ -190,11 +186,19 @@ fn git_steps_refuse_names_that_git_would_read_as_options() {
         (r#"FastForwardBranch(target "-")"#, |e| {
             e.fast_forward_branch("-x", "main", "origin")
         }),
-        (r#"Push(remote, "+main")"#, |e| e.push("origin", "+main")),
-        (r#"Push(remote, ":main")"#, |e| e.push("origin", ":main")),
-        (r#"Push("", branch)"#, |e| e.push("", "main")),
+        (r#"FastForwardBranch(target "+")"#, |e| {
+            e.fast_forward_branch("+main", "main", "origin")
+        }),
+        (r#"FastForwardBranch(target ":")"#, |e| {
+            e.fast_forward_branch(":main", "main", "origin")
+        }),
+        (r#"FastForwardBranch(remote "")"#, |e| {
+            e.fast_forward_branch("dev", "main", "")
+        }),
         (r#"Fetch("")"#, |e| e.fetch("")),
-        (r#"Rebase("+x")"#, |e| e.rebase("+x")),
+        (r#"RebaseCommit(branch "+x")"#, |e| {
+            e.rebase_commit("c", "+x", "origin/main").is_some()
+        }),
         (r#"FastForwardBranch(source "+")"#, |e| {
             e.fast_forward_branch("dev", "+main", "origin")
         }),
@@ -253,16 +257,14 @@ fn git_steps_still_run_with_normal_names() {
     let mut e = Engine::new(root.text());
     assert!(
         e.fetch("origin")
-            && e.rebase("origin/main")
-            && e.push("origin", "main")
             && e.fast_forward_branch("dev", "main", "origin")
-            && e.push("my-remote", "feature/x-1"),
+            && e.fast_forward_branch("feature/x-1", "0a1b2c", "my-remote"),
         "a normal name was refused: {:?}",
         e.last_error
     );
     assert_eq!(
         calls(&dir).join(" "),
-        "fetch origin --prune rebase origin/main push origin main push origin \
-         main:refs/heads/dev push my-remote feature/x-1"
+        "fetch origin --prune push origin main:refs/heads/dev push my-remote \
+         0a1b2c:refs/heads/feature/x-1"
     );
 }

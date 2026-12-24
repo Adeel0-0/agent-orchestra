@@ -179,3 +179,43 @@ fn an_unknown_session_is_not_found() {
         answers(&post(&f, target, body), 404, &want.body);
     }
 }
+
+/// Go: `TestAPIAnswersARefusedPushWithWhatToConfirm`.
+#[test]
+fn api_answers_a_refused_push_with_what_to_confirm() {
+    let Some(t) = isolated("review-confirm") else {
+        return;
+    };
+    let (f, target) = (&t.f, &t.target);
+    write_file(&t.worktree.join("greeting.txt"), "changed\n");
+    let r = post(f, target, r#"{"action":"commit","message":"m"}"#);
+    assert_eq!(r.code, 200, "{}", r.body);
+    let other = t.f.dir.path().join("other.git");
+    let other = other.to_string_lossy();
+    git(f.dir.path(), &["init", "-q", "--bare", &other]);
+    git(&t.worktree, &["remote", "add", "origin", &other]);
+
+    let r = post(f, target, r#"{"action":"pr"}"#);
+    let asked = json(&r);
+    assert_eq!((r.code, asked.len()), (409, 2), "{}", r.body);
+    assert_eq!(text(&asked, "confirm"), other);
+    assert!(text(&asked, "error").contains(&*other), "{}", r.body);
+    assert!(r.body.starts_with(r#"{"confirm":""#), "{}", r.body);
+    // The answer also survives the trip when part of the address is hidden.
+    let hidden = "https://example.invalid/mine.git?token=secret";
+    git(&t.worktree, &["remote", "set-url", "origin", hidden]);
+    let mut confirm = String::new();
+    let asked = json(&post(f, target, r#"{"action":"pr"}"#));
+    gojson::encode_string_compact(&text(&asked, "confirm"), false, &mut confirm);
+    let r = post(
+        f,
+        target,
+        &format!(r#"{{"action":"pr","confirm":{confirm}}}"#),
+    );
+    assert_eq!((r.code, json(&r).len()), (409, 1), "{}", r.body);
+    assert!(r.body.contains("Push failed"), "{}", r.body);
+    assert!(!r.body.contains("secret"), "{}", r.body);
+    // Any other conflict has nothing to confirm.
+    let r = post(f, target, r#"{"action":"commit","message":"m"}"#);
+    assert_eq!((r.code, json(&r).len()), (409, 1), "{}", r.body);
+}
