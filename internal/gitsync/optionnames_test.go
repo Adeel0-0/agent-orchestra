@@ -41,17 +41,17 @@ func TestGitStepsRefuseNamesThatGitWouldReadAsOptions(t *testing.T) {
 		`Fetch("-x")`:                     func(e *Engine) bool { return e.Fetch(Pin{Remote: "-x"}) },
 		`RebaseCommit(upstream "-xmk")`:   func(e *Engine) bool { _, ok := e.RebaseCommit("c", "main", "-xmk"); return ok },
 		`RebaseCommit(upstream "--exec")`: func(e *Engine) bool { _, ok := e.RebaseCommit("c", "main", "--exec=mk"); return ok },
-		`FastForwardBranch(remote "-")`:   func(e *Engine) bool { return e.FastForwardBranch("dev", "main", Pin{Remote: "--receive-pack=mk"}) },
-		`FastForwardBranch(source "-")`:   func(e *Engine) bool { return e.FastForwardBranch("dev", "--force", Pin{Remote: "origin"}) },
-		`FastForwardBranch(target "-")`:   func(e *Engine) bool { return e.FastForwardBranch("-x", "main", Pin{Remote: "origin"}) },
-		`FastForwardBranch(target "+")`:   func(e *Engine) bool { return e.FastForwardBranch("+main", "main", Pin{Remote: "origin"}) },
-		`FastForwardBranch(target ":")`:   func(e *Engine) bool { return e.FastForwardBranch(":main", "main", Pin{Remote: "origin"}) },
-		`FastForwardBranch(remote "")`:    func(e *Engine) bool { return e.FastForwardBranch("dev", "main", Pin{Remote: ""}) },
+		`FastForwardBranch(remote "-")`:   func(e *Engine) bool { return e.FastForwardBranch("dev", "main", "--receive-pack=mk", Route{}) },
+		`FastForwardBranch(source "-")`:   func(e *Engine) bool { return e.FastForwardBranch("dev", "--force", "origin", Route{}) },
+		`FastForwardBranch(target "-")`:   func(e *Engine) bool { return e.FastForwardBranch("-x", "main", "origin", Route{}) },
+		`FastForwardBranch(target "+")`:   func(e *Engine) bool { return e.FastForwardBranch("+main", "main", "origin", Route{}) },
+		`FastForwardBranch(target ":")`:   func(e *Engine) bool { return e.FastForwardBranch(":main", "main", "origin", Route{}) },
+		`FastForwardBranch(remote "")`:    func(e *Engine) bool { return e.FastForwardBranch("dev", "main", "", Route{}) },
 		`Fetch("")`:                       func(e *Engine) bool { return e.Fetch(Pin{Remote: ""}) },
 		`RebaseCommit(branch "+x")`:       func(e *Engine) bool { _, ok := e.RebaseCommit("c", "+x", "origin/main"); return ok },
-		`FastForwardBranch(source "+")`:   func(e *Engine) bool { return e.FastForwardBranch("dev", "+main", Pin{Remote: "origin"}) },
-		`FastForwardBranch(source "")`:    func(e *Engine) bool { return e.FastForwardBranch("dev", "", Pin{Remote: "origin"}) },
-		`FastForwardBranch(source ":")`:   func(e *Engine) bool { return e.FastForwardBranch("dev", ":x", Pin{Remote: "origin"}) },
+		`FastForwardBranch(source "+")`:   func(e *Engine) bool { return e.FastForwardBranch("dev", "+main", "origin", Route{}) },
+		`FastForwardBranch(source "")`:    func(e *Engine) bool { return e.FastForwardBranch("dev", "", "origin", Route{}) },
+		`FastForwardBranch(source ":")`:   func(e *Engine) bool { return e.FastForwardBranch("dev", ":x", "origin", Route{}) },
 	}
 	for name, step := range steps {
 		e := New(t.TempDir())
@@ -86,8 +86,8 @@ func TestNameErrorTexts(t *testing.T) {
 func TestGitStepsStillRunWithNormalNames(t *testing.T) {
 	calls := fakeGit(t)
 	e := New(t.TempDir())
-	if !e.Fetch(Pin{Remote: "origin"}) || !e.FastForwardBranch("dev", "main", Pin{Remote: "origin"}) ||
-		!e.FastForwardBranch("feature/x-1", "0a1b2c", Pin{Remote: "my-remote"}) {
+	if !e.Fetch(Pin{Remote: "origin"}) || !e.FastForwardBranch("dev", "main", "origin", Route{}) ||
+		!e.FastForwardBranch("feature/x-1", "0a1b2c", "my-remote", Route{}) {
 		t.Fatalf("a normal name was refused: %q", e.LastError)
 	}
 	want := "fetch origin --prune push origin main:refs/heads/dev push my-remote 0a1b2c:refs/heads/feature/x-1"

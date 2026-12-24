@@ -27,7 +27,11 @@ type Route struct {
 	// name. Values can hold credentials, so only a hash of them is kept.
 	Settings map[string]string `json:"settings,omitempty"`
 
-	pin *Pin // how to use exactly this route, see Pin; never stored
+	// How to use exactly this route; never stored or shown.
+	pin    *Pin     // for a fetch, see FetchFrom
+	pushTo []string // the push addresses as git has them, see PushGuard
+	// receivePack is remote.<name>.receivepack, "" if it is not set.
+	receivePack string
 }
 
 // ErrNoRemote is ReadRoute's error when git knows no such remote.
@@ -47,9 +51,12 @@ func ReadRoute(git func(args ...string) (string, error), remote string) (Route, 
 	if err != nil {
 		return Route{}, err
 	}
-	values := map[string]string{}
+	values, receivePack := map[string]string{}, ""
 	fields := strings.Split(list, "\x00") // scope, setting, scope, setting, ...
 	for i := 0; i+1 < len(fields); i += 2 {
+		if value, ok := strings.CutPrefix(fields[i+1], "remote."+remote+".receivepack\n"); ok {
+			receivePack = value // the last one counts
+		}
 		// The system's settings are not an agent's to change, and "command" is what
 		// Orchestra passes with -c.
 		if fields[i] == "system" || fields[i] == "command" {
@@ -61,7 +68,7 @@ func ReadRoute(git func(args ...string) (string, error), remote string) (Route, 
 		}
 	}
 	r := Route{Fetch: cleanAddresses(fetch), Push: cleanAddresses(push), Settings: map[string]string{},
-		pin: newPin(remote, fetch, push, list)}
+		pin: newPin(remote, fetch, list), pushTo: lines(push), receivePack: receivePack}
 	for name, all := range values {
 		r.Settings[name] = shortHash(all)
 	}

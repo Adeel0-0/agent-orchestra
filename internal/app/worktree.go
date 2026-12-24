@@ -72,15 +72,16 @@ func projectGit(project string) gitFn {
 // fsmonitor hooks and pagers and never prompts; it also disables hooks, and keeps
 // stderr so failures can be explained. Output is capped at gitOutputLimit.
 func gitRun(cwd string, timeout time.Duration, args ...string) (string, error) {
-	return gitRunEnv(cwd, timeout, nil, args...)
+	return gitRunWith(cwd, timeout, nil, nil, args...)
 }
 
-// gitRunEnv is gitRun with extra environment variables.
-func gitRunEnv(cwd string, timeout time.Duration, env map[string]string, args ...string) (string, error) {
+// gitRunWith is gitRun with more settings (-c name=value), which win over its own, and
+// environment variables.
+func gitRunWith(cwd string, timeout time.Duration, config []string, env map[string]string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	argv := append([]string{"-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"}, noHooks...)
-	argv = append(append(argv, "--no-pager", "-C", cwd), args...)
+	argv = append(append(append(argv, config...), "--no-pager", "-C", cwd), args...)
 	cmd := exec.CommandContext(ctx, "git", argv...)
 	if err := shimGuard(cmd); err != nil {
 		return "", conflictErr(err.Error())

@@ -92,8 +92,8 @@ base. Plain sessions use the project folder.
     the answer is 409 with the reason in `error` and a `confirm` value. The same request
     with exactly that `confirm` goes ahead and records the new way; if anything changed
     in between, the answer is a new question. The way is checked before the push and
-    again before `gh` runs. The push goes to the address that was checked, even if the
-    settings change in between.
+    again before `gh` runs. Git refuses to push if the address
+    changed in between; the answer is then a new question.
   - **discard:** needs `confirm: true`; removes the worktree, its uncommitted work and
     the branch Orchestra created; the session is `discarded`.
   - **verify** (any session): runs `pipeline.verify_command` from the **project's**

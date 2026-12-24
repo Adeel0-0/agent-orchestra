@@ -627,9 +627,6 @@ func TestAnAddressChangedAfterTheCheckGetsNoPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	// The change is noticed before gh runs.
-	f.asks(s.ID, nil, "pushes to "+other+" instead of "+mine, other)
-	if refs := gitT(t, mine, "for-each-ref"); refs == "" {
-		t.Error("the checked address received nothing")
-	}
+	// Git refuses the push, and the user gets the question about the change.
+	f.asks(s.ID, nil, "pushes to "+other+" instead of "+mine, mine, other)
 }

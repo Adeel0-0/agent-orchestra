@@ -54,7 +54,7 @@ func TestStatusAgainstARealRepository(t *testing.T) {
 	if st.IsClean || !reflect.DeepEqual(st.ChangedFiles, []string{"a.txt"}) {
 		t.Fatalf("modified file: %+v", st)
 	}
-	if e.FastForwardBranch("main", "main", Pin{Remote: "nowhere"}) || e.LastError == "" {
+	if e.FastForwardBranch("main", "main", "nowhere", Route{}) || e.LastError == "" {
 		t.Fatal("failed push must record its error")
 	}
 	if New(t.TempDir()).IsGitRepo() {

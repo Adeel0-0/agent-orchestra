@@ -469,24 +469,26 @@ func (m *Manager) OpenPR(sid string, title, body, confirm any) (map[string]any, 
 	if n, err := aheadCount(pgit, target, repo.branch); err != nil || n == 0 {
 		return nil, conflictErr("Nothing to propose: the session branch has no new commits")
 	}
-	check := func() (gitsync.Pin, error) {
+	check := func() (gitsync.Route, error) {
 		route, err := projectRoute(project, remote)
 		if err != nil {
-			return gitsync.Pin{}, conflictErr("Could not read where the project pushes: " + err.Error())
+			return gitsync.Route{}, conflictErr("Could not read where the project pushes: " + err.Error())
 		}
-		return route.Pin(), m.checkRoute(session.ProjectID, route, confirm)
+		return route, m.checkRoute(session.ProjectID, route, confirm)
 	}
-	pin, err := check()
+	route, err := check()
 	if err != nil {
 		return nil, err
 	}
-	ref := "refs/heads/" + repo.branch
-	// To the address that was checked, even if it changes now.
-	if _, err := gitRunEnv(project, gitWriteTimeout, pin.Env, "push", "--end-of-options", pin.Remote, ref+":"+ref); err != nil {
-		return nil, conflictErr("Push failed: " + err.Error())
+	pushErr := pushAlong(project, remote, "refs/heads/"+repo.branch, route)
+	// That took time, and gh reads the settings again. A push that was refused because they
+	// changed is this question too.
+	_, err = check()
+	var ask *ConfirmError
+	if pushErr != nil && !errors.As(err, &ask) {
+		return nil, conflictErr("Push failed: " + pushErr.Error())
 	}
-	// That took time, and gh reads the settings again.
-	if _, err := check(); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	out, err := m.prCommand(project, "pr", "create", "--head", repo.branch, "--base", target, "--title", prTitle, "--body", prBody)
@@ -504,6 +506,23 @@ func optionalText(v any, fallback string) (string, bool) {
 	}
 	s, ok := v.(string)
 	return s, ok && pyStrip(s) != "" && len(s) <= maxPRText
+}
+
+// pushAlong pushes ref to the project's remote, and to no other address than those in route.
+// None of the project's hooks run.
+func pushAlong(project, remote, ref string, route gitsync.Route) error {
+	dir, err := projectGit(project)(gitTimeout, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	guard, err := gitsync.NewPushGuard(strings.TrimSpace(dir), "", route)
+	if err != nil {
+		return err
+	}
+	defer guard.Close()
+	_, err = gitRunWith(project, gitWriteTimeout, guard.Config(), guard.Env,
+		append(guard.Push(), "--end-of-options", remote, ref+":"+ref)...)
+	return err
 }
 
 // runGH runs the GitHub CLI without prompts.

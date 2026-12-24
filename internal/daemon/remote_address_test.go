@@ -166,8 +166,9 @@ func TestAChangedAddressDoesNotMatterWithoutPushing(t *testing.T) {
 }
 
 // raceGit puts a git first on PATH that, just before the first command named verb runs,
-// points origin at to. That is after the daemon's last look at the address.
-func (f *remoteFixture) raceGit(verb, to string) {
+// points origin at to (with change, "remote set-url origin" if not given). That is after the
+// daemon's last look at the address.
+func (f *remoteFixture) raceGit(verb, to string, change ...string) {
 	f.t.Helper()
 	if runtime.GOOS == "windows" {
 		f.t.Skip("the made-up git is a shell script")
@@ -176,9 +177,13 @@ func (f *remoteFixture) raceGit(verb, to string) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	set := "remote set-url origin"
+	if len(change) > 0 {
+		set = change[0]
+	}
 	bin := f.t.TempDir()
 	script := "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = " + verb + " ] && [ ! -e '" + bin + "/raced' ]; then\n    : > '" + bin + "/raced'\n" +
-		"    '" + real + "' -C '" + f.repo + "' remote set-url origin '" + to + "'\n  fi\ndone\nexec '" + real + "' \"$@\"\n"
+		"    '" + real + "' -C '" + f.repo + "' " + set + " '" + to + "'\n  fi\ndone\nexec '" + real + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
 		f.t.Fatal(err)
 	}
@@ -190,7 +195,7 @@ func (f *remoteFixture) raceGit(verb, to string) {
 	})
 }
 
-// Git reads the settings again when it pushes, so the address it was checked with is pinned.
+// Git reads the settings again when it pushes, and then refuses any other address.
 func TestAnAddressChangedAfterTheLastCheckGetsNothing(t *testing.T) {
 	f := newRemoteRepo(t)
 	other := f.otherOrigin()
@@ -202,10 +207,10 @@ func TestAnAddressChangedAfterTheLastCheckGetsNothing(t *testing.T) {
 	if sha := git(t, other, "rev-parse", "main"); sha != f.baseSHA {
 		t.Errorf("the other repository received %s", sha)
 	}
-	if f.originSHA("main") != f.head() || f.head() == f.baseSHA {
-		t.Errorf("origin main %s, want %s", f.originSHA("main"), f.head())
+	if f.originSHA("main") != f.baseSHA {
+		t.Errorf("origin main %s, want %s", f.originSHA("main"), f.baseSHA)
 	}
-	// The change is noticed before the next push.
+	// The failure names the change, not just a push that failed.
 	if fails := syncFailures(d); len(fails) != 1 || fails[0] != "remote" {
 		t.Errorf("sync failures %v: %s", fails, syncError(d))
 	}
@@ -270,6 +275,23 @@ func TestABranchFetchedFromAChangedAddressIsNotRebasedOnto(t *testing.T) {
 		t.Errorf("main was put on top of commits from the other address:\n%s", log)
 	}
 	if fails := syncFailures(d); len(fails) != 1 || fails[0] != "remote" {
+		t.Errorf("sync failures %v: %s", fails, syncError(d))
+	}
+}
+
+// The daemon began without a remote, which leaves nothing to compare with. One that is there
+// just for the fetch must not decide what main is put on.
+func TestARemoteThatComesAndGoesIsNotTrusted(t *testing.T) {
+	f := newRemoteRepo(t)
+	git(t, f.repo, "remote", "remove", "origin")
+	d := f.pushingDaemon()
+	d.lookAtRemote()
+	f.raceGit("fetch", f.origin, "remote add origin")
+	writeScript(t, filepath.Join(f.repo, ".git", "hooks", "reference-transaction"),
+		"#!/bin/sh\n[ \"$1\" = committed ] && grep -q refs/remotes/origin/main && git config --remove-section remote.origin\nexit 0\n")
+	f.agentFinishes(d, "complete")
+	tick(t, d)
+	if fails := syncFailures(d); len(fails) != 1 || fails[0] != "remote" || !strings.Contains(syncError(d), "came and went") {
 		t.Errorf("sync failures %v: %s", fails, syncError(d))
 	}
 }

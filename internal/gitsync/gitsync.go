@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Adeel0-0/agent-orchestra/internal/runner"
@@ -318,10 +319,29 @@ func (e *Engine) Fetch(remote Pin) bool {
 
 // FastForwardBranch moves remote target up to source, a commit or a local branch, with
 // `git push <remote> <source>:refs/heads/<target>`. The remote refuses anything
-// but a fast-forward, and nothing is checked out under the agents.
-func (e *Engine) FastForwardBranch(target, source string, remote Pin) bool {
-	if !e.plainNames([2]string{"remote", remote.Remote}, [2]string{"branch", source}, [2]string{"branch", target}) {
+// but a fast-forward, and nothing is checked out under the agents. With a route that was
+// read from the repository, git refuses to push to any other address.
+func (e *Engine) FastForwardBranch(target, source, remote string, route Route) bool {
+	if !e.plainNames([2]string{"remote", remote}, [2]string{"branch", source}, [2]string{"branch", target}) {
 		return false
 	}
-	return e.gitEnv(remote.Env, "push", remote.Remote, source+":refs/heads/"+target)
+	to := []string{remote, source + ":refs/heads/" + target}
+	if len(route.pushTo) == 0 {
+		return e.git(append([]string{"push"}, to...)...)
+	}
+	guard, err := NewPushGuard(e.gitPath("--git-common-dir"), e.gitPath("--git-path", "hooks"), route)
+	if err != nil {
+		return e.fail(err.Error())
+	}
+	defer guard.Close()
+	return e.gitEnv(guard.Env, slices.Concat(guard.Config(), guard.Push(), to)...)
+}
+
+// gitPath is a folder that `git rev-parse` names, as an absolute path; "" if git fails.
+func (e *Engine) gitPath(args ...string) string {
+	path := e.output(append([]string{"rev-parse"}, args...)...)
+	if path == "" || filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(e.Root, path)
 }
