@@ -1420,7 +1420,7 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 
 ## 2026-12-24 Claude: no refusal right after the end of a turn (Rust only)
 
-- **Status / writer:** done, not reviewed; writer Claude (cloud session, Linux). On `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on top of #66 (open, all 19 checks green), as its own commit.
+- **Status / writer:** done, in review; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `c40f0ac` (#66 merged, all 19 checks green).
 - **Owner decision (2026-12-24):** ordinary bugs are fixed in Rust only, with a PORTING row; security and data-loss bugs still go into both, Go first, until the switch. Written into `.claude/rules/agent-orchestra.md`.
 - **Bug:** the page allows the next step when it gets `turn.completed`, but the server still cleans up the agent then. A commit or message in that moment was refused. It made the browser tests fail once on #66 (reproduced by making Go need 1 s longer).
 - **Fix:** `Manager::settle` waits up to 5 s for a turn whose end was announced, before review actions, Verify and messages. A turn that is really running is refused at once.
