@@ -17,6 +17,7 @@ pub mod net;
 pub mod nofollow;
 pub mod process;
 pub mod proctree;
+pub mod terminal;
 mod text;
 
 pub use text::{go_duration, go_quote, os_message};

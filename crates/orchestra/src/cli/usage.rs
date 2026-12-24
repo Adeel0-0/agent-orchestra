@@ -33,6 +33,10 @@ pub enum Action {
     Doctor,
     /// `models`.
     Models,
+    /// `openrouter-key`.
+    OpenRouterKey,
+    /// `shortcut`.
+    Shortcut,
     /// `version`.
     Version,
     /// A command that parses like Go's but isn't ported yet.
@@ -204,14 +208,14 @@ pub const COMMANDS: [Command; 16] = [
         "Add (or --remove) a Start menu / app launcher entry that opens the workspace",
         "shortcut [--remove]",
         &[FlagSpec::new("remove", Kind::Bool)],
-        Action::NotPorted,
+        Action::Shortcut,
     ),
     command(
         "openrouter-key",
         "Save the OpenRouter key in the OS keyring (hidden terminal input)",
         "openrouter-key",
         &[],
-        Action::NotPorted,
+        Action::OpenRouterKey,
     ),
     command(
         "models",

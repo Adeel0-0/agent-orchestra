@@ -16,7 +16,6 @@ use std::fs;
 use std::io::{self, Read as _, Write as _};
 
 use orchestra_platform::gopath::{self, Style};
-use orchestra_platform::os_message;
 
 use super::pyjson::{self, MarshalError, Value};
 
@@ -241,7 +240,7 @@ impl PathError {
 
 impl fmt::Display for PathError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = os_message(&self.source);
+        let message = crate::tools::goos::go_text(&self.source);
         match (self.op.is_empty(), self.path.is_empty()) {
             (true, _) => f.write_str(&message),
             (false, true) if self.op == "getwd" => write!(f, "{}: {message}", self.op),

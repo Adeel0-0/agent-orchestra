@@ -264,8 +264,6 @@ fn commands_not_ported_parse_like_go_then_say_so() {
             ],
             "chat",
         ),
-        (&["shortcut", "--remove"], "shortcut"),
-        (&["openrouter-key"], "openrouter-key"),
     ] {
         let r = run_args(args);
         assert_eq!(r.code, commands::NOT_PORTED_EXIT, "{args:?}");

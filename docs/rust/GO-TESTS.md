@@ -24,8 +24,8 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestCLIMessagesAndExitCodes` |  | pass | `tests/cli.rs::cli_messages_and_exit_codes` (runs `orchestra-rs`; extras with Go-measured texts: `emit_payload_errors_match_go`, `a_lease_too_large_wraps_as_in_go` (x86-64), `listen_streams_events`, `run_prints_trimmed_output_and_returns_the_exit_code`, `start_checks_the_config_first` (Windows), `start_and_listen_run_until_interrupted` (Ctrl+Break on Windows, SIGINT elsewhere), `release_warns_when_the_work_tree_cannot_be_recorded`, `a_started_program_does_not_hold_the_programs_stdout` (Windows), `windows_command_lines_split_like_go_except_doubled_quotes_inside_quotes` (Windows, approved PORTING row); `cli::tests::an_unknown_command_is_a_usage_error`, `help_prints_the_usage_on_stdout`, `command_help_is_found_anywhere_before_a_double_dash`, `usage_errors_match_go`, `commands_not_ported_parse_like_go_then_say_so` (approved PORTING row), `windows_arguments_turn_unpaired_surrogates_into_replacement_characters` (Windows), `unix_arguments_that_are_not_utf8_are_refused` (Linux, macOS; approved PORTING row); `cli::commands::tests::payloads_are_read_like_go_json_unmarshal`, `exit_codes_keep_the_low_32_bits`, `start_runs_the_daemon_until_stopped`, `start_reports_a_daemon_that_cannot_open`) |
 | `TestFlagsMayFollowPositionalsAndRunPassesArgsThrough` |  | pass | `cli::args::tests::flags_may_follow_positionals_and_run_passes_args_through` (extras with Go-measured results: `defaults_apply_and_bools_start_off`, `only_an_exact_one_letter_alias_is_a_flag`, `there_is_no_abbreviation_matching`, `values_may_start_with_a_dash`, `a_double_dash_ends_the_flags`, `run_passes_everything_after_its_first_positional`, `usage_error_texts_match_go`, `ints_follow_go_atoi`, `floats_follow_go_parse_float`, `float_to_int_copies_go_on_this_processor`, `lists_are_quoted_like_python`; `cli::commands::tests::intervals_convert_like_go_and_never_panic`) |
 | `TestInitAndConfigErrors` |  | pass | `tests/cli.rs::init_and_config_errors` (extra: `init_messages_match_go`) |
-| `TestLauncherFilesQuoteTheExecutablePath` |  | pass | Not yet: `shortcut` isn't ported in PR 2F-B (pending PORTING row) |
-| `TestShortcutCreatesAndRemovesTheLauncher` |  | pass | Not yet: `shortcut` isn't ported in PR 2F-B (pending PORTING row) |
+| `TestLauncherFilesQuoteTheExecutablePath` |  | pass | `cli::shortcut::tests::launcher_files_quote_the_executable_path` |
+| `TestShortcutCreatesAndRemovesTheLauncher` |  | pass | `tests/cli.rs::shortcut_creates_and_removes_the_launcher` (extras: `cli::shortcut::tests::{the_launcher_goes_where_the_system_looks, a_folder_that_is_not_unicode_is_refused}`; the comparison suite's `TestShortcutMatches`) |
 | `TestVersionCommand` |  | pass | `cli::tests::version_command` (the version text differs: pending PORTING row) |
 
 ## `internal/app`
@@ -373,14 +373,14 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestConcurrentSendIsRefused` |  | pass | `openrouter::player::tests::concurrent_send_is_refused` |
 | `TestContextEstimateUsesReportedPromptTokens` |  | pass | `openrouter::player::tests::context_estimate_uses_reported_prompt_tokens` |
 | `TestContextIncludesProjectInstructions` |  | pass | `openrouter::player::tests::context_includes_project_instructions` |
-| `TestCredentialsUseKeyringNames` |  | pass | Not in this PR: the names are `orchestra_platform::keys::SERVICE`/`ACCOUNT` (PR 1D) and the keyring parity tests; `SetKey`/`KeyPresent` come with the `openrouter-key` command |
+| `TestCredentialsUseKeyringNames` |  | pass | `orchestra_platform::keys::tests::keys_are_validated_and_errors_hide_the_reason` (the names, the checks and the errors; `cli::key::tests::save_key_interactive` for the command; the real keyring under test names in the key test tool) |
 | `TestDecodeBlobFallsBackToUTF8` |  | pass (windows only) | `orchestra_platform::keys::windows::tests::decode_blob_falls_back_to_utf8` (Windows) |
 | `TestDeniedCommandReturnsResultToModelWithoutExecution` |  | pass | `openrouter::player::tests::denied_command_returns_result_to_model_without_execution` |
 | `TestExternalCancelStopsConsumptionDuringIdleRead` |  | pass | `openrouter::client::tests::external_cancel_stops_consumption_during_idle_read`, and over a real socket `openrouter::https::tests::external_cancel_stops_consumption_during_idle_read` |
 | `TestFailedCommandCleanupEndsTheTurnAndIsReported` |  | pass | `openrouter::player::tests::failed_command_cleanup_ends_the_turn_and_is_reported` |
 | `TestFragmentedCallsEditThenFollowupWithUsage` |  | pass | `openrouter::player::tests::fragmented_calls_edit_then_followup_with_usage` |
 | `TestHTTPErrorExplainsReasonAndRedactsActualKey` |  | pass | `openrouter::client::tests::http_error_explains_reason_and_redacts_actual_key`, and over a real socket `openrouter::https::tests::http_error_explains_reason_and_redacts_actual_key` |
-| `TestHiddenPromptRefusesNonTerminal` |  | pass | Not yet: the `openrouter-key` command is not ported |
+| `TestHiddenPromptRefusesNonTerminal` |  | pass | `tests/cli.rs::openrouter_key_refuses_a_stdin_that_is_no_terminal` (extras: `orchestra_platform::terminal::tests::a_line_is_edited_like_go`; the comparison suite's `TestKeyWithoutATerminalIsRefused`, and `TestKeyPromptMatches` on a real terminal, Linux only) |
 | `TestIdleReadTimeoutFailsTheStream` |  | pass | `openrouter::client::tests::idle_read_timeout_fails_the_stream`, and over a real socket `openrouter::https::tests::idle_read_timeout_fails_the_stream` |
 | `TestImagesStayReferencesInHistoryAndBecomeDataURLsInRequests` |  | pass | `openrouter::images::tests::images_stay_references_in_history_and_become_data_urls_in_requests` |
 | `TestLargeInstructionFilesFitFresh32kContext` |  | pass | `openrouter::player::tests::large_instruction_files_fit_fresh_32k_context` |
@@ -407,7 +407,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestSSECommentsMultilineUsageAndDone` |  | pass | `openrouter::client::tests::sse_comments_multiline_usage_and_done` |
 | `TestSSEMidstreamErrorIsNotSuccess` |  | pass | `openrouter::client::tests::sse_midstream_error_is_not_success` |
 | `TestSSETruncatedOrInvalidStreamIsError` |  | pass | `openrouter::client::tests::sse_truncated_or_invalid_stream_is_error` |
-| `TestSaveKeyInteractive` |  | pass | Not yet: the `openrouter-key` command is not ported |
+| `TestSaveKeyInteractive` |  | pass | `cli::key::tests::save_key_interactive` (extra: `a_key_that_cannot_be_saved_is_exit_2`) |
 | `TestSecurityAddLineQuotesEachField` |  | pass | `keys::keychain_text::tests::the_save_command_quotes_like_go` |
 | `TestSecurityAddLineRefusesLineBreaksAndNUL` |  | pass | `keys::keychain_text::tests::the_save_command_refuses_line_breaks_and_nul` |
 | `TestStepLimitFinishesWithError` |  | pass | `openrouter::player::tests::step_limit_finishes_with_error` |
