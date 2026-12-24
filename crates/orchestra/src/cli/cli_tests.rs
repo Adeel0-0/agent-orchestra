@@ -245,10 +245,8 @@ fn commands_not_ported_parse_like_go_then_say_so() {
         format!("orchestra-rs: \"{name}\" is not available yet; use the Go orchestra\n")
     };
     for (args, name) in [
-        (&["doctor"][..], "doctor"),
-        (&["doctor", "--json"], "doctor"),
         (
-            &["chat", "-a", "claude", "hello", "-x", "-abc", "-a=codex"],
+            &["chat", "-a", "claude", "hello", "-x", "-abc", "-a=codex"][..],
             "chat",
         ),
         (
@@ -268,7 +266,6 @@ fn commands_not_ported_parse_like_go_then_say_so() {
         ),
         (&["shortcut", "--remove"], "shortcut"),
         (&["openrouter-key"], "openrouter-key"),
-        (&["models", "--json"], "models"),
     ] {
         let r = run_args(args);
         assert_eq!(r.code, commands::NOT_PORTED_EXIT, "{args:?}");

@@ -427,6 +427,12 @@ settings. It runs only `init`, `status`, `claim`, `release` and `emit`, and refu
 everything else. **Don't add a command that can reach the real keyring, agents, app
 data or a Git remote** until it has its own isolated setup.
 
+`doctor` and `models` have such a setup, on Linux only (`agents_test.go`): `PATH` holds only
+made-up agents, D-Bus (the keyring) points at a socket that doesn't exist, and
+openrouter.ai is a server in the test, behind a proxy that connects to nothing else.
+`models` without a connection is also compared on Windows: it reads no key, and the proxy
+it is told to use doesn't exist.
+
 ## Not covered yet
 
 | Area | Needed before |
