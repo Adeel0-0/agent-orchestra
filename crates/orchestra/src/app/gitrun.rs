@@ -21,6 +21,7 @@ use orchestra_platform::find;
 use super::ApiError;
 use super::gitread::decode_replace;
 use crate::gitsync::hide_credentials;
+use crate::runner::exit_text;
 
 /// Go's `gitTimeout`.
 pub(crate) const GIT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -342,29 +343,6 @@ fn wait(child: &mut Child, timeout: Duration) -> (Option<ExitStatus>, bool) {
             }
         }
     }
-}
-
-/// Go's `ExitError.Error`.
-pub(crate) fn exit_text(status: ExitStatus) -> String {
-    if let Some(code) = status.code() {
-        return format!("exit status {code}");
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        if let Some(signal) = status.signal() {
-            let name = match signal {
-                2 => "interrupt".to_owned(),
-                6 => "aborted".to_owned(),
-                9 => "killed".to_owned(),
-                11 => "segmentation fault".to_owned(),
-                15 => "terminated".to_owned(),
-                n => format!("signal {n}"),
-            };
-            return format!("signal: {name}");
-        }
-    }
-    status.to_string()
 }
 
 #[cfg(test)]

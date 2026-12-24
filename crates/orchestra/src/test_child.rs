@@ -74,9 +74,21 @@ impl RacingGit {
         std::fs::write(self.0.join("race"), change).unwrap();
     }
 
+    /// As [`RacingGit::before`], but waits for a command named `first` and then runs just
+    /// before the next one named `verb`.
+    pub(crate) fn after_then_before(&self, first: &str, verb: &str, change: &str) {
+        let dir = self.0.display();
+        std::fs::write(self.0.join("next"), change).unwrap();
+        self.before(
+            first,
+            &format!("echo {verb} > '{dir}/verb' && mv '{dir}/next' '{dir}/race'"),
+        );
+    }
+
     /// Fails if the change never came.
     pub(crate) fn assert_raced(&self) {
-        assert!(self.0.join("raced").exists(), "the git command never ran");
+        let waiting = ["race", "next"].map(|name| self.0.join(name).exists());
+        assert_eq!(waiting, [false; 2], "the git command never ran");
     }
 }
 

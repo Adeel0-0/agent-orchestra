@@ -178,8 +178,9 @@ fn a_fetch_by_name_without_a_pin() {
     );
     std::fs::write(dir.join("origin"), old).unwrap();
     // A newer git may no longer read such files.
-    if let Ok(route) = f.engine().route("origin") {
-        assert_eq!(route.fetch_from("origin").remote, "origin");
+    match f.engine().route("origin") {
+        Ok(route) => assert_eq!(route.fetch_from("origin").remote, "origin"),
+        Err(err) => eprintln!("SKIP a_fetch_by_name_without_a_pin (old file): {err}"),
     }
 }
 

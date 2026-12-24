@@ -1408,10 +1408,12 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 
 ## 2026-12-24 Claude: #65 in Rust
 
-- **Status / writer:** done, committed and pushed, not reviewed, no PR yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, restarted from `origin/main` `20f6b48` (#65 merged, all 19 checks green). **Go reference is now `20f6b48`:** Rust has every Go fix up to it.
+- **Status / writer:** done and reviewed; the owner asked for the reviews and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, restarted from `origin/main` `20f6b48` (#65 merged, all 19 checks green). **Go reference is now `20f6b48`:** Rust has every Go fix up to it.
 - **Port:** `gitsync/pushguard.rs` (the pre-push guard, the same script as Go), `gitsync/pin.rs` (the one-time name for the daemon's fetch), `Route::checked` in `gitsync/route.rs` (never stored; `Debug` does not show it, because the addresses can hold passwords), `daemon/sync.rs`, and `git_run_with` and `push_along` in the app.
-- **Checks:** a Rust test for each of the 14 new Go tests, and two of its own (a route's `Debug` text; main is put on the commit read before the last look). 19 deliberately broken Rust builds caught, one only after adding the second of those tests. clippy for Linux and Windows (lint only). All 62 comparison tests on Linux. Not run: Windows and macOS (CI).
+- **Checks:** a Rust test for each of the 14 new Go tests, and two of its own (a route's `Debug` text; main is put on the commit read before the last look). 20 deliberately broken Rust builds caught, two of them only after adding and then sharpening the second of those tests. clippy for Linux and Windows (lint only). All 62 comparison tests on Linux. Not run: Windows and macOS (CI).
 - **Known failure in this container only:** `verify_stops_what_its_command_left_running` (as in Go).
+- **Reviews:** `security-reviewer`: nothing above low; 2 low about text that isn't valid UTF-8 (one is a new PORTING row, pending; the other, an inherited `GIT_CONFIG_PARAMETERS`, is left). Rust/parity: no difference in behavior; 1 medium (that test did not prove the order) and 4 low (a layering slip, an old reference in the docs, a silent skip, a field too visible), all fixed.
+- **For Go first, later:** one low point that both programs share; the owner has the details outside this public repository.
 - **Owner decisions (2026-12-24):** accepted our own SHA-256, the shorter log texts about `push-addresses.json`, and log lines without date and time. Still pending: that a failing listener is retried (the other half of that PORTING row) and the six older rows.
 - **Not compared:** `tests/parity` has no daemon that really pushes; the Rust tests mirror Go's instead. The app's pushes are compared.
-- **Next:** reviews and the PR (ask the owner); then `doctor`, `models`, `chat`, `openrouter-key`, `shortcut`.
+- **Next:** `doctor`, `models`, `chat`, `openrouter-key`, `shortcut`.

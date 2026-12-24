@@ -214,7 +214,7 @@ fn or_empty(tree: &str) -> &str {
 
 /// A new private folder in the system's temporary folder, removed when dropped (Go:
 /// `os.MkdirTemp` and `defer os.RemoveAll`).
-pub(super) struct Scratch(pub(super) String);
+pub(super) struct Scratch(String);
 
 impl Scratch {
     pub(super) fn new(prefix: &str) -> Result<Self, PathError> {
@@ -244,6 +244,10 @@ impl Scratch {
                 Err(err) => return Err(PathError::new("mkdir", &path, err)),
             }
         }
+    }
+
+    pub(super) fn path(&self) -> &str {
+        &self.0
     }
 
     pub(super) fn file(&self, name: &str) -> String {

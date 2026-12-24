@@ -389,10 +389,10 @@ fn a_remote_that_comes_and_goes_is_not_trusted() {
 /// not on whatever the fetched branch is by the time of the rebase.
 #[cfg(unix)]
 #[test]
-fn a_branch_moved_just_before_the_rebase_is_not_followed() {
+fn a_branch_moved_after_it_was_read_is_not_followed() {
     let dir = TempDir::new();
     let Some(race) = crate::test_child::racing_git(
-        "daemon::tests::remote_tests::a_branch_moved_just_before_the_rebase_is_not_followed",
+        "daemon::tests::remote_tests::a_branch_moved_after_it_was_read_is_not_followed",
         &dir.0,
     ) else {
         return;
@@ -403,8 +403,10 @@ fn a_branch_moved_just_before_the_rebase_is_not_followed() {
     commit_not_ours(&other);
     let mut d = started(&r);
     let (repo, from) = (r.f.repo.display(), other.display());
-    race.before(
-        "diff-index",
+    // The first command of the last look at the address.
+    race.after_then_before(
+        "fetch",
+        "get-url",
         &format!("git -C '{repo}' fetch -q '{from}' +main:refs/remotes/origin/main"),
     );
     finish(&r, &mut d);

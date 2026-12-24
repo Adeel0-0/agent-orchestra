@@ -11,8 +11,8 @@ use orchestra_platform::gopath::{self, Style};
 
 use super::route::Route;
 use super::snapshot::Scratch;
-use crate::app::gitrun::exit_text;
 use crate::core::config::PathError;
+use crate::runner::exit_text;
 
 /// Makes git refuse to push anywhere but to the addresses that were checked (Go:
 /// `PushGuard`).
@@ -125,7 +125,10 @@ impl PushGuard {
     /// The settings for the push, before its command name (Go: `Config`).
     #[must_use]
     pub fn config(&self) -> [String; 2] {
-        ["-c".to_owned(), format!("core.hooksPath={}", self.dir.0)]
+        [
+            "-c".to_owned(),
+            format!("core.hooksPath={}", self.dir.path()),
+        ]
     }
 
     /// The push command up to its own options (Go: `Push`). The address says nothing about
