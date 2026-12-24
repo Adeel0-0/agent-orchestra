@@ -8,3 +8,5 @@ import (
 )
 
 func readHiddenLine(*os.File, io.Writer) (string, error) { return "", ErrNotInteractive }
+
+func dropTyped(*os.File) {}

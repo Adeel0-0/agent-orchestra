@@ -30,7 +30,13 @@ func SaveKeyInteractive(stdin *os.File, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := SetKey(value); err != nil {
+	err = SetKey(value)
+	// The keyring may have taken its time (a locked one asks the user). A key pasted again
+	// meanwhile must not reach the shell.
+	if stdin != nil {
+		dropTyped(stdin)
+	}
+	if err != nil {
 		return err
 	}
 	fmt.Fprintln(out, "OpenRouter key saved in the OS keyring.")
