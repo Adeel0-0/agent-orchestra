@@ -228,15 +228,14 @@ fn open_pr_asks_about_an_address_added_after_the_session_started() {
     let s = f.ready_for_pr();
     git(&worktree(&s), &["remote", "add", "origin", r]);
     let asked = f.asks(&s.id, &NO, r, &[&remote]);
-    assert_eq!(
-        asked.question,
-        format!(
-            "Orchestra has not pushed this project to {r} before. Go ahead only if you expected this."
-        )
-    );
+    // The user's own ~/.gitconfig may add what else decides where a push goes.
+    let start = format!("Orchestra has not pushed this project to {r} before.");
+    let end = " Go ahead only if you expected this.";
+    assert!(asked.question.starts_with(&start), "{}", asked.question);
+    assert!(asked.question.ends_with(end), "{}", asked.question);
     // A later session does not trust it either.
     f.asks(&f.ready_for_pr().id, &NO, r, &[&remote]);
-    f.opens(&s, &text(r), &remote);
+    f.opens(&s, &asked.agree, &remote);
 }
 
 /// Go: `TestAnAddressCannotPassForTheOneItMentions`. Agreeing to one such address is not
@@ -433,12 +432,16 @@ fn a_first_push_names_everything_that_decides_where_it_goes() {
     git(&wt, &["remote", "add", "upstream", o]);
     git(&wt, &["config", "core.sshCommand", "ssh -i a-secret-place"]);
     let asked = f.asks(&s.id, &NO, m, both);
+    let (start, names) = asked.question.split_once('(').unwrap();
     assert_eq!(
-        asked.question,
+        start,
         format!(
-            "Orchestra has not pushed this project to {m} before. The project also opens pull requests in {o} and uses Git settings that can change the way there (core.sshcommand). Go ahead only if you expected this."
+            "Orchestra has not pushed this project to {m} before. The project also opens pull requests in {o} and uses Git settings that can change the way there "
         )
     );
+    // The user's own ~/.gitconfig may add names, such as credential.helper.
+    assert!(names.contains("core.sshcommand"), "{names}");
+    assert!(names.ends_with("). Go ahead only if you expected this."));
     assert!(!format!("{:?}", asked.agree).contains("a-secret-place"));
     git(&wt, &["config", "core.sshCommand", "ssh -i another-place"]);
     let asked = f.asks(&s.id, &asked.agree, "core.sshcommand", both);

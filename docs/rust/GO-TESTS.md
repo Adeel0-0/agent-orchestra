@@ -2,10 +2,11 @@
 
 Generated from `main` at `4a3bdd7`. The 3 Go tests added by the Job Object fix (#23)
 the 1 added by the `.cmd` guard fix (#24) and the 10 added by the transcript and keyring
-hardening (#29) were added by hand; the Go reference is now `1cfc8b4`. The 16 added by the
+hardening (#29) were added by hand; the Go reference is now `5dd361f`. The 16 added by the
 `Run` cmd guard and git option-name fix (runner, gitsync, app and daemon, 2026-12-07) were also added
 by hand and are not in the counts below. So were the 13 added by the daemon lock, cursor and temp-file fix
-(daemon and bus, 2026-12-08). Each Go test needs a Rust test
+(daemon and bus, 2026-12-08), and those of the handoff, push-address and exact-commit fixes
+(#58, #59 and #63; daemon, gitsync and app, 2026-12-23). Each Go test needs a Rust test
 that checks the same behavior, or a reason, approved by the owner, why it doesn't.
 Write the Rust test before the Rust code, and put its name in the **Rust test** column.
 

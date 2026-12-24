@@ -369,6 +369,11 @@ func reviewSteps() []reviewStep {
 		action("pr long body", "{sid1}", bad, jsonText(map[string]any{"action": "pr", "title": "t", "body": strings.Repeat("b", 20001)})),
 		action("pr without its remote folder", "{sid1}", conflict, `{"action":"pr","title":"t","body":"b","confirm":"./nowhere.git"}`).after(
 			inProject("remote", "set-url", "origin", "./nowhere.git")),
+		// Agreed to, so the record holds the setting's fingerprint, which must be Go's. The
+		// push itself still fails.
+		action("pr agreeing to a setting", "{sid1}", conflict,
+			`{"action":"pr","confirm":"./nowhere.git\u0000core.sshcommand cba6d6f3af47e74e"}`).after(
+			inProject("config", "core.sshCommand", "ssh -i fake-secret")),
 		action("pr other remote", "{sid1}", conflict, `{"action":"pr","title":"t","body":"b"}`).after(func(t *testing.T, s *reviewServer) {
 			must(t, os.WriteFile(filepath.Join(project(s), "orchestra.json"), []byte(`{"git":{"remote":"up-stream"}}`), 0o600))
 		}),
@@ -534,7 +539,7 @@ func TestAppReviewMatches(t *testing.T) {
 		t.Errorf("the folders differ: %s", firstDifference(want, got))
 	} else if !strings.Contains(want, "changed\n") || !strings.Contains(want, "refs/heads/orchestra/{id}") {
 		t.Errorf("the reference merged or pushed nothing:\n%s", want)
-	} else if !strings.Contains(want, `"push": "./nowhere.git"`) || strings.Contains(want, "secret") {
+	} else if !strings.Contains(want, `"push": "./nowhere.git"`) || !strings.Contains(want, `"core.sshcommand": "cba6d6f3af47e74e"`) || strings.Contains(want, "secret") {
 		t.Errorf("the reference recorded no push address, or a secret:\n%s", want)
 	}
 }
