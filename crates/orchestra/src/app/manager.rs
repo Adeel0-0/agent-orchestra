@@ -45,6 +45,8 @@ const BLOCKED_LEASE_SECONDS: i64 = 86400;
 const DEFAULT_HEARTBEAT: Duration = Duration::from_secs(30);
 /// Go's `defaultRunIdle`: a run's turn with no events this long is stopped.
 const DEFAULT_RUN_IDLE: Duration = Duration::from_secs(30 * 60);
+/// How long a request waits for a turn whose end was announced to be really over.
+const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 /// Go's `runtimeIgnore`, written to a new `.orchestra/.gitignore`.
 const RUNTIME_IGNORE: &str = "# Agent Orchestra runtime files (writer lock, events)\n*\n";
 
@@ -96,6 +98,8 @@ struct Turn {
     /// Go's `ended` under `t.mu`: orders the status writes of cancel and answer before
     /// the turn's final status.
     ended: Mutex<bool>,
+    /// Set just before the turn's end is published, so whoever sees that event finds it set.
+    announced: Latch,
 }
 
 impl Turn {
@@ -131,6 +135,9 @@ pub(crate) struct Manager {
     heartbeat_every: Duration,
     /// How long a cancelled send may take to return (Go: `sendStopLimit`).
     send_stop_limit: Duration,
+    /// How long a request waits for a turn whose end was announced (see
+    /// [`Manager::settle`]).
+    settle_limit: Duration,
     log: Option<Log>,
     /// Go's `startMu`: serializes starts and confirmations so the overlap check is
     /// atomic.
@@ -235,6 +242,7 @@ impl Manager {
             launch: crate::core::model::random_hex(16),
             heartbeat_every: DEFAULT_HEARTBEAT,
             send_stop_limit: players::SEND_STOP_TIMEOUT,
+            settle_limit: SETTLE_LIMIT,
             log,
             start_mu: Mutex::new(()),
             run_start_mu: Mutex::new(()),
@@ -330,6 +338,21 @@ impl Manager {
         self.state().turns.get(sid).is_some_and(|t| t.running())
     }
 
+    /// Waits for the session's turn if its end was already announced. The page lets the user
+    /// go on as soon as it sees that event, but the agent's cleanup comes after it. Without
+    /// this, a quick click was refused because "a turn is running". Go has no such wait
+    /// (`PORTING.md`). After [`Manager::settle_limit`] the caller refuses as before.
+    ///
+    /// Hold no lock here: the end of a turn needs them.
+    pub(crate) fn settle(&self, sid: &str) {
+        let turn = self.state().turns.get(sid).cloned();
+        if let Some(turn) = turn
+            && turn.announced.is_cancelled()
+        {
+            let _ = turn.done.wait_timeout(self.settle_limit); // the caller looks again
+        }
+    }
+
     /// Go's `StartWithImages`: validates and begins one turn, returning once it runs.
     /// `prompt` is the JSON value sent, checked here with Go's message. `images` are
     /// already stored ([`Store::save_attachments`]).
@@ -339,6 +362,7 @@ impl Manager {
         prompt: &Value,
         images: &[Attachment],
     ) -> Result<(), ApiError> {
+        self.settle(sid);
         let _start = lock(&self.start_mu);
         if self.state().closed {
             return Err(conflict("Session manager is shutting down"));
@@ -446,6 +470,7 @@ impl Manager {
             returned: Latch::new(),
             cleanup_err: Mutex::new(None),
             ended: Mutex::new(false),
+            announced: Latch::new(),
         });
         {
             let mut state = self.state();

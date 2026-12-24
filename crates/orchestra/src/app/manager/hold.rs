@@ -96,6 +96,7 @@ impl Manager {
         lease_seconds: i64,
         folders: &[&str],
     ) -> Result<Hold, ApiError> {
+        self.settle(sid);
         let _start = lock(&self.start_mu);
         {
             let state = self.state();

@@ -3,11 +3,14 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::app::manager::isolated::tests::{Review, read, worktree};
 use crate::app::worktree::tests::{git, write_file};
 use crate::core::bus::LockManager;
+use crate::players::TURN_COMPLETED;
 
 fn s(text: &str) -> Value {
     Value::String(text.to_owned())
@@ -204,8 +207,10 @@ fn review_actions_need_an_idle_isolated_session() {
     let session = f.isolated();
     f.start(&session.id, "busy").unwrap();
     let busy = "Wait for the running turn to finish, or stop it first";
+    let asked = Instant::now();
     let commit = f.manager.commit(&session.id, &s("msg"));
     assert_eq!(conflict_text(commit), busy);
+    assert!(asked.elapsed() < f.manager.settle_limit, "it waited");
     write_file(
         &f.project.join("orchestra.json"),
         r#"{"pipeline": {"verify_command": "git status"}}"#,
@@ -584,4 +589,55 @@ fn nested_repositories_are_found_in_the_raw_diff() {
     );
     assert_eq!(nested_repositories(&raw), ["sub", "sub"]);
     assert!(nested_repositories("").is_empty());
+}
+
+/// Starts a turn that changes a file, and returns once its end was announced. The agent is
+/// then still cleaning up, until the channel gets a message.
+fn announced_turn(f: &Review) -> (Session, mpsc::Sender<()>) {
+    let session = f.isolated();
+    let file = worktree(&session).join("greeting.txt");
+    f.on_send(&session.id, move || write_file(&file, "changed\n"));
+    let cleaned = f.player(&session.id).hold_cleanup();
+    f.start(&session.id, "go").unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while f.events(&session.id, TURN_COMPLETED).is_empty() {
+        assert!(Instant::now() < until, "the turn did not end");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(f.manager.busy(&session.id), "the turn is already over");
+    (session, cleaned)
+}
+
+/// No Go test: Go refuses this (`PORTING.md`). The page lets the user commit as soon as it is
+/// told that the turn ended, which is a moment before the server is done with it.
+#[test]
+fn a_commit_right_after_the_end_of_a_turn_waits_for_it() {
+    let Some(f) = Review::new("a_commit_right_after_the_end") else {
+        return;
+    };
+    let (session, cleaned) = announced_turn(&f);
+    let agent = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        cleaned.send(()).unwrap();
+    });
+    f.manager.commit(&session.id, &s("right away")).unwrap();
+    agent.join().unwrap();
+    let subject = git(&worktree(&session), &["log", "-1", "--format=%s"]);
+    assert_eq!(subject, "right away");
+}
+
+/// No Go test: an agent that takes too long to stop is reported as before.
+#[test]
+fn a_commit_does_not_wait_for_ever() {
+    let short = |m: &mut Manager| m.settle_limit = Duration::from_millis(20);
+    let Some(f) = Review::with("a_commit_does_not_wait_for_ever", short) else {
+        return;
+    };
+    let (session, cleaned) = announced_turn(&f);
+    assert_eq!(
+        conflict_text(f.manager.commit(&session.id, &s("too early"))),
+        "Wait for the running turn to finish, or stop it first"
+    );
+    cleaned.send(()).unwrap();
+    f.finish_turn(&session.id);
 }

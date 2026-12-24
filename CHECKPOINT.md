@@ -1417,3 +1417,14 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Owner decisions (2026-12-24):** accepted our own SHA-256, the shorter log texts about `push-addresses.json`, and log lines without date and time. Still pending: that a failing listener is retried (the other half of that PORTING row) and the six older rows.
 - **Not compared:** `tests/parity` has no daemon that really pushes; the Rust tests mirror Go's instead. The app's pushes are compared.
 - **Next:** `doctor`, `models`, `chat`, `openrouter-key`, `shortcut`.
+
+## 2026-12-24 Claude: no refusal right after the end of a turn (Rust only)
+
+- **Status / writer:** done and reviewed; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `c40f0ac` (#66 merged, all 19 checks green).
+- **Owner decision (2026-12-24):** ordinary bugs are fixed in Rust only, with a PORTING row; security and data-loss bugs still go into both, Go first, until the switch. Written into `.claude/rules/agent-orchestra.md`.
+- **Bug:** the page allows the next step when it gets `turn.completed`, but the server still cleans up the agent then. A commit or message in that moment was refused. It made the browser tests fail once on #66 (reproduced by making Go need 1 s longer).
+- **Fix:** `Manager::settle` waits up to 5 s for a turn whose end was announced, before review actions, Verify and messages. A turn that is really running is refused at once.
+- **Reviews:** `security-reviewer`: nothing above low; Rust: approved. Fixed: two sentences of the rules contradicted each other, a run could take the end of an earlier turn sent by hand for its own (very narrow, not reproduced and not tested), and tests that depended on timing. Left: an agent that says it is done but keeps running makes a request wait 5 s (10 s with images) before it is refused, and another session in the same folder is still refused at once.
+- **Checks:** 3 new tests, the two that wait seen failing first; 6 deliberately broken builds caught. Not tested: a turn that ends without its agent's own end event (the server announces that one itself).
+- **Known, stays until the switch:** CI's browser tests run against the Go program, so they can still fail this way now and then.
+- **Next:** `doctor`, `models`, `chat`, `openrouter-key`, `shortcut`.

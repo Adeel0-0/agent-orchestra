@@ -272,6 +272,37 @@ fn images_are_not_stored_when_the_session_is_busy() {
     f.app.inner.manager.wait(&sid);
 }
 
+/// No Go test: Go refuses this (`PORTING.md`). A message sent as soon as the page was told that
+/// the turn ended waits until the server is done with it, with or without images.
+#[test]
+fn a_message_right_after_the_end_of_a_turn_waits_for_it() {
+    let player = ControlledPlayer::seeing();
+    let cleaned = player.hold_cleanup();
+    player.proceed.set(); // every turn ends at once
+    let (f, folder, _) = fixture("turns-settle", Arc::clone(&player));
+    let sid = new_session(&f, &folder, "{}");
+    let store = f.app.store_handle();
+    let ended = || {
+        let events = super::super::lock_store(&store, |s| s.events(&sid, 0, 1000)).unwrap();
+        events.iter().filter(|e| e.kind == "turn.completed").count()
+    };
+    let with_image = format!(r#"{{"prompt":"look","images":[{}]}}"#, png_input());
+    let bodies = [r#"{"prompt":"one"}"#, r#"{"prompt":"two"}"#, &with_image];
+    for (turns, body) in bodies.into_iter().enumerate() {
+        let r = post(&f, &format!("/api/sessions/{sid}/messages"), body);
+        assert_eq!(r.code, 202, "message {}: {}", turns + 1, r.body);
+        eventually("the end of the turn", || ended() > turns);
+        assert!(f.app.inner.manager.busy(&sid), "the turn is already over");
+        // The agent is done a moment after the next message was sent.
+        let cleaned = cleaned.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            let _ = cleaned.send(());
+        });
+    }
+    f.app.inner.manager.wait(&sid);
+}
+
 /// Go's `readBody` and `valueOr` on these routes: a cancel without `Content-Type`
 /// reads no body; a `null` is not a boolean; unknown fields and a missing prompt are
 /// request errors; an idle session's cancel answers its status.
