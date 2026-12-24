@@ -29,15 +29,14 @@ use usage::{COMMANDS, check_positionals};
 pub const USAGE_EXIT: i32 = 2;
 
 /// Where a command writes, and the signal that stops `listen`, `start`, `serve`, `ui` and
-/// `models`
-/// (Go: the interrupt that cancels their context).
+/// `models` (Go: the interrupt that cancels their context).
 pub struct Io<'a> {
     /// Go's `out`: normal output.
     pub out: &'a mut dyn Write,
     /// Go's `errOut`: errors and usage.
     pub err: &'a mut dyn Write,
     /// Stops `listen`, which then prints `Stopped.` and exits with 0, and `start`, `serve`
-    /// and `ui`, which exit with 0.
+    /// and `ui`, which exit with 0. `models` prints `context canceled` and exits with 2.
     pub stop: StopSignal,
     /// Whether those commands make Ctrl+C give `stop` (Go: `signal.NotifyContext`).
     /// The program sets it; tests that run commands in their own process don't, as the

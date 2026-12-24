@@ -171,3 +171,33 @@ fn ctrl_c_ends_a_request_that_hangs() {
     assert_eq!(ran, (2, String::new(), "context canceled\n".to_owned()));
     assert!(asked.elapsed() < Duration::from_secs(5));
 }
+
+/// A panic during the request must end the command, not leave it waiting for its thread.
+#[test]
+fn a_panic_during_the_request_does_not_hang() {
+    struct Panics;
+    impl Transport for Panics {
+        fn open(&self, _: &Context, _: HttpRequest) -> Result<HttpResponse, TransportError> {
+            panic!("made up");
+        }
+    }
+    let (ended, end) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut client = Client::with_key(Arc::new(Panics), "unused");
+        client.base_url = "http://agents.invalid/panics".to_owned();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run(&StopSignal::new(), |io| models(&client, false, io))
+        }));
+        let _ = ended.send(result.is_err());
+    });
+    assert_eq!(end.recv_timeout(Duration::from_secs(10)), Ok(true));
+}
+
+/// The names lead to these commands: only Linux runs the real ones (`tests/parity`).
+#[test]
+fn doctor_and_models_are_wired_up() {
+    use crate::cli::usage::{Action, COMMANDS};
+    let action = |name: &str| COMMANDS.iter().find(|c| c.name == name).unwrap().action;
+    assert!(matches!(action("doctor"), Action::Doctor));
+    assert!(matches!(action("models"), Action::Models));
+}

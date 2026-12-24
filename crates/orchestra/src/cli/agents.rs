@@ -123,10 +123,19 @@ fn list(client: &Client, io: &Io<'_>) -> Result<Vec<Object>, String> {
         std::thread::Builder::new()
             .spawn_scoped(scope, watch)
             .map_err(|err| format!("could not start a thread: {err}"))?;
-        let listed = client.models(&ctx).map_err(|err| err.to_string());
-        done.cancel();
-        listed
+        // Also after a panic: the scope waits for the thread.
+        let _done = CancelOnDrop(&done);
+        client.models(&ctx).map_err(|err| err.to_string())
     })
+}
+
+/// Cancels a context when it goes out of scope.
+struct CancelOnDrop<'a>(&'a Context);
+
+impl Drop for CancelOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
 }
 
 #[cfg(test)]

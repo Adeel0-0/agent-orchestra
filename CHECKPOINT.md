@@ -1431,8 +1431,9 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 
 ## 2026-12-24 Claude: `doctor` and `models` in Rust
 
-- **Status / writer:** done, not reviewed, no PR yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `e7c27f1` (#67 merged, all 19 checks green). Go reference unchanged: `20f6b48`.
+- **Status / writer:** done and reviewed; the owner asked for the reviews and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `e7c27f1` (#67 merged, all 19 checks green). Go reference unchanged: `20f6b48`.
 - **Port:** `cli/agents.rs`, on the parts the app already used (`players::registry`, `openrouter::Client`). `openrouter/json.rs` has `go_dumps` and `go_v`, which keep numbers as OpenRouter wrote them. Ctrl+C ends `models` with `context canceled` and exit 2, as in Go.
-- **Comparison:** new `TestDoctorMatches` and `TestModelsMatch` (`tests/parity/agents_test.go`), 64 tests in all. They run the real commands on Linux only, where the real agents, keyring and network can be shut out; openrouter.ai is a server in the test. On Windows they are expected skips (`parity-check.sh`).
-- **Checks:** 7 unit tests with texts printed by Go; 11 deliberately broken Rust builds caught by the unit and the comparison tests.
-- **Next:** reviews and the PR (ask the owner); then `openrouter-key` and `shortcut`; then `chat`.
+- **Comparison:** new `TestDoctorMatches`, `TestModelsMatch` and `TestModelsWithoutAConnectionMatches` (`tests/parity/agents_test.go`), 65 tests in all. The first two run the real commands on Linux only, where the real agents, keyring and network can be shut out; openrouter.ai is a server in the test. On Windows they are expected skips (`parity-check.sh`).
+- **Reviews:** `security-reviewer`: nothing above low, the key can't show up; Rust/parity: approved, no new difference on many odd catalogs and agent outputs. Fixed: a panic during the request would have hung the command, the doctor test now requires that the keyring is shut out, `models` is also compared on Windows, three texts. Left, as in Go: two low points; the owner has the details outside this public repository.
+- **Checks:** 9 unit tests with texts printed by Go; 11 deliberately broken Rust builds caught by the unit and the comparison tests.
+- **Next:** `openrouter-key` and `shortcut`; then `chat`.

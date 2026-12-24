@@ -25,8 +25,8 @@ import (
 	"time"
 )
 
-// These tests run the real `doctor` and `models` commands of both programs. They run only on
-// Linux, where a test can shut out what must not be reached: PATH holds nothing but made-up
+// These tests run the real `doctor` and `models` commands of both programs. All but the last run
+// only on Linux, where a test can shut out what must not be reached: PATH holds nothing but made-up
 // agents, D-Bus (the keyring) points at a socket that doesn't exist, and openrouter.ai is a
 // server in this test, behind a proxy that connects to nothing else.
 
@@ -35,8 +35,9 @@ func shutOut(root, tools string, more ...string) []string {
 	return append(append(environment(root),
 		"PATH="+tools,
 		"DBUS_SESSION_BUS_ADDRESS=unix:path="+filepath.Join(root, "no-such-bus"),
-		"HTTPS_PROXY=http://127.0.0.1:1", "https_proxy=", "HTTP_PROXY=", "http_proxy=", "ALL_PROXY=", "all_proxy=",
-		"NO_PROXY=", "no_proxy="), more...)
+		"https_proxy=", "http_proxy=", "all_proxy=", "no_proxy=", "HTTP_PROXY=", "ALL_PROXY=", "NO_PROXY=",
+		"HTTPS_PROXY=http://127.0.0.1:1"), // last: Windows ignores the case of names
+		more...)
 }
 
 func onlyOnLinux(t *testing.T) {
@@ -100,7 +101,7 @@ func TestDoctorMatches(t *testing.T) {
 				}
 				want, got := shows(ref), shows(cand)
 				if len(args) == 1 {
-					for _, part := range append(c.want, "OpenRouter") {
+					for _, part := range append(c.want, "OpenRouter", "Unable to read the OpenRouter key from the OS keyring.") {
 						if !strings.Contains(want, part) {
 							t.Fatalf("the reference's result has no %q:\n%s", part, want)
 						}
@@ -239,15 +240,6 @@ func TestModelsMatch(t *testing.T) {
 			}
 		})
 	}
-	t.Run("no connection", func(t *testing.T) {
-		shows := func(program string) string {
-			root := emptyWorkspace(t)
-			return runCommand(t, program, root, shutOut(root, root), "models")
-		}
-		if want, got := shows(ref), shows(cand); got != want || !strings.Contains(want, "exit status 2") {
-			t.Errorf("%s\nreference:\n%s", got, want)
-		}
-	})
 	t.Run("Ctrl+C", func(t *testing.T) {
 		shows := func(program string) string {
 			ended := make(chan struct{})
@@ -275,4 +267,22 @@ func TestModelsMatch(t *testing.T) {
 			t.Errorf("%q, reference %q", got, want)
 		}
 	})
+}
+
+// This one also runs on Windows: models reads no key, and the proxy it must use isn't there.
+func TestModelsWithoutAConnectionMatches(t *testing.T) {
+	ref, cand := program(t, referenceEnv), program(t, candidateEnv)
+	for _, args := range [][]string{{"models"}, {"models", "--json"}} {
+		shows := func(program string) string {
+			root := emptyWorkspace(t)
+			return runCommand(t, program, root, shutOut(root, root), args...)
+		}
+		want, got := shows(ref), shows(cand)
+		if !strings.Contains(want, "exit status 2\n--- stderr\n") || !strings.Contains(want, "OpenRouter") {
+			t.Fatalf("%v: the reference did not fail to connect:\n%s", args, want)
+		}
+		if got != want {
+			t.Errorf("%v:\n%s\nreference:\n%s", args, got, want)
+		}
+	}
 }
