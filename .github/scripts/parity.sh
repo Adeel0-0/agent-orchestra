@@ -54,6 +54,12 @@ grep -E '^(--- |ok|FAIL|panic)' "$out/parity.log" || true
 checked=0
 .github/scripts/parity-check.sh "$out/tests.txt" "$out/parity.log" "$os" || checked=$?
 if [ "$status" != 0 ] || [ "$checked" != 0 ]; then
+  # What each failed test said, so the job's log shows it without the results file.
+  for test in $(grep -oE '^--- FAIL: [A-Za-z0-9_]+' "$out/parity.log" | cut -c11-); do
+    awk -v start="=== RUN   $test" -v end="--- FAIL: $test " \
+      '$0 == start { on = 1 } on; index($0, end) == 1 { on = 0 }' "$out/parity.log" |
+      cut -c1-1000 | tail -n 60
+  done
   echo "the comparison failed: go test exited $status; see $out/parity.log"
   exit 1
 fi

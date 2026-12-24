@@ -341,6 +341,7 @@ func reviewSteps() []reviewStep {
 		action("pr null texts", "{sid1}", "", `{"action":"pr","title":null,"body":null}`),
 		action("pr failing", "{sid1}", conflict, `{"action":"pr","title":"fail","body":"b"}`),
 		// Each of these is changed back by the next step. None of the secrets may show.
+		// (The title is needed: on Windows, cmd.exe would misread the session's own.)
 		action("pr with another ssh command", "{sid1}", conflict, `{"action":"pr","confirm":"../remote.git"}`).after(
 			inProject("config", "core.sshCommand", "ssh -i fake-secret")),
 		action("pr that would open elsewhere", "{sid1}", conflict, `{"action":"pr"}`).after(func(t *testing.T, s *reviewServer) {
@@ -352,7 +353,7 @@ func reviewSteps() []reviewStep {
 			runGit(t, project(s), "config", "--add", "remote.origin.pushurl", "../remote.git")
 			runGit(t, project(s), "config", "--add", "remote.origin.pushurl", "ssh://trusted.invalid#@evil.invalid/x\u00e9")
 		}),
-		action("pr after changing it back", "{sid1}", ok, `{"action":"pr"}`).after(
+		action("pr after changing it back", "{sid1}", ok, `{"action":"pr","title":"Again"}`).after(
 			inProject("config", "--unset-all", "remote.origin.pushurl")),
 		// A turn that changes settings the whole project shares ends with a notice.
 		named("ask", prompt("{sid1}", "ask")),
