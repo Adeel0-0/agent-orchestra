@@ -18,8 +18,13 @@ let child: ChildProcessWithoutNullStreams,
 const fixtureErrors: string[] = [];
 test.beforeAll(async () => {
   test.setTimeout(180000); // first `go run` compiles the fixture server
-  // The Go fixture server: real app server and embedded UI, fake agent.
-  child = spawn("go", ["run", "./internal/app/uifixture"], {
+  // The fixture server: real app server and embedded UI, fake agent. ORCHESTRA_E2E_FIXTURE is
+  // the full path of another one, such as Rust's (crates/orchestra/examples/ui_fixture.rs).
+  const fixture = process.env.ORCHESTRA_E2E_FIXTURE;
+  const [program, args] = fixture
+    ? [fixture, []]
+    : ["go", ["run", "./internal/app/uifixture"]];
+  child = spawn(program, args, {
     cwd: resolve(".."),
     env: process.env,
     stdio: "pipe",
@@ -47,9 +52,13 @@ test.beforeAll(async () => {
       }
     });
     child.stderr.on("data", (chunk) => fixtureErrors.push(String(chunk)));
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      no(error); // there is no such program
+    });
     child.once("exit", (code) => {
       clearTimeout(timer);
-      no(new Error(`Fixture exited ${code}`));
+      no(new Error(`Fixture exited ${code}\n${fixtureErrors.join("")}`));
     });
   });
   ({
@@ -63,7 +72,7 @@ test.beforeAll(async () => {
   } = ready);
 });
 test.afterAll(async () => {
-  if (child && !child.killed) {
+  if (child?.pid && child.exitCode === null && child.signalCode === null) {
     const exit = new Promise<number | null>((resolve) =>
       child.once("exit", resolve),
     );

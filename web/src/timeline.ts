@@ -145,7 +145,9 @@ export function splitDiff(diff: string): FileDiff[] {
 export function activity(events: StreamEvent[], fallback: string): string {
   let state = fallback;
   for (const e of events) {
-    if (e.type === "message.user" || e.type === "permission.answered")
+    if (e.type === "message.user") state = "running";
+    // The answer is recorded after the agent gets it, so a quick turn may have ended before.
+    if (e.type === "permission.answered" && state === "waiting_permission")
       state = "running";
     if (e.type === "permission.requested") state = "waiting_permission";
     if (e.type === "turn.completed")

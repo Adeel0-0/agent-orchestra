@@ -1510,3 +1510,11 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Reviews:** `security-reviewer`: nothing above low; Rust/parity: 1 medium and a few low. Fixed: SIGTERM and SIGQUIT stayed ignored if they were ignored at the start (Go catches them); a stop just before the time limit was called a timeout; one more write at the prompt that could block; comments and one missing test case. Left, as in Go: a few low points; the owner has the details outside this public repository.
 - **Not tested:** a real agent, a Mac, a real Windows console.
 - **Next:** the switch (browser tests against Rust, release packages, the program's name).
+
+## 2026-12-25 Claude: the browser tests also run against Rust
+
+- **Status / writer:** done and reviewed (approved, four low points fixed); the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `45355e2` (#75 merged, all 19 checks green). Go reference unchanged: `0b0be00`.
+- **New:** `crates/orchestra/examples/ui_fixture.rs`, the Rust match for `internal/app/uifixture`: the real Rust app server with made-up agents. `web/e2e/workspace.spec.ts` starts it when `ORCHESTRA_E2E_FIXTURE` names it, and Go's otherwise. A wrong path now fails at once. CI has one more job, "Browser tests on Rust (Windows, Edge)"; the Go job stays until the switch.
+- **Checks:** all 6 browser tests pass against Rust on Linux with Chromium, as against Go; a deliberately broken Rust server is caught. Edge on Windows runs in CI only.
+- **Found by these tests, in the page that both programs share:** after an approval, the server records the answer once the agent has it. A quick turn can end before that, and the page then showed the turn as running for ever, with its input locked. `activity` in `web/src/timeline.ts` now takes an answer as "running" only while one is waited for; this also frees sessions that got stuck. Two of about 60 runs failed before; with the answer held back on purpose, every run did.
+- **Next:** release packages from Rust, then the program's name. Still open: `nohup` on macOS (PORTING), and the owner's trial of the Rust program.
