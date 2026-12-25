@@ -3,7 +3,7 @@
 //! it and saves it in the OS keyring. The key is never printed, logged or part of an error.
 
 use std::fmt;
-use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
 use orchestra_platform::keys::{self, KeyError};
@@ -96,11 +96,11 @@ fn save(
     }
 }
 
-/// Shows the prompt at once: it doesn't end a line. `false` when its reader is gone, as in
-/// `openrouter-key | tee log` after Ctrl+C.
-fn prompt(io: &mut Io<'_>) -> bool {
-    let shown = write!(io.out, "{PROMPT}").and_then(|()| io.out.flush());
-    !shown.is_err_and(|err| err.kind() == std::io::ErrorKind::BrokenPipe)
+/// Shows the prompt at once: it doesn't end a line. Errors are ignored as in Go: on Linux
+/// and macOS a reader that is gone gives SIGPIPE, which cancels the prompt.
+fn prompt(io: &mut Io<'_>) {
+    let _ = write!(io.out, "{PROMPT}");
+    let _ = io.out.flush();
 }
 
 /// Reads one line with the terminal's echo off, and puts the terminal back however that ends
@@ -121,10 +121,15 @@ fn read_hidden(io: &mut Io<'_>) -> Result<String, PromptError> {
         return Err(PromptError::NotInteractive);
     }
     let hidden = Hidden::new().ok_or(PromptError::NotInteractive)?;
-    let result = if prompt(io) {
-        wait_for_line(&cancelled)
-    } else {
-        Err(PromptError::Cancelled)
+    prompt(io);
+    // On a thread of its own, which nothing can wake if no more is typed.
+    let (typed, line) = channel();
+    let reader = std::thread::Builder::new().spawn(move || {
+        let _ = typed.send(read_line());
+    });
+    let result = match reader {
+        Ok(_) => wait_for_line(&line, &cancelled),
+        Err(_) => Err(PromptError::Cancelled),
     };
     drop(hidden); // before the new line: writing can fail or wait
     let _ = write!(io.out, "{NEW_LINE}");
@@ -134,36 +139,38 @@ fn read_hidden(io: &mut Io<'_>) -> Result<String, PromptError> {
 /// What ends the prompt's line.
 const NEW_LINE: &str = if cfg!(windows) { "\r\n" } else { "\n" };
 
-/// The line is read on a thread of its own, which nothing can wake if no more is typed.
-fn wait_for_line(cancelled: &StopSignal) -> Result<String, PromptError> {
-    let (typed, line) = channel();
-    let reader = std::thread::Builder::new().spawn(move || {
-        let _ = typed.send(read_line());
-    });
-    if reader.is_err() {
-        return Err(PromptError::Cancelled);
-    }
-    loop {
+/// The typed line, unless something cancels the prompt.
+fn wait_for_line(
+    line: &Receiver<Option<String>>,
+    cancelled: &StopSignal,
+) -> Result<String, PromptError> {
+    let line = loop {
         if cancelled.is_stopped() {
             return Err(PromptError::Cancelled);
         }
         match line.recv_timeout(POLL) {
-            Ok(line) => return line.ok_or(PromptError::Cancelled),
+            Ok(line) => break line,
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Err(PromptError::Cancelled),
         }
+    };
+    // A signal that came first may be noticed later than the line. The terminal then dropped
+    // what was typed before it, so the line is only the rest of the key.
+    if cancelled.wait(POLL) {
+        return Err(PromptError::Cancelled);
     }
+    line.ok_or(PromptError::Cancelled)
 }
 
 /// From now on `cancelled` is given by everything that must cancel the prompt, and `stop` by
 /// what would have ended the program: that also ends the saving after it.
 #[cfg(unix)]
 fn catch(stop: &StopSignal, cancelled: &StopSignal) -> std::io::Result<()> {
-    use orchestra_platform::terminal::{PROMPT_SIGNALS, ends_program};
+    use orchestra_platform::terminal::{PROMPT_SIGNALS, ends_saving};
 
     let (stop, cancelled) = (stop.clone(), cancelled.clone());
     crate::interrupt::on_signals(&PROMPT_SIGNALS, move |signal| {
-        if ends_program(signal) {
+        if ends_saving(signal) {
             stop.stop();
         }
         cancelled.stop();

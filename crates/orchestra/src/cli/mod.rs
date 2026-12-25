@@ -42,6 +42,7 @@ pub struct Io<'a> {
     /// and `ui`, which exit with 0. `models` prints `context canceled` and exits with 2.
     pub stop: StopSignal,
     /// Whether those commands make Ctrl+C give `stop` (Go: `signal.NotifyContext`).
+    /// `openrouter-key` catches it whenever stdin is a terminal.
     /// The program sets it; tests that run commands in their own process don't, as the
     /// handler is the whole process's and can be installed once.
     pub catch_interrupt: bool,

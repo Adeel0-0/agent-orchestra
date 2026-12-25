@@ -11,20 +11,24 @@ use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr
 /// Ctrl+Z (SIGTSTP) must not stop the program: the shell would show what is typed again, and
 /// after `fg` the key too. Nor may it be ignored: the terminal then drops what was typed so
 /// far, and the rest would be saved as the key. SIGCONT means the program was stopped all the
-/// same, by the SIGSTOP that can't be caught.
-pub const PROMPT_SIGNALS: [i32; 6] = [
+/// same, by the SIGSTOP that can't be caught. SIGPIPE comes from writing to a reader that is
+/// gone, as in `openrouter-key | tee log` after Ctrl+C.
+pub const PROMPT_SIGNALS: [i32; 7] = [
     Signal::INT.as_raw(),
     Signal::TERM.as_raw(),
     Signal::HUP.as_raw(),
     Signal::QUIT.as_raw(),
     Signal::TSTP.as_raw(),
     Signal::CONT.as_raw(),
+    Signal::PIPE.as_raw(),
 ];
 
-/// Whether `signal` normally ends a program.
+/// Whether `signal` also ends the saving after the prompt.
 #[must_use]
-pub fn ends_program(signal: i32) -> bool {
-    signal != Signal::TSTP.as_raw() && signal != Signal::CONT.as_raw()
+pub fn ends_saving(signal: i32) -> bool {
+    [Signal::INT, Signal::TERM, Signal::HUP, Signal::QUIT]
+        .iter()
+        .any(|ends| ends.as_raw() == signal)
 }
 
 /// Keeps what is typed on stdin's terminal from being shown until it is dropped. The

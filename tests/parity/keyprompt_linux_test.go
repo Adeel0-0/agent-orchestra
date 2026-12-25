@@ -70,6 +70,27 @@ func startWithoutWaiting(t *testing.T, cmd *exec.Cmd, fd int) {
 	}
 }
 
+// watch reads the user's screen until the terminal is closed.
+func watch(user *os.File) (screen func() string, closed <-chan struct{}) {
+	var mu sync.Mutex
+	var seen bytes.Buffer
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		buf := make([]byte, 1024)
+		for {
+			n, err := user.Read(buf)
+			mu.Lock()
+			seen.Write(buf[:n])
+			mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return func() string { mu.Lock(); defer mu.Unlock(); return seen.String() }, ended
+}
+
 // inputLeft says what a shell would read next. The terminal doesn't count a line without its
 // end, so this ends it.
 func inputLeft(t *testing.T, user, terminal *os.File, screen func() string) string {
@@ -128,23 +149,7 @@ func TestKeyPromptMatches(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				var mu sync.Mutex
-				var seen bytes.Buffer
-				closed := make(chan struct{})
-				go func() {
-					defer close(closed)
-					buf := make([]byte, 1024)
-					for {
-						n, err := user.Read(buf)
-						mu.Lock()
-						seen.Write(buf[:n])
-						mu.Unlock()
-						if err != nil {
-							return
-						}
-					}
-				}()
-				screen := func() string { mu.Lock(); defer mu.Unlock(); return seen.String() }
+				screen, closed := watch(user)
 
 				cmd := exec.Command(path, "openrouter-key")
 				cmd.Dir, cmd.Env = root, shutOut(root, root)
@@ -266,8 +271,8 @@ func TestKeyPromptIntoAPipeMatches(t *testing.T) {
 	}
 }
 
-// keyringThat runs openrouter-key with a keyring that calls answer once it is asked. It types
-// types at the prompt, and hands over the command and its terminal.
+// keyringThat runs openrouter-key, types types at the prompt, and calls asked once the
+// command connects to its keyring, which is a socket of the test.
 func keyringThat(t *testing.T, path, types string, asked func(cmd *exec.Cmd, user *os.File, conn net.Conn)) (seen func() string, user, terminal *os.File) {
 	t.Helper()
 	root := emptyWorkspace(t)
@@ -283,21 +288,7 @@ func keyringThat(t *testing.T, path, types string, asked func(cmd *exec.Cmd, use
 		}
 	}()
 	user, terminal = openTerminal(t)
-	var mu sync.Mutex
-	var text bytes.Buffer
-	go func() {
-		buf := make([]byte, 1024)
-		for {
-			n, err := user.Read(buf)
-			mu.Lock()
-			text.Write(buf[:n])
-			mu.Unlock()
-			if err != nil {
-				return
-			}
-		}
-	}()
-	seen = func() string { mu.Lock(); defer mu.Unlock(); return text.String() }
+	seen, _ = watch(user)
 	cmd := exec.Command(path, "openrouter-key")
 	cmd.Dir, cmd.Env = root, append(shutOut(root, root), "DBUS_SESSION_BUS_ADDRESS=unix:path="+bus.Addr().String())
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, terminal, terminal
@@ -351,13 +342,6 @@ func TestKeyPromptThatHangsUpSavesNothing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			asked := make(chan struct{})
-			go func() {
-				if conn, err := bus.Accept(); err == nil {
-					close(asked)
-					conn.Close()
-				}
-			}()
 			user, terminal := openTerminal(t)
 			reader, stdout, err := os.Pipe()
 			if err != nil {
@@ -383,11 +367,54 @@ func TestKeyPromptThatHangsUpSavesNothing(t *testing.T) {
 			cmd.Wait()
 			timer.Stop()
 			reader.Close()
+			if got := cmd.ProcessState.String(); got != "exit status 130" && got != "signal: hangup" {
+				t.Errorf("%s: %s", path, got)
+			}
+			// Whoever connected still waits to be accepted.
+			bus.(*net.UnixListener).SetDeadline(time.Now().Add(10 * time.Millisecond))
+			if conn, err := bus.Accept(); err == nil {
+				conn.Close()
+				t.Errorf("%s wanted to save a part of the key", path)
+			}
 			bus.Close()
-			select {
-			case <-asked:
-				t.Fatalf("%s wanted to save a part of the key", path)
-			default:
+		}
+	}
+}
+
+// Ctrl+C and then the rest of the key: the terminal dropped what was typed before it.
+func TestKeyTypedAfterCtrlCIsNotSaved(t *testing.T) {
+	for _, path := range []string{program(t, referenceEnv), program(t, candidateEnv)} {
+		for _, end := range []string{"\x03", "\x1a", "\x1c"} {
+			root := emptyWorkspace(t)
+			bus, err := net.Listen("unix", filepath.Join(t.TempDir(), "bus"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			user, terminal := openTerminal(t)
+			screen, _ := watch(user)
+			cmd := exec.Command(path, "openrouter-key")
+			cmd.Dir, cmd.Env = root, append(shutOut(root, root), "DBUS_SESSION_BUS_ADDRESS=unix:path="+bus.Addr().String())
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, terminal, terminal
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			timer := time.AfterFunc(stepTimeout, func() { cmd.Process.Kill() })
+			for until := time.Now().Add(stepTimeout); !strings.Contains(screen(), "(hidden): ") && time.Now().Before(until); time.Sleep(2 * time.Millisecond) {
+			}
+			user.WriteString("sk-half" + end)
+			time.Sleep(5 * time.Millisecond)
+			user.WriteString("rest\n")
+			bus.(*net.UnixListener).SetDeadline(time.Now().Add(300 * time.Millisecond))
+			if conn, err := bus.Accept(); err == nil {
+				conn.Close()
+				t.Errorf("%s wanted to save what was typed after %q", path, end)
+			}
+			bus.Close()
+			cmd.Wait()
+			timer.Stop()
+			if got := cmd.ProcessState.String(); got != "exit status 130" {
+				t.Errorf("%s after %q: %s", path, end, got)
 			}
 		}
 	}

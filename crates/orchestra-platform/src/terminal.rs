@@ -11,7 +11,7 @@ mod unix;
 mod windows;
 
 #[cfg(unix)]
-pub use unix::{Hidden, PROMPT_SIGNALS, drop_typed, ends_program, is_gone};
+pub use unix::{Hidden, PROMPT_SIGNALS, drop_typed, ends_saving, is_gone};
 #[cfg(windows)]
 pub use windows::{Hidden, drop_typed, next_unit};
 
