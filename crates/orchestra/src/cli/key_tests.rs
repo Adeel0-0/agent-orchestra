@@ -2,7 +2,6 @@
 //! real prompt is run on a terminal in `tests/parity`. Nothing here reaches a keyring.
 
 use super::*;
-use crate::core::bus::StopSignal;
 
 fn run(
     read: Result<&str, PromptError>,
@@ -79,5 +78,30 @@ fn ctrl_c_ends_a_save_that_hangs() {
     assert_eq!(
         (code, out.as_slice(), err.as_slice()),
         (130, &b""[..], &b""[..])
+    );
+}
+
+/// Ctrl+C in the middle of a pasted key, or a signal just before Enter: the terminal drops
+/// what came before it, so the line that still arrives is only a part of the key.
+#[test]
+fn a_signal_noticed_after_the_line_still_cancels() {
+    let (typed, line) = channel();
+    let cancelled = StopSignal::new();
+    typed.send(Some("rest".to_owned())).unwrap();
+    let late = cancelled.clone();
+    let signal = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(5));
+        late.stop();
+    });
+    assert_eq!(
+        wait_for_line(&line, &cancelled),
+        Err(PromptError::Cancelled)
+    );
+    signal.join().unwrap();
+
+    typed.send(Some("sk-typed".to_owned())).unwrap();
+    assert_eq!(
+        wait_for_line(&line, &StopSignal::new()).as_deref(),
+        Ok("sk-typed")
     );
 }

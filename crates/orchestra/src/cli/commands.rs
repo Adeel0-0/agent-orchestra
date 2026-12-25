@@ -413,10 +413,10 @@ pub fn start_daemon(cfg: &Config, interval: Duration, io: &mut Io<'_>) -> i32 {
 
 /// Makes Ctrl+C and Ctrl+Break give `io.stop` from now on, when `io.catch_interrupt` is
 /// set (Go: `signal.NotifyContext(ctx, os.Interrupt)`). If it can't be installed, a
-/// warning goes to `io.err`, Ctrl+C ends the program as before, and the result is `false`.
-pub(super) fn stop_on_interrupt(io: &mut Io<'_>) -> bool {
+/// warning goes to `io.err` and Ctrl+C ends the program as before.
+pub(super) fn stop_on_interrupt(io: &mut Io<'_>) {
     if !io.catch_interrupt {
-        return true;
+        return;
     }
     let stop = io.stop.clone();
     if let Err(err) = crate::interrupt::on_interrupt(move || stop.stop()) {
@@ -424,9 +424,7 @@ pub(super) fn stop_on_interrupt(io: &mut Io<'_>) -> bool {
             io.err,
             "orchestra-rs: warning: Ctrl+C will end the program at once: {err}"
         );
-        return false;
     }
-    true
 }
 
 fn cmd_init(p: &Parsed, io: &mut Io<'_>) -> i32 {
