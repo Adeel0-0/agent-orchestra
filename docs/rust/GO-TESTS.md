@@ -6,7 +6,7 @@ hardening (#29) were added by hand; the Go reference is now `0b0be00`. The 16 ad
 `Run` cmd guard and git option-name fix (runner, gitsync, app and daemon, 2026-12-07) were also added
 by hand and are not in the counts below. So were the 13 added by the daemon lock, cursor and temp-file fix
 (daemon and bus, 2026-12-08), and those of the handoff, push-address and exact-commit fixes
-(#58, #59, #63, #65, #70, #72 and #74; daemon, gitsync, app, runner, `cmd/orchestra` and openrouter, 2026-12-23 to 2026-12-25). Each Go test needs a Rust test
+(#58, #59, #63, #65, #70, #72, #74 and #78; daemon, gitsync, app, runner, `cmd/orchestra` and openrouter, 2026-12-23 to 2026-12-25). Each Go test needs a Rust test
 that checks the same behavior, or a reason, approved by the owner, why it doesn't.
 Write the Rust test before the Rust code, and put its name in the **Rust test** column.
 
@@ -508,8 +508,8 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestKillGroupNeedsAGoneGroupNotJustASentSignal` |  | not run (!windows) | `proctree::unix::kill_group_needs_a_gone_group_not_just_a_sent_signal` |
 | `TestKillGroupRefusesUnsafeGroups` |  | not run (!windows) | `proctree::unix::kill_group_refuses_unsafe_groups` |
 | `TestKillJobCountsAndStopsALiveProcess` |  | pass (windows only) | `proctree::windows::kill_job_counts_and_stops_a_live_process` |
-| `TestTheCountOfProcessesIsRightAtEveryStackDepth` |  | pass | not needed: Rust hands Windows real pointers, which the compiler keeps valid during the call, never an address as a number |
-| `TestANewJobEndsItsProcessesAtEveryStackDepth` |  | pass | not needed: Rust hands Windows real pointers, which the compiler keeps valid during the call, never an address as a number |
+| `TestTheCountOfProcessesIsRightAtEveryStackDepth` |  | pass (windows only) | **Waiting for the owner:** not needed, as Rust hands Windows real pointers, which the compiler keeps valid during the call, never an address as a number |
+| `TestANewJobEndsItsProcessesWhenItIsClosed` |  | pass (windows only) | `orchestra_platform::proctree::windows::tests::dropping_a_job_ends_its_processes` |
 | `TestKillJobNeedsAUsableJob` |  | pass (windows only) | not needed: a Rust `Job` always owns an open handle (PORTING.md) |
 | `TestKillJobNeedsAnEmptyJobNotJustASuccessfulKill` |  | pass (windows only) | `proctree::windows::kill_job_needs_an_empty_job_not_just_a_successful_kill` |
 | `TestOnlyZombiesTellsDeadFromRunning` |  | not run (linux) | `proctree::linux::only_zombies_tells_dead_from_running` |

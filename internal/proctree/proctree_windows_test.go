@@ -90,7 +90,7 @@ func TestKillJobCountsAndStopsALiveProcess(t *testing.T) {
 // middle of what f calls.
 func atEveryDepth(t *testing.T, f func() error) {
 	t.Helper()
-	const depths = 400
+	const depths = 1200 // about 38 KB: more than the stack a new goroutine gets
 	wrong := 0
 	for depth := 0; depth < depths; depth++ {
 		result := make(chan error)
@@ -149,21 +149,18 @@ func TestTheCountOfProcessesIsRightAtEveryStackDepth(t *testing.T) {
 }
 
 // Without this limit, agents would outlive an `orchestra` that is killed.
-func TestANewJobEndsItsProcessesAtEveryStackDepth(t *testing.T) {
-	atEveryDepth(t, func() error {
-		job, err := NewJob()
-		if err != nil {
-			return err
-		}
-		defer windows.CloseHandle(job)
-		var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-		err = inPlace(&info, func(address uintptr) error {
-			return windows.QueryInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
-				address, uint32(unsafe.Sizeof(info)), nil)
-		})
-		if flags := info.BasicLimitInformation.LimitFlags; err != nil || flags != windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE {
-			return fmt.Errorf("limits %#x, %v", flags, err)
-		}
-		return nil
+func TestANewJobEndsItsProcessesWhenItIsClosed(t *testing.T) {
+	job, err := NewJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(job)
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	err = inPlace(&info, func(address uintptr) error {
+		return windows.QueryInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+			address, uint32(unsafe.Sizeof(info)), nil)
 	})
+	if flags := info.BasicLimitInformation.LimitFlags; err != nil || flags != windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE {
+		t.Fatalf("limits %#x, %v", flags, err)
+	}
 }

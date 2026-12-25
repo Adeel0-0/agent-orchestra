@@ -1528,10 +1528,11 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Differences:** one new PORTING row (oldest macOS), waiting for the owner. Go's `tools/release` still makes the packages people use.
 - **Next:** the program's name; the owner's trial with a real agent. Still open: `nohup` on macOS.
 
-## 2026-12-25 Claude: random crashes and wrong process counts on Windows (Go)
+## 2026-12-25 Claude: wrong process counts on Windows, and likely the random crashes (Go)
 
 - **Status / writer:** Go change; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `9641baa` (#77 merged, all 27 checks green; its Go job on Windows crashed once with 0xc0000005, as on 2026-12-12 and twice on 2026-12-24).
-- **Why:** `x/sys/windows` takes the address of job information as a number. Go moves a goroutine's stack when it grows, and the variable with it, but not such numbers. Windows then wrote the count of running processes over other memory: a crash at random, or "nothing runs any more" while something did.
+- **Why:** `x/sys/windows` takes the address of job information as a number. Go moves a goroutine's stack when it grows, and the variable with it, but not such numbers. Windows then wrote the count of running processes over other memory, and Go read "nothing runs any more" while something did. That is also the likely cause of the crashes, which were all in the tests that use it most; if they come back, look again.
 - **Fix:** `proctree.inPlace` pins the variable during the call. `proctree.NewJob` now makes the Job Objects for the runner and the shell tool, which had the same mistake when setting the limit that ends agents with `orchestra`.
-- **Checks:** two tests that make the calls at 400 stack depths; the first was pushed alone and failed on a real Windows machine: "nothing runs" at 14 of 400 depths with a process running. Rust isn't affected: it hands over real pointers.
+- **Checks:** a test that counts at many stack depths was pushed alone and failed on a real Windows machine: "nothing runs" at 14 of 400 depths with a process running. Another checks the limit of a new job.
+- **Security review:** nothing above low; no other place has the mistake. Fixed: test range and names, wording here. Rust isn't affected: it hands over real pointers.
 - **Next:** the program's name; the owner's trial. Still open: `nohup` on macOS and the oldest systems for the packages (PORTING).
