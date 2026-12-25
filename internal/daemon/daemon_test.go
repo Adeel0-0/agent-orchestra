@@ -1,12 +1,14 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Adeel0-0/agent-orchestra/internal/config"
 	"github.com/Adeel0-0/agent-orchestra/internal/model"
@@ -26,6 +28,10 @@ func TestMain(m *testing.M) {
 		if err != nil || json.Unmarshal(data, &lock) != nil || lock["agent_id"] != "orchestra" {
 			os.Exit(1)
 		}
+		os.Exit(0)
+	case "verify-hangs":
+		os.WriteFile("verify.started", nil, 0o644)
+		time.Sleep(time.Minute)
 		os.Exit(0)
 	case "verify-fails":
 		os.Exit(1)
@@ -291,5 +297,73 @@ func TestCoordinationFileReleaseIsNeverShipped(t *testing.T) {
 	}
 	if len(eventsOf(d, model.VerificationStarted)) != 0 {
 		t.Fatal("a coordination-file release shipped")
+	}
+}
+
+// A daemon that is told to stop doesn't finish the handoff first: Verify is stopped, and nothing
+// is committed, published or run any more.
+func TestStoppingTheDaemonStopsThePipeline(t *testing.T) {
+	f := newRepo(t)
+	d := f.daemon("verify-hangs")
+	marker := filepath.Join(t.TempDir(), "ran")
+	hook := `echo ran > "` + marker + `"`
+	d.Config.Pipeline.PostSyncCommand, d.Config.Pipeline.OnErrorCommand = &hook, &hook
+	os.WriteFile(filepath.Join(f.repo, ".gitignore"), []byte(".orchestra/\nverify.started\n"), 0o644)
+	f.agentFinishes(d, "complete")
+	f.agentFinishes(d, "complete") // a second handoff in the same batch
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	ended := make(chan error, 1)
+	d.cursor = 0
+	if err := d.SaveCursor(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { ended <- d.Start(ctx, 10*time.Millisecond) }()
+	for until := time.Now().Add(8 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(f.repo, "verify.started")); err == nil {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatalf("Verify never started: %v", d.Bus.ReadEvents(0, 100))
+		}
+	}
+	stop()
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the daemon went on")
+	}
+	if f.head() != f.baseSHA {
+		t.Error("it still committed")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("it still ran a hook")
+	}
+	if n := len(eventsOf(d, model.VerificationStarted)); n != 1 {
+		t.Errorf("%d verifications", n)
+	}
+	skipped := eventsOf(d, model.CustomEvent)
+	if len(skipped) != 1 || skipped[0].Payload["reason"] != "daemon_stopped" {
+		t.Errorf("the second handoff: %v", skipped)
+	}
+}
+
+// Stopped after Verify passed, a handoff isn't committed either.
+func TestAStoppedDaemonCommitsNothing(t *testing.T) {
+	f := newRepo(t)
+	d := f.daemon("verify-lock-held")
+	f.agentFinishes(d, "complete")
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	d.ctx = ctx
+	want, _ := d.Git.Snapshot()
+	if d.executeGitSync(&want) || f.head() != f.baseSHA {
+		t.Fatal("it committed")
+	}
+	if failed := eventsOf(d, model.GitSyncFailed); len(failed) != 1 || failed[0].Payload["step"] != "stopped" {
+		t.Fatalf("%v", failed)
 	}
 }

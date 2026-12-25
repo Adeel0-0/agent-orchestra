@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Adeel0-0/agent-orchestra/internal/bus"
 	"github.com/Adeel0-0/agent-orchestra/internal/model"
@@ -228,4 +229,28 @@ func TestVerifyCleanupFailureKeepsTheWriterLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.finishTurn(s.ID)
+}
+
+// Closing the app stops a running Verify instead of leaving it behind.
+func TestCloseStopsVerify(t *testing.T) {
+	f, s := verifyFixture(t)
+	running := make(chan struct{})
+	f.manager.runVerify = func(folder, command string, opts runner.Options) runner.Result {
+		close(running)
+		select {
+		case <-opts.Ctx.Done():
+		case <-time.After(20 * time.Second):
+			t.Error("Verify wasn't stopped")
+		}
+		return runner.Result{ExitCode: -1}
+	}
+	if err := f.manager.Verify(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-running
+	f.manager.Close()
+	f.manager.WaitJobs()
+	if b, err := f.store.Blocked(s.ID); b || err != nil {
+		t.Fatalf("blocked %v %v", b, err)
+	}
 }

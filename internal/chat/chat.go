@@ -3,7 +3,8 @@
 //
 // One prompt runs one turn and exits. With no prompt it opens a conversation that keeps
 // the same backend session until you type /exit. Ctrl+C during a turn stops that turn
-// (and kills the CLI's process tree); Ctrl+C at the prompt exits.
+// (and kills the CLI's process tree); Ctrl+C at the prompt exits. A closed terminal, `kill`,
+// Ctrl+\ and an output that nobody reads any more stop the turn too, and then end the program.
 package chat
 
 import (
@@ -13,14 +14,15 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
+	"github.com/Adeel0-0/agent-orchestra/internal/interrupt"
 	"github.com/Adeel0-0/agent-orchestra/internal/players"
 	"github.com/Adeel0-0/agent-orchestra/internal/registry"
 )
@@ -43,7 +45,7 @@ type Options struct {
 	// Interactive says whether stdin is a terminal that can answer approval prompts;
 	// nil detects it. Non-interactive input always denies.
 	Interactive *bool
-	// Interrupts delivers Ctrl+C; nil installs a handler for os.Interrupt.
+	// Interrupts delivers Ctrl+C and the signals that end the program; nil catches them.
 	Interrupts <-chan os.Signal
 	// StopTimeout is how long a stopped turn may take to end; 0 means players.SendStopTimeout.
 	StopTimeout time.Duration
@@ -115,8 +117,17 @@ func Run(opts Options, stdin io.Reader, stdout, stderr io.Writer) int {
 		s.stopTimeout = players.SendStopTimeout
 	}
 	defer s.lines.close()
+	s.interrupts = opts.Interrupts
+	if s.interrupts == nil {
+		signals, stop := interrupt.Catch()
+		defer stop()
+		s.interrupts = signals
+		interrupt.KeepWriting()
+		s.out = &watchedOutput{stdout, signals}
+	}
 	if !opts.JSON {
-		s.renderer = NewRenderer(stdout, opts.Color, spec.LoginHint, cwd)
+		s.renderer = NewRenderer(stdout, opts.Color, spec.LoginHint, cwd) // looks whether stdout is a terminal
+		s.renderer.out = s.out
 	}
 	if opts.Interactive != nil {
 		s.interactive = *opts.Interactive
@@ -124,23 +135,25 @@ func Run(opts Options, stdin io.Reader, stdout, stderr io.Writer) int {
 		f, ok := stdin.(*os.File)
 		s.interactive = ok && isTerminal(f.Fd())
 	}
-	s.interrupts = opts.Interrupts
-	if s.interrupts == nil {
-		c := make(chan os.Signal, 1)
-		signal.Notify(c, os.Interrupt)
-		defer signal.Stop(c)
-		s.interrupts = c
-	}
 
 	if prompt != nil {
 		ok, stopped := s.turn(*prompt)
 		// After a failed cleanup, a stuck turn may still be changing the player.
 		if id := s.sessionID(); id != "" && !opts.JSON {
-			fmt.Fprintf(stderr, "session: %s  (continue with --resume %s)\n", id, id)
+			if sig := s.say(stderr, fmt.Sprintf("session: %s  (continue with --resume %s)\n", id, id)); sig != nil {
+				s.noteEnd(sig)
+			}
+		}
+		select {
+		case sig := <-s.interrupts: // at the very end of the turn
+			s.noteEnd(sig)
+		default:
 		}
 		switch {
 		case s.unsafe:
 			return exitTurnFailed
+		case s.ended != nil:
+			return interrupt.ExitCode(s.ended)
 		case stopped:
 			return exitInterrupted
 		case ok:
@@ -161,14 +174,44 @@ type session struct {
 	interactive bool
 	interrupts  <-chan os.Signal
 	stopTimeout time.Duration
-	unsafe      bool // something the agent started may still be running
+	unsafe      bool      // something the agent started may still be running
+	ended       os.Signal // the signal that ends the program, if there was one
+}
+
+// noteEnd remembers a signal that ends the program. Ctrl+C only ends what is running.
+func (s *session) noteEnd(sig os.Signal) {
+	if sig != os.Interrupt {
+		s.ended = sig
+	}
+}
+
+// watchedOutput is stdout. Once nobody reads it any more (`chat | head`), that ends the program
+// like a signal: the agent must not go on unseen.
+type watchedOutput struct {
+	io.Writer
+	signals chan<- os.Signal
+}
+
+func (o *watchedOutput) Write(p []byte) (int, error) {
+	n, err := o.Writer.Write(p)
+	if errors.Is(err, syscall.EPIPE) {
+		select {
+		case o.signals <- syscall.SIGPIPE:
+		default: // others are waiting already
+		}
+	}
+	return n, err
 }
 
 // loop is the interactive conversation.
 func (s *session) loop(name, cwd, permission string) int {
-	fmt.Fprintf(s.out, "%s in %s  [%s]  /exit to quit\n", name, cwd, permission)
+	if sig := s.say(s.out, fmt.Sprintf("%s in %s  [%s]  /exit to quit\n", name, cwd, permission)); sig != nil {
+		return s.endAtPrompt(sig)
+	}
 	for {
-		fmt.Fprint(s.out, "\n> ")
+		if sig := s.say(s.out, "\n> "); sig != nil {
+			return s.endAtPrompt(sig)
+		}
 		var line string
 		select {
 		case l, ok := <-s.lines.next():
@@ -177,9 +220,8 @@ func (s *session) loop(name, cwd, permission string) int {
 				return exitOK
 			}
 			line = strings.TrimSpace(l)
-		case <-s.interrupts:
-			fmt.Fprintln(s.out)
-			return exitOK
+		case sig := <-s.interrupts:
+			return s.endAtPrompt(sig)
 		}
 		switch line {
 		case "":
@@ -187,10 +229,12 @@ func (s *session) loop(name, cwd, permission string) int {
 		case "/exit", "/quit":
 			return exitOK
 		case "/session":
-			if id := s.player.SessionID(); id != "" {
-				fmt.Fprintln(s.out, id)
-			} else {
-				fmt.Fprintln(s.out, "(none yet)")
+			id := s.player.SessionID()
+			if id == "" {
+				id = "(none yet)"
+			}
+			if sig := s.say(s.out, id+"\n"); sig != nil {
+				return s.endAtPrompt(sig)
 			}
 			continue
 		}
@@ -198,6 +242,49 @@ func (s *session) loop(name, cwd, permission string) int {
 		if s.unsafe {
 			return exitTurnFailed // another turn could clash with what is still running
 		}
+		if s.ended != nil {
+			return interrupt.ExitCode(s.ended)
+		}
+	}
+}
+
+// say writes to stdout or stderr while no turn runs, and returns the signal that came meanwhile, if
+// any: writing can wait for ever (a paused pager).
+func (s *session) say(w io.Writer, text string) os.Signal {
+	written := start(func() { fmt.Fprint(w, text) })
+	select {
+	case <-written:
+		return nil
+	case sig := <-s.interrupts:
+		waitShortly(written)
+		return sig
+	}
+}
+
+// endAtPrompt ends the conversation because of sig and returns the exit code.
+func (s *session) endAtPrompt(sig os.Signal) int {
+	waitShortly(start(func() { fmt.Fprintln(s.out) }))
+	if s.noteEnd(sig); s.ended != nil {
+		return interrupt.ExitCode(s.ended)
+	}
+	return exitOK
+}
+
+// start runs write, which may block for ever, and closes the channel once it is done.
+func start(write func()) <-chan struct{} {
+	written := make(chan struct{})
+	go func() {
+		write()
+		close(written)
+	}()
+	return written
+}
+
+// waitShortly doesn't wait long, in case writing is blocked.
+func waitShortly(written <-chan struct{}) {
+	select {
+	case <-written:
+	case <-time.After(time.Second):
 	}
 }
 
@@ -209,9 +296,9 @@ func (s *session) sessionID() string {
 	return s.player.SessionID()
 }
 
-// turn runs one turn. ok is false when an error event was seen; stopped is true when the
-// user pressed Ctrl+C, which cancels the turn and kills the backend. If it cannot be
-// confirmed that everything stopped, ok is false and s.unsafe is set.
+// turn runs one turn. ok is false when an error event was seen; stopped is true after Ctrl+C or
+// a signal that ends the program (see ended), which cancel the turn and kill the backend. If it
+// cannot be confirmed that everything stopped, ok is false and s.unsafe is set.
 func (s *session) turn(prompt string) (ok, stopped bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -253,7 +340,8 @@ func (s *session) turn(prompt string) (ok, stopped bool) {
 			s.display(players.ErrorEvent(err.Error()))
 		}
 		return s.checkCleanup(s.player.Cleanup()) && ok, false
-	case <-s.interrupts:
+	case sig := <-s.interrupts:
+		s.noteEnd(sig)
 		cancel()
 		err := players.AwaitSend(ctx, done, s.stopTimeout)
 		ended.Store(true)
@@ -288,15 +376,7 @@ func cleanupWarning(err error) string {
 
 // warnStuck warns on stderr, without waiting long in case that is blocked too.
 func (s *session) warnStuck(err error) {
-	written := make(chan struct{})
-	go func() {
-		fmt.Fprintln(s.errOut, "[FAILED] "+cleanupWarning(err))
-		close(written)
-	}()
-	select {
-	case <-written:
-	case <-time.After(time.Second):
-	}
+	waitShortly(start(func() { fmt.Fprintln(s.errOut, "[FAILED] "+cleanupWarning(err)) }))
 }
 
 func (s *session) display(evt players.Event) {

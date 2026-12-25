@@ -55,6 +55,8 @@ type Options struct {
 	Cwd     string
 	Env     map[string]string
 	Timeout time.Duration
+	// Ctx stops the command, and everything it started, when it is cancelled; nil means never.
+	Ctx context.Context
 }
 
 // Result mirrors Python's ExecutionResult.
@@ -160,7 +162,11 @@ func (r *Runner) Run(c Command, opts Options) (res Result) {
 		res.ParsedJSON = ExtractJSON(res.Stdout)
 	}()
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	parent := opts.Ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
 	cmd, err := buildCommand(ctx, c)
@@ -188,7 +194,9 @@ func (r *Runner) Run(c Command, opts Options) (res Result) {
 		return res
 	}
 	defer group.close()
-	cmd.Cancel = group.kill
+	// A stop that comes while the command is being started waits until its group is known.
+	grouped := make(chan struct{})
+	cmd.Cancel = func() error { <-grouped; return group.kill() }
 	cmd.WaitDelay = pipeGrace
 
 	if err := cmd.Start(); err != nil {
@@ -206,7 +214,9 @@ func (r *Runner) Run(c Command, opts Options) (res Result) {
 			res.Stderr = strings.TrimSpace(res.Stderr + "\n[cleanup] " + res.Cleanup.Error())
 		}
 	}()
-	if err := group.started(cmd.Process.Pid, false); err != nil {
+	err = group.started(cmd.Process.Pid, false)
+	close(grouped)
+	if err != nil {
 		res.Cleanup = proctree.Reap(cmd.Wait, pipeGrace+proctree.Timeout)
 		res.Stderr = err.Error()
 		return res
@@ -223,6 +233,10 @@ func (r *Runner) Run(c Command, opts Options) (res Result) {
 	res.Stdout = stdout.String()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		res.Stderr = fmt.Sprintf("Command timed out after %s seconds.", formatSeconds(timeout))
+		return res
+	}
+	if ctx.Err() != nil {
+		res.Stderr = "Command was stopped."
 		return res
 	}
 	res.Stderr = stderr.String()

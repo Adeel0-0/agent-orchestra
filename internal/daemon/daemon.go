@@ -47,6 +47,9 @@ type Daemon struct {
 	cursor     int64
 	// route is where the configured remote was when Start began; nil if not looked at.
 	route *gitsync.Route
+	// ctx is Start's: once it is cancelled, running commands are stopped and nothing more is
+	// verified, committed or published.
+	ctx context.Context
 }
 
 // NewGit is the git engine for cfg's workspace. The runtime folder is left out of
@@ -82,6 +85,7 @@ func New(cfg config.Config) (*Daemon, error) {
 		Runner: runner.New(root), Git: NewGit(cfg),
 		State: model.IdleClean, ShouldShip: policy.ShouldShip,
 		cursorFile: filepath.Join(dir, "daemon_cursor.json"),
+		ctx:        context.Background(),
 	}
 	d.cursor = d.loadCursor()
 	return d, nil
@@ -270,6 +274,9 @@ func (d *Daemon) handleEvent(evt model.AgentEvent) error {
 	}
 
 	// Hold the writer lock so no agent starts editing while we verify and commit.
+	if d.stopping() {
+		return d.emitSkipped(handoff, "daemon_stopped")
+	}
 	ok, err := d.Locks.Acquire(handoff.TaskID, orchestraAgent, "handoff pipeline", d.Config.LockLeaseSeconds, false)
 	if err != nil {
 		return err
@@ -330,7 +337,7 @@ func (d *Daemon) RunPipeline(handedOff *gitsync.Snapshot) bool {
 	}
 	d.State = model.Verifying
 	d.emit(model.VerificationStarted, map[string]any{"command": verify})
-	res := d.Runner.Run(runner.ShellCommand(verify), runner.Options{})
+	res := d.Runner.Run(runner.ShellCommand(verify), runner.Options{Ctx: d.ctx})
 	d.emit(model.VerificationResult, res.Payload())
 	if !res.Success {
 		d.failPipeline()
@@ -344,8 +351,8 @@ func (d *Daemon) RunPipeline(handedOff *gitsync.Snapshot) bool {
 			return false
 		}
 	}
-	if post := config.Str(d.Config.Pipeline.PostSyncCommand); post != "" {
-		d.Runner.Run(runner.ShellCommand(post), runner.Options{})
+	if post := config.Str(d.Config.Pipeline.PostSyncCommand); post != "" && !d.stopping() {
+		d.Runner.Run(runner.ShellCommand(post), runner.Options{Ctx: d.ctx})
 	}
 	d.State = model.IdleClean
 	return true
@@ -376,14 +383,22 @@ func (d *Daemon) treeChanged(what string, got, want gitsync.Snapshot) string {
 
 func (d *Daemon) failPipeline() {
 	d.State = model.Error
-	if cmd := config.Str(d.Config.Pipeline.OnErrorCommand); cmd != "" {
-		d.Runner.Run(runner.ShellCommand(cmd), runner.Options{})
+	if cmd := config.Str(d.Config.Pipeline.OnErrorCommand); cmd != "" && !d.stopping() {
+		d.Runner.Run(runner.ShellCommand(cmd), runner.Options{Ctx: d.ctx})
 	}
 }
 
 func (d *Daemon) syncFailed(step, errText string) bool {
 	d.emit(model.GitSyncFailed, map[string]any{"step": step, "error": gitsync.HideCredentials(errText)})
 	return false
+}
+
+// stopping reports whether the daemon was told to stop.
+func (d *Daemon) stopping() bool { return d.ctx.Err() != nil }
+
+// syncStopped reports that the daemon was told to stop before the step that what names.
+func (d *Daemon) syncStopped(what string) bool {
+	return d.syncFailed("stopped", "the daemon was stopped before "+what)
 }
 
 // lookAtRemote remembers where the configured remote is, to notice a change later.
@@ -440,6 +455,9 @@ func (d *Daemon) executeGitSync(want *gitsync.Snapshot) bool {
 			}
 		}
 	}
+	if d.stopping() {
+		return d.syncStopped("the commit")
+	}
 	st := d.Git.Status()
 	if st.Branch != cfg.MainBranch {
 		return d.syncFailed("branch", fmt.Sprintf("checked out '%s', expected '%s'", st.Branch, cfg.MainBranch))
@@ -488,6 +506,9 @@ func (d *Daemon) executeGitSync(want *gitsync.Snapshot) bool {
 		}
 		// Only the runtime folder changed: nothing to commit.
 		if want == nil || staged != d.Git.TreeOf(want.Head) {
+			if d.stopping() {
+				return d.syncStopped("the commit")
+			}
 			if !d.Git.Commit(msg) {
 				return d.syncFailed("commit", d.Git.LastError)
 			}
@@ -511,6 +532,9 @@ func (d *Daemon) executeGitSync(want *gitsync.Snapshot) bool {
 
 	// Everything below publishes the commit, so it only runs when pushing.
 	if cfg.AutoPush {
+		if d.stopping() {
+			return d.syncStopped("the push")
+		}
 		if !d.Git.Fetch(route.FetchFrom(cfg.Remote)) {
 			return d.syncFailed("fetch", d.Git.LastError)
 		}
@@ -536,11 +560,17 @@ func (d *Daemon) executeGitSync(want *gitsync.Snapshot) bool {
 		if route, msg = d.routeChange(); msg != "" {
 			return d.syncFailed("remote", msg)
 		}
+		if d.stopping() {
+			return d.syncStopped("the push")
+		}
 		// By its id, not as the branch, which someone else may have moved.
 		if !d.Git.FastForwardBranch(cfg.MainBranch, work, cfg.Remote, route) {
 			return d.pushFailed("push")
 		}
 		for _, branch := range cfg.SyncBranches {
+			if d.stopping() {
+				return d.syncStopped("the push to " + branch)
+			}
 			if route, msg = d.routeChange(); msg != "" {
 				return d.syncFailed("remote", msg)
 			}
@@ -654,6 +684,7 @@ func lockOrNil(lock map[string]any) any {
 // ErrDaemonRunning before any tick. The OS frees the lock if the process dies.
 // Tick on its own does not take it. Once locked, Start reloads the cursor.
 func (d *Daemon) Start(ctx context.Context, interval time.Duration) error {
+	d.ctx = ctx
 	lockFile, err := d.lockDaemon()
 	if err != nil {
 		return err

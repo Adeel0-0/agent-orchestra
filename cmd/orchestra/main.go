@@ -19,6 +19,7 @@ import (
 	"github.com/Adeel0-0/agent-orchestra/internal/bus"
 	"github.com/Adeel0-0/agent-orchestra/internal/config"
 	"github.com/Adeel0-0/agent-orchestra/internal/daemon"
+	"github.com/Adeel0-0/agent-orchestra/internal/interrupt"
 	"github.com/Adeel0-0/agent-orchestra/internal/model"
 	"github.com/Adeel0-0/agent-orchestra/internal/pyjson"
 	"github.com/Adeel0-0/agent-orchestra/internal/runner"
@@ -372,9 +373,9 @@ func cmdStart(p parsed, out, errOut io.Writer) int {
 		fmt.Fprintf(errOut, "[FAILED] %s\n", err)
 		return 1
 	}
-	fmt.Fprintf(out, "[ORCHESTRA] Agent Orchestra Conductor started (watching %s)...\n", pyList(cfg.WatchPaths))
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := interrupt.Context()
 	defer stop()
+	fmt.Fprintf(out, "[ORCHESTRA] Agent Orchestra Conductor started (watching %s)...\n", pyList(cfg.WatchPaths))
 	interval := time.Duration(p.num("interval") * float64(time.Second))
 	if err := d.Start(ctx, interval); err != nil {
 		fmt.Fprintf(errOut, "[FAILED] %s\n", err)

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -130,6 +131,22 @@ func TestTimeoutResult(t *testing.T) {
 	}
 	if res.DurationSeconds < 1 || res.DurationSeconds > 6 {
 		t.Fatalf("duration %v", res.DurationSeconds)
+	}
+}
+
+func TestACancelledCommandIsStopped(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(200*time.Millisecond, cancel)
+	started := time.Now()
+	res := New("").Run(ArgsCommand(os.Args[0], "-test.run=NONE"), Options{Env: map[string]string{helperEnv: "sleep"}, Ctx: ctx})
+	if res.Success || res.ExitCode != -1 || res.Stderr != "Command was stopped." || res.Cleanup != nil {
+		t.Fatalf("%+v", res)
+	}
+	if took := time.Since(started); took > 6*time.Second {
+		t.Fatalf("it took %v", took)
+	}
+	if res := New("").Run(ArgsCommand(os.Args[0], "-test.run=NONE"), Options{Ctx: ctx}); res.Success {
+		t.Fatalf("started after the end: %+v", res)
 	}
 }
 
