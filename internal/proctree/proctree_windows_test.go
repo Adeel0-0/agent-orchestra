@@ -4,6 +4,7 @@ package proctree
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"testing"
@@ -81,4 +82,67 @@ func TestKillJobCountsAndStopsALiveProcess(t *testing.T) {
 	if n, err := activeProcesses(job); err != nil || n != 0 {
 		t.Fatalf("active = %d, %v; want 0", n, err)
 	}
+}
+
+// atEveryDepth runs f on goroutines whose stacks are filled to different depths. A goroutine
+// starts with a small stack, and Go moves it when it is full: at some depth that happens in the
+// middle of what f calls.
+func atEveryDepth(t *testing.T, f func() error) {
+	t.Helper()
+	const depths = 400
+	wrong := 0
+	for depth := 0; depth < depths; depth++ {
+		result := make(chan error)
+		go func(depth int) { result <- atDepth(depth, f) }(depth)
+		if err := <-result; err != nil {
+			wrong++
+			t.Logf("depth %d: %v", depth, err)
+		}
+	}
+	if wrong > 0 {
+		t.Errorf("wrong at %d of %d stack depths", wrong, depths)
+	}
+}
+
+//go:noinline
+func atDepth(depth int, f func() error) error {
+	if depth == 0 {
+		return f()
+	}
+	err := atDepth(depth-1, f)
+	if err != nil {
+		return err // not a tail call: every level keeps its frame
+	}
+	return nil
+}
+
+// Windows gets the address of the variable that it writes its answer to. If Go moves the
+// variable meanwhile, the answer is lost ("nothing runs any more") and overwrites other memory.
+func TestTheCountOfProcessesIsRightAtEveryStackDepth(t *testing.T) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(job)
+	cmd := exec.Command(os.Args[0], "-test.run=NONE")
+	cmd.Env = append(os.Environ(), sleepEnv+"=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Wait()
+	defer cmd.Process.Kill()
+	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(h)
+	if err := windows.AssignProcessToJobObject(job, h); err != nil {
+		t.Fatal(err)
+	}
+	atEveryDepth(t, func() error {
+		if n, err := activeProcesses(job); err != nil || n != 1 {
+			return fmt.Errorf("active = %d, %v; want 1", n, err)
+		}
+		return nil
+	})
 }
