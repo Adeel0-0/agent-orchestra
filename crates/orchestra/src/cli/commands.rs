@@ -386,7 +386,7 @@ pub fn start_daemon(cfg: &Config, interval: Duration, io: &mut Io<'_>) -> i32 {
             return 1;
         }
     };
-    stop_on_interrupt(io); // before the line, as in `listen`
+    stop_on_end(io); // before the line, as in `listen`
     sayln!(
         io.out,
         "[ORCHESTRA] Agent Orchestra Conductor started (watching {})...",
@@ -408,6 +408,22 @@ pub(super) fn stop_on_interrupt(io: &mut Io<'_>) {
     }
     let stop = io.stop.clone();
     if let Err(err) = crate::interrupt::on_interrupt(move || stop.stop()) {
+        sayln!(
+            io.err,
+            "orchestra-rs: warning: Ctrl+C will end the program at once: {err}"
+        );
+    }
+}
+
+/// Makes Ctrl+C, a closed terminal, `kill` and Ctrl+\ give `io.stop` from now on, when
+/// `io.catch_interrupt` is set (Go: `interrupt.Context`): the program must stop what it started
+/// before it ends.
+pub(super) fn stop_on_end(io: &mut Io<'_>) {
+    if !io.catch_interrupt {
+        return;
+    }
+    let stop = io.stop.clone();
+    if let Err(err) = crate::interrupt::on_end(move |_| stop.stop()) {
         sayln!(
             io.err,
             "orchestra-rs: warning: Ctrl+C will end the program at once: {err}"

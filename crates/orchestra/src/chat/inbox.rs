@@ -1,11 +1,15 @@
-//! What a conversation waits for: typed lines, Ctrl+C and the end of a turn (Go: the
+//! What a conversation waits for: typed lines, signals and the end of a turn (Go: the
 //! channels of `internal/chat/chat.go`, which its `select`s wait on together).
 
 use std::io::{BufRead as _, BufReader, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::players::{Context, SendError};
+
+/// How long a write may take once a signal came: it may be blocked.
+pub(super) const BLOCKED_LIMIT: Duration = Duration::from_secs(1);
 
 /// What a turn's send returned.
 pub(super) type Sent = Result<(), SendError>;
@@ -27,6 +31,8 @@ struct Shared {
 struct State {
     /// Ctrl+C was pressed and not answered yet. Pressing it again changes nothing.
     interrupted: bool,
+    /// The signal that ends the program, once there was one.
+    ended_by: Option<i32>,
     /// The next line; the reader waits until it was taken.
     line: Option<String>,
     /// No line will come after `line`.
@@ -76,9 +82,55 @@ impl Inbox {
         }
     }
 
-    /// Ctrl+C.
-    pub(crate) fn interrupt(&self) {
-        self.change(|state| state.interrupted = true);
+    /// Ctrl+C (`None`), or a signal that ends the program: a closed terminal, `kill`, Ctrl+\,
+    /// or an output that nobody reads any more.
+    pub(crate) fn signal(&self, ending: Option<i32>) {
+        self.change(|state| match ending {
+            None => state.interrupted = true,
+            Some(_) => state.ended_by = state.ended_by.or(ending),
+        });
+    }
+
+    /// The signal that ends the program, if there was one.
+    pub(super) fn ended_by(&self) -> Option<i32> {
+        self.lock().ended_by
+    }
+
+    /// Runs `write` on a thread of its own, because it can wait for ever (a paused pager).
+    /// Returns whether it was done before any signal, or shortly after one (Go: `say`).
+    pub(super) fn written(&self, write: impl FnOnce() + Send + 'static) -> bool {
+        let done = Arc::new(AtomicBool::new(false));
+        let (inbox, wrote) = (self.clone(), Arc::clone(&done));
+        let started = std::thread::Builder::new().spawn(move || {
+            write();
+            wrote.store(true, Ordering::SeqCst);
+            inbox.change(|_| {});
+        });
+        if started.is_err() {
+            return false;
+        }
+        let mut until = None;
+        let mut state = self.lock();
+        loop {
+            if done.load(Ordering::SeqCst) {
+                return true;
+            }
+            if until.is_none() && (state.interrupted || state.ended_by.is_some()) {
+                until = Some(crate::runner::later(Instant::now(), BLOCKED_LIMIT));
+            }
+            let left = until.map_or(Duration::MAX, |until| {
+                until.saturating_duration_since(Instant::now())
+            });
+            if left.is_zero() {
+                return false;
+            }
+            state = self
+                .0
+                .changed
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
     }
 
     /// The running turn's send returned.
@@ -129,11 +181,11 @@ impl Inbox {
         }
     }
 
-    /// The next thing at the prompt. Ctrl+C comes first.
+    /// The next thing at the prompt. Signals come first.
     pub(super) fn typed(&self) -> Typed {
         self.start_reading();
         self.wait(|state| {
-            if std::mem::take(&mut state.interrupted) {
+            if std::mem::take(&mut state.interrupted) || state.ended_by.is_some() {
                 return Some(Typed::Interrupted);
             }
             let line = self.take_line(state)?;
@@ -141,12 +193,16 @@ impl Inbox {
         })
     }
 
-    /// The answer to a question during a turn: `None` when the input ended, after Ctrl+C, or
+    /// The answer to a question during a turn: `None` when the input ended, after a signal, or
     /// when `ctx` was cancelled, also if an answer came at the same time.
     pub(super) fn answer(&self, ctx: &Context) -> Option<String> {
         self.start_reading();
         self.wait(|state| {
-            if state.interrupted || ctx.is_cancelled() {
+            if state.interrupted || state.ended_by.is_some() {
+                // Before the agent gets its "no": it must not go on and show more.
+                ctx.cancel();
+            }
+            if ctx.is_cancelled() {
                 return Some(None);
             }
             self.take_line(state)
@@ -160,11 +216,11 @@ impl Inbox {
         self.wait(|state| state.line.is_some().then_some(()));
     }
 
-    /// Waits for the turn's result, or `None` for Ctrl+C, which comes first and cancels
+    /// Waits for the turn's result, or `None` for a signal, which comes first and cancels
     /// `ctx`: here, so that there is no moment in which a question could still be answered.
     pub(super) fn turn_ended(&self, ctx: &Context) -> Option<Sent> {
         self.wait(|state| {
-            if std::mem::take(&mut state.interrupted) {
+            if std::mem::take(&mut state.interrupted) || state.ended_by.is_some() {
                 ctx.cancel();
                 self.0.changed.notify_all(); // a question on the screen
                 return Some(None);

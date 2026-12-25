@@ -8,6 +8,8 @@ use orchestra_platform::find;
 use orchestra_platform::gopath::{self, Style};
 use orchestra_platform::{go_quote, os_message};
 
+use crate::core::bus::StopSignal;
+
 /// A shell string or a direct argument list (Go: `Command`).
 ///
 /// Go's `ArgsCommand()` with no arguments at all quietly becomes an empty shell string;
@@ -49,7 +51,7 @@ impl Command {
 }
 
 /// What one run may change (Go: `Options`). Its debug text hides env values.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub struct Options {
     /// The folder to run in; empty means the runner's own.
     pub cwd: String,
@@ -59,6 +61,8 @@ pub struct Options {
     pub env: BTreeMap<String, String>,
     /// The time limit; zero means [`super::DEFAULT_TIMEOUT`].
     pub timeout: Duration,
+    /// Stops the command, and everything it started, once it is given (Go: `Ctx`).
+    pub stop: StopSignal,
 }
 
 impl std::fmt::Debug for Options {

@@ -113,7 +113,10 @@ fn stop_after(wait: Duration) -> StopSignal {
 pub(super) fn start_once(d: &mut Daemon) -> Result<(), DaemonError> {
     let stop = StopSignal::new();
     stop.stop();
-    d.start(&stop, Duration::from_secs(3600))
+    let started = d.start(&stop, Duration::from_secs(3600));
+    // The tests go on with `tick`, as if it were still running.
+    d.stop = StopSignal::new();
+    started
 }
 
 /// Go: `TestSecondDaemonOnTheSameWorkspaceIsRefused`.

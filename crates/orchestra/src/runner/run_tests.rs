@@ -119,6 +119,39 @@ fn timeout_result() {
     );
 }
 
+/// Go: `TestACancelledCommandIsStopped`.
+#[test]
+fn a_cancelled_command_is_stopped() {
+    let _serial = serial();
+    let opts = Options::default();
+    let stop = opts.stop.clone();
+    let stopper = std::thread::spawn({
+        let stop = stop.clone();
+        move || {
+            std::thread::sleep(Duration::from_millis(200));
+            stop.stop();
+        }
+    });
+    let start = Instant::now();
+    let res = helper_run("sleep", opts);
+    stopper.join().unwrap();
+    assert!(
+        !res.success && res.exit_code == -1 && res.stderr == "Command was stopped.",
+        "{res:?}"
+    );
+    assert_eq!(res.cleanup, None);
+    assert_within(start, Duration::from_secs(6), "stopping");
+    let opts = Options {
+        stop,
+        ..Options::default()
+    };
+    let res = helper_run("sleep", opts);
+    assert_eq!(
+        (res.exit_code, res.stderr.as_str()),
+        (-1, "context canceled")
+    );
+}
+
 /// Extra: `formatSeconds`, as Go prints it.
 #[test]
 fn seconds_are_formatted_like_go() {
@@ -489,6 +522,7 @@ fn wait_is_limited_only_after_the_command_was_stopped() {
     let waited = wait_process(
         || (started.elapsed() >= Duration::from_millis(200)).then_some("exit status 1"),
         Instant::now() + Duration::from_secs(60),
+        || false,
         Limits {
             grace: Duration::from_millis(1),
             bound: Duration::from_millis(1),
@@ -512,6 +546,7 @@ fn wait_is_limited_only_after_the_command_was_stopped() {
     let waited = wait_process(
         || None::<()>,
         Instant::now(),
+        || false,
         Limits {
             grace: Duration::from_millis(10),
             bound: Duration::from_millis(30),
@@ -663,6 +698,7 @@ fn options_debug_hides_env_values() {
         cwd: "work".to_owned(),
         env: [("OPENROUTER_API_KEY".to_owned(), "fake-key-123".to_owned())].into(),
         timeout: Duration::from_secs(2),
+        ..Options::default()
     };
     let text = format!("{opts:?}");
     assert!(!text.contains("fake-key-123"), "{text}");

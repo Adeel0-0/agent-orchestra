@@ -438,6 +438,8 @@ and the XDG folder are all temporary. `openrouter-key` runs on a terminal of its
 `chat` runs on every system (`chat_test.go`) with `PATH` holding only the made-up agents of
 `playertool`, and on a terminal of its own on Linux (`chat_linux_test.go`). OpenRouter is
 never asked for: it would read the real key on Windows and macOS.
+`stop_linux_test.go` ends `chat`, `serve` and `start` with every signal while a made-up agent
+or a Verify command hangs, and looks whether that is gone.
 
 ## Not covered yet
 

@@ -400,13 +400,13 @@ fn ctrl_c_stops_the_turn_then_exits_at_the_prompt() {
     let (inbox, result) = h.start();
     keyboard.send("go\n").unwrap();
     turn.recv_timeout(LONG).unwrap();
-    inbox.interrupt(); // during the turn: stop it
+    inbox.signal(None); // during the turn: stop it
     let limit = Instant::now() + LONG;
     while !out.text().ends_with("[stopped]\n\n> ") {
         assert!(Instant::now() < limit, "not stopped: {:?}", out.text());
         std::thread::sleep(Duration::from_millis(5));
     }
-    inbox.interrupt(); // at the prompt: exit
+    inbox.signal(None); // at the prompt: exit
     let (code, out, _) = result.recv_timeout(LONG).unwrap();
     assert_eq!(code, 0);
     assert!(out.ends_with("working\n[stopped]\n\n> \n"), "{out:?}");
@@ -418,7 +418,7 @@ fn one_shot_ctrl_c_exits_130() {
     let (started, turn) = channel();
     let (inbox, result) = Harness::new(&waiting(started), Some("hi")).start();
     turn.recv_timeout(LONG).unwrap();
-    inbox.interrupt();
+    inbox.signal(None);
     let (code, out, err) = result.recv_timeout(LONG).unwrap();
     assert_eq!((code, out.as_str()), (130, "working\n[stopped]\n"));
     assert!(err.contains("--resume s9"), "{err}");
@@ -510,7 +510,7 @@ fn ctrl_c_returns_when_the_agent_never_stops() {
     let written = h.out.clone();
     let (inbox, result) = h.start();
     turn.recv_timeout(LONG).unwrap();
-    inbox.interrupt();
+    inbox.signal(None);
     let (code, _, err) = result.recv_timeout(LONG).unwrap();
     assert_eq!(code, EXIT_TURN_FAILED);
     assert!(err.starts_with("[FAILED] Agent cleanup failed ("), "{err}");
@@ -538,7 +538,7 @@ fn ctrl_c_returns_when_the_terminal_is_blocked() {
         assert!(Instant::now() < limit, "nothing was written");
         std::thread::sleep(Duration::from_millis(5));
     }
-    inbox.interrupt();
+    inbox.signal(None);
     let (code, _, err) = result.recv_timeout(LONG).unwrap();
     assert_eq!(code, EXIT_TURN_FAILED);
     assert!(err.starts_with("[FAILED] Agent cleanup failed ("), "{err}");
@@ -553,10 +553,10 @@ fn a_cancelled_turn_never_accepts_a_permission() {
         let (ctx, inbox) = (Context::new(), Inbox::new(Box::new(Cursor::new("y\n"))));
         inbox.wait_for_a_line();
         if interrupted {
-            inbox.interrupt();
+            inbox.signal(None);
             assert_eq!(inbox.answer(&ctx), None);
+            assert!(ctx.is_cancelled(), "the agent could go on");
             assert_eq!(inbox.turn_ended(&ctx), None);
-            assert!(ctx.is_cancelled(), "no moment without either");
         } else {
             ctx.cancel();
         }
@@ -610,15 +610,15 @@ fn a_closed_output_ends_the_chat() {
         run(h.opts, h.stdin, Box::new(Closing { left }), err, |_| Ok(()))
     };
     let player = replying("ok");
-    ends(&player, None, 0);
+    assert_eq!(ends(&player, None, 0), 141);
     assert_eq!(*player.turns.lock().unwrap(), [""; 0]);
     let player = fake(|_, ctx, emit| {
         emit(event(TEXT_DELTA, r#"{"text": "a"}"#));
         ctx.wait();
         Err(SendError::Cancelled)
     });
-    assert_eq!(ends(&player, Some("go"), 0), EXIT_INTERRUPTED);
-    ends(&player, None, 2); // the greeting and the first prompt
+    assert_eq!(ends(&player, Some("go"), 0), 141);
+    assert_eq!(ends(&player, None, 2), 141); // the greeting and the first prompt
     assert_eq!(*player.turns.lock().unwrap(), ["go", "one"]);
 }
 
@@ -648,7 +648,42 @@ fn interrupt_a_question() {
         assert!(Instant::now() < limit, "no question");
         std::thread::sleep(Duration::from_millis(5));
     }
-    inbox.interrupt();
+    inbox.signal(None);
     assert_eq!(result.recv_timeout(LONG).unwrap().0, 130);
     assert_eq!(*player.answers.lock().unwrap(), [false]);
+}
+
+/// Go: `TestASignalEndsAConversation` (during a turn; the comparison suite's
+/// `TestSignalsStopTheAgents` runs the real program).
+#[test]
+fn an_ending_signal_ends_the_conversation_after_the_turn() {
+    let (started, turn) = channel();
+    let (_keyboard, typed) = channel();
+    let mut h = Harness::new(&waiting(started), None);
+    h.stdin = Box::new(Cursor::new("go\n").chain(Typing(typed)));
+    let (inbox, result) = h.start();
+    turn.recv_timeout(LONG).unwrap();
+    inbox.signal(Some(15));
+    let (code, out, _) = result.recv_timeout(LONG).unwrap();
+    assert_eq!(code, 143);
+    assert!(out.ends_with("working\n[stopped]\n"), "{out:?}");
+}
+
+/// Go: `TestASignalEndsABlockedPrompt`.
+#[test]
+fn an_ending_signal_ends_a_blocked_prompt() {
+    let player = replying("BLOCK"); // the session's name fills the output
+    let mut h = Harness::new(&player, None).typed("/session\n");
+    *player.session.lock().unwrap() = "BLOCKED".into();
+    h.opts.stop_timeout = SHORT;
+    let written = h.out.clone();
+    let (inbox, result) = h.start();
+    let limit = Instant::now() + LONG;
+    while !written.text().contains("BLOCKED") {
+        assert!(Instant::now() < limit, "nothing was written");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    inbox.signal(Some(1));
+    assert_eq!(result.recv_timeout(LONG).unwrap().0, 129);
+    written.release();
 }

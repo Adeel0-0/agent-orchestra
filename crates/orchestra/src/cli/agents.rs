@@ -105,7 +105,7 @@ pub(super) fn cmd_chat(p: &Parsed) -> i32 {
     };
     let err_out = Box::new(std::io::stderr());
     chat::run(opts, Box::new(stdin), Box::new(out), err_out, |inbox| {
-        crate::interrupt::on_interrupt(move || inbox.interrupt())
+        crate::interrupt::on_end(move |ending| inbox.signal(ending))
     })
 }
 
