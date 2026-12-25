@@ -78,7 +78,7 @@ func readHiddenLine(stdin *os.File, out io.Writer) (string, error) {
 	}()
 	select {
 	case r := <-lines:
-		return r.line, r.err
+		return unlessSignalled(r.line, r.err, signals)
 	case <-signals:
 		return "", ErrCancelled
 	}

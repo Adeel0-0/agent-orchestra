@@ -322,3 +322,18 @@ func TestAKeyPastedAgainWhileSavingIsDropped(t *testing.T) {
 	p.types("again\n")
 	p.ends("<nil>")
 }
+
+// Ctrl+C in a pasted text: the terminal drops what came before it, so the line that still
+// arrives is only the rest of the key.
+func TestAPasteWithCtrlCSavesNothing(t *testing.T) {
+	for i := 0; i < 20; i++ { // the line and the signal race
+		for _, end := range []string{"\x03", "\x1a", "\x1c"} {
+			p := newPrompt(t)
+			p.start()
+			p.types("sk-half" + end + "rest\n")
+			if got, _ := io.ReadAll(p.result); string(got) != "cancelled" {
+				t.Fatalf("after %q the prompt returned %q", end, got)
+			}
+		}
+	}
+}

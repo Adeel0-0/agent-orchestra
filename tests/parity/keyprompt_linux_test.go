@@ -402,9 +402,7 @@ func TestKeyTypedAfterCtrlCIsNotSaved(t *testing.T) {
 			timer := time.AfterFunc(stepTimeout, func() { cmd.Process.Kill() })
 			for until := time.Now().Add(stepTimeout); !strings.Contains(screen(), "(hidden): ") && time.Now().Before(until); time.Sleep(2 * time.Millisecond) {
 			}
-			user.WriteString("sk-half" + end)
-			time.Sleep(5 * time.Millisecond)
-			user.WriteString("rest\n")
+			user.WriteString("sk-half" + end + "rest\n") // one paste
 			bus.(*net.UnixListener).SetDeadline(time.Now().Add(300 * time.Millisecond))
 			if conn, err := bus.Accept(); err == nil {
 				conn.Close()
