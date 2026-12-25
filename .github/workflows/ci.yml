@@ -2,7 +2,8 @@ name: CI
 
 # Runs the checks from .claude/rules/agent-orchestra.md on every pull request and on
 # main: Go and Rust tests on Windows and Linux, macOS build checks from Linux; every
-# Rust program compared with Go; the UI unit tests and build; the browser tests.
+# Rust program compared with Go; the UI unit tests and build; the browser tests
+# (with the Go server, and with the Rust one).
 on:
   pull_request:
   push:
@@ -278,5 +279,39 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: playwright-results
+          path: web/test-results
+          retention-days: 7
+
+  # The same tests with the Rust app server. Go's stay until the switch: people use Go today.
+  browser-rust:
+    name: Browser tests on Rust (Windows, Edge)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install UI dependencies
+        working-directory: web
+        run: npm ci
+      - name: Rust toolchain pinned by rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          cargo --version
+      - name: Build the Rust fixture server
+        run: cargo build --locked -p orchestra --example ui_fixture
+      - name: Playwright (uses the installed Microsoft Edge and the Rust fixture server)
+        working-directory: web
+        env:
+          ORCHESTRA_E2E_FIXTURE: ${{ github.workspace }}\target\debug\examples\ui_fixture.exe
+        run: npx playwright test
+      - name: Keep screenshots and failure details
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results-rust
           path: web/test-results
           retention-days: 7

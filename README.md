@@ -188,13 +188,15 @@ npm ci
 npm run build
 npm test                 # unit tests
 npx playwright test      # browser test against the Go fixture server (internal/app/uifixture)
+                         # or the program that ORCHESTRA_E2E_FIXTURE names, such as Rust's
+                         # (cargo build -p orchestra --example ui_fixture)
 ```
 
 **CI** (`.github/workflows/ci.yml`) runs all of this on every pull request and on `main`:
 
 - `go vet` and `go test` on Windows and Linux with the Go version from `go.mod` (1.22). macOS is built and vetted from Linux, but its tests no longer run in CI (GitHub's macOS runners kept cancelling jobs). On Windows the Go tests run as four parts at the same time (`.github/scripts/go-test-part.sh`). Current macOS refuses binaries built by Go 1.22, so on a Mac build with a recent Go
 - the UI unit tests and build on Linux, and a check that the committed `internal/webui/dist` matches the source (rebuild and commit it when the UI changes)
-- the browser tests on Windows with Microsoft Edge; failure screenshots are uploaded as an artifact
+- the browser tests on Windows with Microsoft Edge, with the Go and with the Rust server; failure screenshots are uploaded as an artifact
 
 Tests use throwaway repositories, recorded real CLI output and fake agents; they never use real API credentials or credits.
 
