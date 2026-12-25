@@ -1,0 +1,115 @@
+name: Rust packages
+
+# Builds the release packages of the Rust program for all six systems, tries each one on its
+# own hardware, and keeps them with a SHA256SUMS file as an artifact of the run. Start it by
+# hand (Actions, Rust packages, Run workflow). It publishes nothing: that stays a separate,
+# deliberate step, as with Go's tools/release, which still makes the packages people use.
+#
+# A pull request that changes how packages are made runs it too, with a made-up version.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, such as v1.2.3 or v1.2.3-rc.1
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - .github/workflows/rust-packages.yml
+      - .github/scripts/package.sh
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-packages-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VERSION: ${{ inputs.version || 'v0.0.0-test' }}
+
+jobs:
+  package:
+    name: Package ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+          # GitHub often has no Apple-chip Mac free, so on pull requests an Intel Mac builds
+          # this one and can't run it (as in rust-builds.yml).
+          - { os: macos-15, pull_request_os: macos-15-intel, target: aarch64-apple-darwin }
+    runs-on: ${{ github.event_name == 'pull_request' && matrix.pull_request_os || matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install rustup if the runner image has none (Windows on Arm)
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf -o rustup-init.exe https://win.rustup.rs/aarch64
+            ./rustup-init.exe -y --default-toolchain none --profile minimal
+            rm rustup-init.exe
+            echo "$USERPROFILE/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Rust toolchain pinned by rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustup target add "${{ matrix.target }}"
+          cargo --version
+      - name: C compiler for self-contained Linux programs
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build the package and try it
+        env:
+          MODE: ${{ github.event_name == 'pull_request' && matrix.pull_request_os && '--build-only' || '' }}
+        run: .github/scripts/package.sh "$VERSION" "${{ matrix.target }}" $MODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.target }}
+          path: dist-release
+          if-no-files-found: error
+          retention-days: 1
+
+  collect:
+    name: All packages and SHA256SUMS
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: dist-release
+          merge-multiple: true
+      - name: Write SHA256SUMS
+        working-directory: dist-release
+        run: |
+          test "$(ls | wc -l)" = 6
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          cat SHA256SUMS
+          {
+            echo "### Rust packages $VERSION"
+            echo
+            echo "| Package | Size (bytes) |"
+            echo "|---|---:|"
+            for file in orchestra-rs-*; do echo "| $file | $(wc -c < "$file") |"; done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orchestra-rs-${{ env.VERSION }}
+          path: dist-release
+          if-no-files-found: error
+          retention-days: 30
