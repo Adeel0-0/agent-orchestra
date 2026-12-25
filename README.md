@@ -47,6 +47,8 @@ orchestra version
 
 `go run ./tools/release -version v1.2.3` cross-compiles Orchestra for Windows, Linux and macOS (amd64 and arm64, no cgo) into `dist-release/`, with the browser workspace embedded and a `SHA256SUMS` file. It only builds; publishing them (for example with `gh release create`) is a separate step. Run `cd web; npm run build` first if the UI changed.
 
+**Rust packages (not released yet):** the Rust program that will replace this one can't be built for every system on one computer. The GitHub workflow "Rust packages" (Actions, Run workflow, enter a version) builds and tries all six on their own systems and keeps them with a `SHA256SUMS` file for 30 days. Each is one file that needs nothing installed. After downloading on Linux or macOS, run `chmod +x` on it; macOS also blocks downloaded programs that aren't signed until `xattr -d com.apple.quarantine <file>`. For this computer's system only: `.github/scripts/package.sh v1.2.3 <Rust target>`.
+
 The workspace has projects and sessions, a streaming chat with approval buttons, agent and model selection, a diff of changed files, settings and light/dark themes. Type or paste the project folder path (there is no native folder picker yet). It runs on a private `127.0.0.1` port; Ctrl+C in the terminal stops it and the agents. Reloading the page needs a fresh launch, because the one-use bootstrap link has been spent. See [docs/WINDOW.md](docs/WINDOW.md).
 
 The agent CLIs must already be installed and signed in:
