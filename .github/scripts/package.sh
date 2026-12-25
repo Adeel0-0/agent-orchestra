@@ -16,7 +16,7 @@ if ! [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
   echo "the version must look like v1.2.3 or v1.2.3-rc.1" >&2
   exit 2
 fi
-exe='' flags=''
+exe='' flags=()
 case $target in # Go's names for the system and the processor
   x86_64-pc-windows-msvc) os=windows arch=amd64 ;;
   aarch64-pc-windows-msvc) os=windows arch=arm64 ;;
@@ -27,7 +27,7 @@ case $target in # Go's names for the system and the processor
   *) echo "unknown target \"$target\"" >&2; exit 2 ;;
 esac
 if [ "$os" = windows ]; then
-  exe=.exe flags='-C target-feature=+crt-static'
+  exe=.exe flags+=(-C target-feature=+crt-static)
 fi
 if [ "$mode" != '' ] && [ "$mode" != --build-only ]; then
   echo "unknown option \"$mode\"" >&2
@@ -39,7 +39,12 @@ if [ "$os" = darwin ]; then
   export MACOSX_DEPLOYMENT_TARGET=11.0 # the oldest macOS for Apple chips
 fi
 built=${CARGO_TARGET_DIR:-target}/$target/release/orchestra-rs$exe
-ORCHESTRA_VERSION=$version RUSTFLAGS="${RUSTFLAGS:-} $flags" \
+# As Go's -trimpath: the folders of this machine, often with the user's name, stay out.
+native() { if command -v cygpath > /dev/null; then cygpath -w "$1"; else echo "$1"; fi; }
+cargo_home=$(native "${CARGO_HOME:-$HOME/.cargo}")
+flags+=(--remap-path-prefix "$cargo_home=cargo" --remap-path-prefix "$(native "$PWD")=orchestra")
+joined=$(printf '%s\037' "${flags[@]}") # Cargo's separator, as a folder's name may hold spaces
+ORCHESTRA_VERSION=$version CARGO_ENCODED_RUSTFLAGS=${joined%?} \
   cargo build --locked --release -p orchestra --bin orchestra-rs --target "$target"
 
 mkdir -p dist-release
@@ -50,9 +55,8 @@ echo "built $(basename "$package"): $(wc -c < "$package" | tr -d ' ') bytes"
 # What it needs from the system.
 case $os in
   linux)
-    if ldd "$package" 2>&1 | grep -q '=>'; then
-      echo "the package needs shared libraries:" >&2
-      ldd "$package" >&2
+    if readelf -lW "$package" | grep -q INTERP; then
+      echo "the package needs shared libraries" >&2
       exit 1
     fi
     ;;
@@ -63,6 +67,10 @@ case $os in
     fi
     ;;
 esac
+if grep -aqF "$cargo_home" "$package"; then
+  echo "the package holds the path of this machine's Cargo folder" >&2
+  exit 1
+fi
 if [ "$mode" = --build-only ]; then
   echo "built only: this machine can't run it"
   exit 0
@@ -111,7 +119,7 @@ if [ -z "$api" ]; then
   exit 1
 fi
 tr -d '\r' < served.txt | sed -n 's/^\(Authorization: .*\)$/header = "\1"/p' > curl.txt
-answer=$(curl -sS --max-time 20 -K curl.txt "$api/api/projects")
+answer=$(curl -sS --noproxy '*' --max-time 20 -K curl.txt "$api/api/projects")
 if [ "$answer" != '[]' ]; then
   echo "the server didn't answer as expected" >&2
   exit 1

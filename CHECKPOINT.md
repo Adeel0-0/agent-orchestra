@@ -1521,9 +1521,9 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 
 ## 2026-12-25 Claude: release packages from Rust
 
-- **Status / writer:** done, not reviewed yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `6279e0a` (#76 merged, all 20 checks green). Go reference unchanged: `0b0be00`.
+- **Status / writer:** done and reviewed (nothing above low, six low points fixed); the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `6279e0a` (#76 merged, all 20 checks green). Go reference unchanged: `0b0be00`.
 - **New:** `.github/scripts/package.sh` builds one package and tries it (version, init, claim, status, release, and `serve` with one request); `rust-packages.yml` runs it on six machines, started by hand with a version, and collects the files with `SHA256SUMS`. It publishes nothing. A pull request that changes how packages are made runs it with a made-up version.
-- **One file, nothing to install, as with Go:** Linux is linked with musl (static), Windows holds Microsoft's C runtime; the script refuses a package that needs either. Release builds have no symbols (`strip`). Names: `orchestra-rs-<version>-<os>-<arch>` with Go's names, until the program is renamed.
+- **One file, nothing to install, as with Go:** Linux is linked with musl (static), Windows holds Microsoft's C runtime; the script refuses a package that needs either. Release builds have no symbols (`strip`) and no paths of the machine that built them. Names: `orchestra-rs-<version>-<os>-<arch>` with Go's names, until the program is renamed.
 - **Checks:** the Linux package is 12 MB (Go's Windows one was 13.5 MB) and passes every comparison test that runs the real program (chat, signals, serve, ui, keys, models and the rest). Wrong versions, a package that needs shared libraries and one with another version inside are refused. The other five systems are built and tried in CI only.
 - **Differences:** one new PORTING row (oldest macOS), waiting for the owner. Go's `tools/release` still makes the packages people use.
 - **Next:** the program's name; the owner's trial with a real agent. Still open: `nohup` on macOS.

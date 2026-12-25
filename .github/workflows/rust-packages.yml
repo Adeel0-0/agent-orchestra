@@ -26,7 +26,7 @@ permissions:
 
 concurrency:
   group: rust-packages-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   VERSION: ${{ inputs.version || 'v0.0.0-test' }}
@@ -102,6 +102,8 @@ jobs:
           cat SHA256SUMS
           {
             echo "### Rust packages $VERSION"
+            echo
+            echo "Built from $GITHUB_SHA ($GITHUB_REF_NAME, $GITHUB_EVENT_NAME). Publish only packages from a run started by hand on main."
             echo
             echo "| Package | Size (bytes) |"
             echo "|---|---:|"
