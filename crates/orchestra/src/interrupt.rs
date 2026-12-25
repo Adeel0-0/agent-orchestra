@@ -53,16 +53,16 @@ pub(crate) fn on_end(f: impl Fn(Option<i32>) + Send + Sync + 'static) -> io::Res
     {
         use tokio::signal::unix::SignalKind;
         let ctrl_c = SignalKind::interrupt().as_raw_value();
-        let mut signals = vec![ctrl_c];
-        for ending in [
-            SignalKind::terminate(),
-            SignalKind::hangup(),
-            SignalKind::quit(),
-        ] {
-            // nohup starts a program with SIGHUP ignored, and it must stay so.
-            if !is_ignored(ending.as_raw_value()) {
-                signals.push(ending.as_raw_value());
-            }
+        let hangup = SignalKind::hangup().as_raw_value();
+        let mut signals = vec![
+            ctrl_c,
+            SignalKind::terminate().as_raw_value(),
+            SignalKind::quit().as_raw_value(),
+        ];
+        // nohup starts a program with SIGHUP ignored, and it must stay so. The others are caught
+        // even then, as in Go: a script starts its background jobs with SIGQUIT ignored.
+        if !is_ignored(hangup) {
+            signals.push(hangup);
         }
         on_signals(&signals, move |raw| f((raw != ctrl_c).then_some(raw)))
     }

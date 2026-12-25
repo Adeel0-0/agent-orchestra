@@ -252,7 +252,11 @@ func TestSignalsStopWhatIsRunning(t *testing.T) {
 		}, noCode},
 	}
 	for name, c := range cases {
-		for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT} {
+		signals := []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}
+		if name == "a server's turn" {
+			signals = append(signals, syscall.SIGINT)
+		}
+		for _, sig := range signals {
 			t.Run(name+", "+sig.String(), func(t *testing.T) {
 				if signal.Ignored(sig) {
 					t.Skipf("%v is ignored here", sig)
@@ -307,6 +311,22 @@ func TestNohupStillWorks(t *testing.T) {
 		s.cmd.Process.Signal(syscall.SIGTERM)
 		if got := s.ends(); got != "exit 143, nothing left" {
 			t.Errorf("%s: %s: %s", program, got, s.stderr.String())
+		}
+	}
+}
+
+// Only an ignored SIGHUP stays ignored: a script starts its background jobs with SIGQUIT ignored,
+// and another program may have left SIGTERM so.
+func TestOtherIgnoredSignalsStillStopTheAgent(t *testing.T) {
+	for _, program := range []string{program(t, referenceEnv), program(t, candidateEnv)} {
+		for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGQUIT} {
+			s := startStopping(t, "", "/bin/sh", "-c", `trap "" TERM QUIT; exec "$0" "$@"`, program, "chat", "-a", "claude", "hi")
+			s.discard()
+			s.waitForAgent()
+			s.cmd.Process.Signal(sig)
+			if got, want := s.ends(), fmt.Sprintf("exit %d, nothing left", shellCode(sig)); got != want {
+				t.Errorf("%s: %s, want %s: %s", program, got, want, s.stderr.String())
+			}
 		}
 	}
 }

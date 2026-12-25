@@ -246,12 +246,14 @@ impl Session {
     /// Writes while no turn runs; false if that is blocked and a signal came.
     fn say(&self, text: String) -> bool {
         let screen = Arc::clone(&self.screen);
-        self.inbox.written(move || lock(&screen).write(&text))
+        self.inbox
+            .written(false, move || lock(&screen).write(&text))
     }
 
     /// Ends the conversation because of a signal.
     fn end_at_prompt(&self) -> i32 {
-        self.say("\n".to_owned());
+        let screen = Arc::clone(&self.screen);
+        self.inbox.written(true, move || lock(&screen).write("\n"));
         self.inbox.ended_by().map_or(EXIT_OK, interrupt::exit_code)
     }
 
@@ -266,7 +268,7 @@ impl Session {
             && !json
             && let Some(mut err_out) = self.err_out.take()
         {
-            self.inbox.written(move || {
+            self.inbox.written(false, move || {
                 let _ = writeln!(err_out, "session: {id}  (continue with --resume {id})");
             });
         }
@@ -323,7 +325,7 @@ impl Session {
         }
     }
 
-    /// Runs one turn. Ctrl+C and the signals that end the program cancel it and kills the backend. If it can't be confirmed that
+    /// Runs one turn. Ctrl+C and the signals that end the program cancel it and kill the backend. If it can't be confirmed that
     /// everything stopped, `unsafe_` is set.
     fn turn(&mut self, prompt: &str) -> Ended {
         let ctx = Context::new();

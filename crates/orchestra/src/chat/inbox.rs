@@ -97,8 +97,9 @@ impl Inbox {
     }
 
     /// Runs `write` on a thread of its own, because it can wait for ever (a paused pager).
-    /// Returns whether it was done before any signal, or shortly after one (Go: `say`).
-    pub(super) fn written(&self, write: impl FnOnce() + Send + 'static) -> bool {
+    /// Returns whether it was done before any signal, or shortly after one (Go: `say`). With
+    /// `ending`, a signal was there already.
+    pub(super) fn written(&self, ending: bool, write: impl FnOnce() + Send + 'static) -> bool {
         let done = Arc::new(AtomicBool::new(false));
         let (inbox, wrote) = (self.clone(), Arc::clone(&done));
         let started = std::thread::Builder::new().spawn(move || {
@@ -107,7 +108,7 @@ impl Inbox {
             inbox.change(|_| {});
         });
         if started.is_err() {
-            return false;
+            return true; // the text is lost, but nothing is blocked
         }
         let mut until = None;
         let mut state = self.lock();
@@ -115,7 +116,7 @@ impl Inbox {
             if done.load(Ordering::SeqCst) {
                 return true;
             }
-            if until.is_none() && (state.interrupted || state.ended_by.is_some()) {
+            if until.is_none() && (ending || state.interrupted || state.ended_by.is_some()) {
                 until = Some(crate::runner::later(Instant::now(), BLOCKED_LIMIT));
             }
             let left = until.map_or(Duration::MAX, |until| {

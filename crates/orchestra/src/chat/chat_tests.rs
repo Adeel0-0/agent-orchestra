@@ -654,7 +654,7 @@ fn interrupt_a_question() {
 }
 
 /// Go: `TestASignalEndsAConversation` (during a turn; the comparison suite's
-/// `TestSignalsStopTheAgents` runs the real program).
+/// `TestSignalsStopWhatIsRunning` runs the real program).
 #[test]
 fn an_ending_signal_ends_the_conversation_after_the_turn() {
     let (started, turn) = channel();

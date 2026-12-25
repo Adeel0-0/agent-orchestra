@@ -264,7 +264,8 @@ impl Runner {
                 self.finish(res, status, &stdout, &stderr);
                 // Go checks its context here: the time may have run out, or the stop come,
                 // while the pipes were waited for, even if the command exited before.
-                let ended = if Instant::now() >= deadline {
+                let stopped_first = cancelled.is_some_and(|at| at < deadline);
+                let ended = if Instant::now() >= deadline && !stopped_first {
                     format!(
                         "Command timed out after {} seconds.",
                         format_seconds(timeout)
@@ -457,9 +458,9 @@ pub(super) enum Waited<S> {
 
 /// Waits for the main process, as Go's `exec.Cmd.Wait` with a context, `Cancel` and
 /// `WaitDelay`, inside `waitBounded`, do: `poll` returns the exit once there is one.
-/// A command is never limited while its time lasts. When `deadline` passes, `cancel`
-/// or `stopped` says so, `cancel` stops its group; after [`Limits::grace`] more, `kill_main` kills the main process;
-/// after [`Limits::bound`] the wait is given up on.
+/// A command is never limited while its time lasts. When `deadline` passes or `stopped` says
+/// so, `cancel` stops its group; after [`Limits::grace`] more, `kill_main` kills the main
+/// process; after [`Limits::bound`] the wait is given up on.
 pub(super) fn wait_process<S>(
     mut poll: impl FnMut() -> Option<S>,
     deadline: Instant,
