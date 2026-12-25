@@ -624,7 +624,7 @@ func (m *Manager) startVerify(sid string) (func() VerifyOutcome, error) {
 		// cmd.exe would otherwise run a planted npm.cmd or go.bat from the folder
 		// before the real tool on PATH.
 		env := map[string]string{"NoDefaultCurrentDirectoryInExePath": "1"}
-		res := m.runVerify(folder, command, runner.Options{Cwd: folder, Timeout: timeout, Env: env})
+		res := m.runVerify(folder, command, runner.Options{Cwd: folder, Timeout: timeout, Env: env, Ctx: m.closing})
 		if m.endVerifyCleanup(sid, res.Cleanup) {
 			h.release()
 		} else {

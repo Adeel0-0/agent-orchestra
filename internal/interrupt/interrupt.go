@@ -29,16 +29,15 @@ func Catch() (signals chan os.Signal, stop func()) {
 	return signals, func() { signal.Stop(signals) }
 }
 
-// Context is cancelled by the first of those signals. From then on a closed output no longer
-// ends the program, so that it can stop its agents: Ctrl+C in `orchestra serve | tee log` ends
-// tee too.
+// Context is cancelled by the first of those signals. A closed output no longer ends the program
+// (Ctrl+C in `orchestra serve | tee log` ends tee too), so that it can stop its agents first.
 func Context() (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	signals, stop := Catch()
+	KeepWriting()
 	go func() {
 		select {
 		case <-signals:
-			KeepWriting()
 			cancel()
 		case <-ctx.Done():
 		}

@@ -33,6 +33,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestNohupStillWorks` |  | not built | |
 | `TestASignalStopsTheAgentsOfTheServer` |  | not built | |
 | `TestASignalStopsTheDaemon` |  | not built | |
+| `TestASignalEndsABlockedPrompt` |  | not built | |
 
 ## `internal/app`
 
@@ -159,6 +160,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestVerifyRunsProjectCommandInSessionFolderAndPublishesResult` |  | pass | `app::manager::verify::tests::verify_runs_project_command_in_session_folder_and_publishes_result` (extra: `results_read_as_in_go`) |
 | `TestVerifyStopsWhatItsCommandLeftRunning` |  | not run (!windows) | `app::manager::verify::tests::verify_stops_what_its_command_left_running` (Linux and macOS only, as in Go) |
 | `TestVerifyThatCannotConfirmCleanupBlocksTheSession` |  | pass | `app::manager::verify::tests::verify_that_cannot_confirm_cleanup_blocks_the_session` |
+| `TestCloseStopsVerify` |  | not built | |
 | `TestVerifyThatCannotSaveItsCleanupRecordDoesNotRun` |  | pass | `app::manager::verify::tests::verify_that_cannot_save_its_cleanup_record_does_not_run` |
 | `TestWebSocketUnauthenticatedOrCrossOriginIsRejectedBeforeAccept` | `app::tests::websocket_unauthenticated_or_cross_origin_is_rejected`, `app::security::tests::is_websocket_follows_go` | pass | over real sockets (PR 3B): `app::events::tests::websocket_boundary_refusals` |
 | `TestOpenPRRefusesAnAddressChangedInASession` |  | pass | `app::manager::gitsettings::tests::open_pr_refuses_an_address_changed_in_a_session` |
@@ -256,6 +258,8 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestGitNameThatGitWouldMisreadCommitsNothing` | 3 | pass | `daemon::tests::gitsync_tests::git_name_that_git_would_misread_commits_nothing` (the 3 cases in one loop; extra: `names_are_not_checked_without_auto_push`) |
 | `TestFirstStartDoesNotReplayOldHandoffs` |  | pass | `daemon::tests::first_start_does_not_replay_old_handoffs` (extras: `detail_tests::cursor_file_is_read_like_go`, `detail_tests::save_cursor_writes_gos_text`) |
 | `TestHandoffSentWhileDaemonDownRunsOnRestart` |  | pass | `daemon::tests::handoff_sent_while_daemon_down_runs_on_restart` (extra: `a_handled_handoff_is_not_replayed_after_restart`) |
+| `TestStoppingTheDaemonStopsThePipeline` |  | not built | |
+| `TestAStoppedDaemonCommitsNothing` |  | not built | |
 | `TestHandoffSkippedWhenAnotherWriterClaimedFirst` |  | pass | `daemon::tests::handoff_skipped_when_another_writer_claimed_first` |
 | `TestOnErrorCommandRunsOnce` |  | pass | `daemon::tests::on_error_command_runs_once` |
 | `TestPausedHandoffIsNeverCommitted` |  | pass | `daemon::tests::paused_handoff_is_never_committed` |
@@ -566,6 +570,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestStreamRefusesToStartWithoutAJobObject` |  | pass (windows only) | `process::windows::a_command_that_needs_a_job_never_runs_without_one` and `process::windows::spawn_ends_a_command_that_could_not_join_its_job` (`start_stream` starts through `process::spawn(cmd, true)`; the job refusal can only be injected there) |
 | `TestTimeoutKillsGrandchildrenOfAShellCommand` |  | pass | `runner::run::tests::timeout_kills_grandchildren_of_a_shell_command` |
 | `TestTimeoutResult` |  | pass | `runner::run::tests::timeout_result` |
+| `TestACancelledCommandIsStopped` |  | not built | |
 | `TestUnconfirmedCleanupIsNeverASuccess` | 4 | pass | `runner::run::tests::unconfirmed_cleanup_is_never_a_success` (all 4 cases) |
 | `TestWaitIsLimitedOnlyAfterTheCommandWasStopped` |  | pass | `runner::run::tests::wait_is_limited_only_after_the_command_was_stopped` |
 

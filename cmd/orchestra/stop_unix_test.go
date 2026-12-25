@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -138,17 +139,38 @@ func (s *stopping) ends() int {
 	return status.ExitStatus()
 }
 
+// Under nohup these tests' programs would ignore SIGHUP too.
+func skipIfIgnored(t *testing.T, sig os.Signal) {
+	t.Helper()
+	if signal.Ignored(sig) {
+		t.Skipf("%v is ignored here", sig)
+	}
+}
+
+// A conversation whose output is full (a paused pager) still ends at the prompt.
+func TestASignalEndsABlockedPrompt(t *testing.T) {
+	s := startStopping(t, goBinary, "chat", "-a", "claude")
+	go io.WriteString(s.stdin, strings.Repeat("/session\n", 20000)) // "(none yet)" fills the pipe
+	time.Sleep(500 * time.Millisecond)
+	s.cmd.Process.Signal(syscall.SIGTERM)
+	started := time.Now()
+	if code := s.ends(); code != 128+int(syscall.SIGTERM) || time.Since(started) > 10*time.Second {
+		t.Errorf("exit %d after %v", code, time.Since(started))
+	}
+}
+
 var stopSignals = map[string]syscall.Signal{"terminated": syscall.SIGTERM, "hung up": syscall.SIGHUP, "Ctrl+\\": syscall.SIGQUIT}
 
 func TestASignalStopsTheAgentOfAChat(t *testing.T) {
-	for name, signal := range stopSignals {
+	for name, sig := range stopSignals {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			skipIfIgnored(t, sig)
 			s := startStopping(t, goBinary, "chat", "-a", "claude", "hi")
 			go io.Copy(io.Discard, s.stdout)
 			s.waitForAgent()
-			s.cmd.Process.Signal(signal)
-			if code := s.ends(); code != 128+int(signal) {
+			s.cmd.Process.Signal(sig)
+			if code := s.ends(); code != 128+int(sig) {
 				t.Errorf("exit %d: %s", code, s.stderr.String())
 			}
 		})
@@ -157,10 +179,11 @@ func TestASignalStopsTheAgentOfAChat(t *testing.T) {
 
 // In a conversation Ctrl+C only stops the turn; the others end the program too.
 func TestASignalEndsAConversation(t *testing.T) {
-	for name, signal := range stopSignals {
+	for name, sig := range stopSignals {
 		for _, during := range []string{"a turn", "the prompt"} {
 			t.Run(name+" at "+during, func(t *testing.T) {
 				t.Parallel()
+				skipIfIgnored(t, sig)
 				s := startStopping(t, goBinary, "chat", "-a", "claude")
 				out := bufio.NewReader(s.stdout)
 				if _, err := out.ReadString('>'); err != nil {
@@ -171,8 +194,8 @@ func TestASignalEndsAConversation(t *testing.T) {
 					io.WriteString(s.stdin, "hi\n")
 					s.waitForAgent()
 				}
-				s.cmd.Process.Signal(signal)
-				if code := s.ends(); code != 128+int(signal) {
+				s.cmd.Process.Signal(sig)
+				if code := s.ends(); code != 128+int(sig) {
 					t.Errorf("exit %d: %s", code, s.stderr.String())
 				}
 			})
@@ -245,6 +268,7 @@ func TestASignalStopsTheAgentsOfTheServer(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			skipIfIgnored(t, c.signal)
 			s := startStopping(t, goBinary, "serve", "--data-dir", "data")
 			out := bufio.NewReader(s.stdout)
 			var lines [3]string
@@ -275,17 +299,17 @@ func TestASignalStopsTheAgentsOfTheServer(t *testing.T) {
 
 // The daemon runs programs too; it ends as after Ctrl+C.
 func TestASignalStopsTheDaemon(t *testing.T) {
-	for name, signal := range stopSignals {
+	for name, sig := range stopSignals {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			skipIfIgnored(t, sig)
 			s := startStopping(t, goBinary, "start")
 			out := bufio.NewReader(s.stdout)
 			if _, err := out.ReadString('\n'); err != nil {
 				t.Fatalf("%v: %s", err, s.stderr.String())
 			}
 			go io.Copy(io.Discard, out)
-			time.Sleep(200 * time.Millisecond) // the line comes before the signals are caught
-			s.cmd.Process.Signal(signal)
+			s.cmd.Process.Signal(sig)
 			if code := s.ends(); code != 0 {
 				t.Errorf("exit %d: %s", code, s.stderr.String())
 			}

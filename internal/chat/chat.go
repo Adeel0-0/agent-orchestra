@@ -140,7 +140,9 @@ func Run(opts Options, stdin io.Reader, stdout, stderr io.Writer) int {
 		ok, stopped := s.turn(*prompt)
 		// After a failed cleanup, a stuck turn may still be changing the player.
 		if id := s.sessionID(); id != "" && !opts.JSON {
-			fmt.Fprintf(stderr, "session: %s  (continue with --resume %s)\n", id, id)
+			if sig := s.say(stderr, fmt.Sprintf("session: %s  (continue with --resume %s)\n", id, id)); sig != nil {
+				s.noteEnd(sig)
+			}
 		}
 		select {
 		case sig := <-s.interrupts: // at the very end of the turn
@@ -203,9 +205,13 @@ func (o *watchedOutput) Write(p []byte) (int, error) {
 
 // loop is the interactive conversation.
 func (s *session) loop(name, cwd, permission string) int {
-	fmt.Fprintf(s.out, "%s in %s  [%s]  /exit to quit\n", name, cwd, permission)
+	if sig := s.say(s.out, fmt.Sprintf("%s in %s  [%s]  /exit to quit\n", name, cwd, permission)); sig != nil {
+		return s.endAtPrompt(sig)
+	}
 	for {
-		fmt.Fprint(s.out, "\n> ")
+		if sig := s.say(s.out, "\n> "); sig != nil {
+			return s.endAtPrompt(sig)
+		}
 		var line string
 		select {
 		case l, ok := <-s.lines.next():
@@ -215,11 +221,7 @@ func (s *session) loop(name, cwd, permission string) int {
 			}
 			line = strings.TrimSpace(l)
 		case sig := <-s.interrupts:
-			fmt.Fprintln(s.out)
-			if s.noteEnd(sig); s.ended != nil {
-				return interrupt.ExitCode(s.ended)
-			}
-			return exitOK
+			return s.endAtPrompt(sig)
 		}
 		switch line {
 		case "":
@@ -227,10 +229,12 @@ func (s *session) loop(name, cwd, permission string) int {
 		case "/exit", "/quit":
 			return exitOK
 		case "/session":
-			if id := s.player.SessionID(); id != "" {
-				fmt.Fprintln(s.out, id)
-			} else {
-				fmt.Fprintln(s.out, "(none yet)")
+			id := s.player.SessionID()
+			if id == "" {
+				id = "(none yet)"
+			}
+			if sig := s.say(s.out, id+"\n"); sig != nil {
+				return s.endAtPrompt(sig)
 			}
 			continue
 		}
@@ -241,6 +245,46 @@ func (s *session) loop(name, cwd, permission string) int {
 		if s.ended != nil {
 			return interrupt.ExitCode(s.ended)
 		}
+	}
+}
+
+// say writes to stdout or stderr while no turn runs, and returns the signal that came meanwhile, if
+// any: writing can wait for ever (a paused pager).
+func (s *session) say(w io.Writer, text string) os.Signal {
+	written := start(func() { fmt.Fprint(w, text) })
+	select {
+	case <-written:
+		return nil
+	case sig := <-s.interrupts:
+		waitShortly(written)
+		return sig
+	}
+}
+
+// endAtPrompt ends the conversation because of sig and returns the exit code.
+func (s *session) endAtPrompt(sig os.Signal) int {
+	waitShortly(start(func() { fmt.Fprintln(s.out) }))
+	if s.noteEnd(sig); s.ended != nil {
+		return interrupt.ExitCode(s.ended)
+	}
+	return exitOK
+}
+
+// start runs write, which may block for ever, and closes the channel once it is done.
+func start(write func()) <-chan struct{} {
+	written := make(chan struct{})
+	go func() {
+		write()
+		close(written)
+	}()
+	return written
+}
+
+// waitShortly doesn't wait long, in case writing is blocked.
+func waitShortly(written <-chan struct{}) {
+	select {
+	case <-written:
+	case <-time.After(time.Second):
 	}
 }
 
@@ -332,15 +376,7 @@ func cleanupWarning(err error) string {
 
 // warnStuck warns on stderr, without waiting long in case that is blocked too.
 func (s *session) warnStuck(err error) {
-	written := make(chan struct{})
-	go func() {
-		fmt.Fprintln(s.errOut, "[FAILED] "+cleanupWarning(err))
-		close(written)
-	}()
-	select {
-	case <-written:
-	case <-time.After(time.Second):
-	}
+	waitShortly(start(func() { fmt.Fprintln(s.errOut, "[FAILED] "+cleanupWarning(err)) }))
 }
 
 func (s *session) display(evt players.Event) {

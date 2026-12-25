@@ -373,9 +373,9 @@ func cmdStart(p parsed, out, errOut io.Writer) int {
 		fmt.Fprintf(errOut, "[FAILED] %s\n", err)
 		return 1
 	}
-	fmt.Fprintf(out, "[ORCHESTRA] Agent Orchestra Conductor started (watching %s)...\n", pyList(cfg.WatchPaths))
 	ctx, stop := interrupt.Context()
 	defer stop()
+	fmt.Fprintf(out, "[ORCHESTRA] Agent Orchestra Conductor started (watching %s)...\n", pyList(cfg.WatchPaths))
 	interval := time.Duration(p.num("interval") * float64(time.Second))
 	if err := d.Start(ctx, interval); err != nil {
 		fmt.Fprintf(errOut, "[FAILED] %s\n", err)

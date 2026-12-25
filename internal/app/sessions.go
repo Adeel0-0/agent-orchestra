@@ -88,7 +88,9 @@ type Manager struct {
 	holds       map[string][]string // folders held by a running review action, by session
 	runs        map[string]context.CancelFunc
 
-	jobs          sync.WaitGroup // background review jobs (Verify)
+	jobs          sync.WaitGroup  // background review jobs (Verify)
+	closing       context.Context // cancelled by Close, which stops running verifications
+	stopVerifying context.CancelFunc
 	verifyTimeout time.Duration
 	runIdle       time.Duration // a run stops a member turn that shows no events this long
 	runVerify     func(folder, command string, opts runner.Options) runner.Result
@@ -99,7 +101,9 @@ type Manager struct {
 
 // NewManager creates a session manager over store.
 func NewManager(store *Store, factory Factory) *Manager {
+	closing, stopVerifying := context.WithCancel(context.Background())
 	return &Manager{
+		closing: closing, stopVerifying: stopVerifying,
 		store: store, factory: factory, launch: model.RandomHex(16), heartbeatEvery: defaultHeartbeat,
 		sendStopLimit: players.SendStopTimeout,
 		players:       map[string]players.Player{}, turns: map[string]*turn{},
@@ -814,6 +818,7 @@ func (m *Manager) Close() {
 	m.startMu.Lock()
 	m.mu.Lock()
 	m.closed = true
+	m.stopVerifying()
 	for _, cancel := range m.runs {
 		cancel() // run coordinators cancel their own turns
 	}
