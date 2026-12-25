@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"time"
 )
 
@@ -24,11 +25,17 @@ const keyPrompt = "OpenRouter API key (hidden): "
 const lateSignal = 25 * time.Millisecond
 
 // unlessSignalled is the typed line, or ErrCancelled if a signal belongs before it.
-func unlessSignalled(line string, err error, signals <-chan os.Signal) (string, error) {
+func unlessSignalled(line string, err error, signals chan os.Signal) (string, error) {
 	select {
 	case <-signals:
 		return "", ErrCancelled
 	case <-time.After(lateSignal):
+	}
+	signal.Stop(signals) // hands over what was already received, if this process was held up
+	select {
+	case <-signals:
+		return "", ErrCancelled
+	default:
 		return line, err
 	}
 }
