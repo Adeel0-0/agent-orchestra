@@ -404,7 +404,7 @@ func brokenProcTools() []broken {
 	if runtime.GOOS == "windows" {
 		// On Windows, closing the job ends what is left in it, so a stop that is only
 		// claimed can't be seen from outside. A job that lets processes leave it can.
-		return append(list, broken{"grandchildren may leave the job", "internal/runner/procgroup_windows.go",
+		return append(list, broken{"grandchildren may leave the job", "internal/proctree/proctree_windows.go",
 			"LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE",
 			"LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | windows.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK"})
 	}
