@@ -58,7 +58,7 @@ test.beforeAll(async () => {
     });
     child.once("exit", (code) => {
       clearTimeout(timer);
-      no(new Error(`Fixture exited ${code}`));
+      no(new Error(`Fixture exited ${code}\n${fixtureErrors.join("")}`));
     });
   });
   ({
@@ -72,7 +72,7 @@ test.beforeAll(async () => {
   } = ready);
 });
 test.afterAll(async () => {
-  if (child?.pid && !child.killed) {
+  if (child?.pid && child.exitCode === null && child.signalCode === null) {
     const exit = new Promise<number | null>((resolve) =>
       child.once("exit", resolve),
     );

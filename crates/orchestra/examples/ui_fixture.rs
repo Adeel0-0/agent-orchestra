@@ -60,7 +60,9 @@ fn main() -> ExitCode {
 
 /// Runs this program again with the tests' environment, then removes its folder.
 fn with_environment() -> Result<i32, Failure> {
-    let root = std::env::temp_dir().join(format!("orchestra-ui-test-{}", std::process::id()));
+    let now = std::time::UNIX_EPOCH.elapsed()?.as_nanos();
+    let name = format!("orchestra-ui-test-{}-{now}", std::process::id());
+    let root = std::env::temp_dir().join(name);
     std::fs::create_dir(&root)?;
     let ran = fake_gh(&root.join("bin")).and_then(|path| {
         let status = Command::new(std::env::current_exe()?)
@@ -73,10 +75,9 @@ fn with_environment() -> Result<i32, Failure> {
             .status()?;
         Ok(status.code().unwrap_or(1))
     });
-    let removed = std::fs::remove_dir_all(&root);
-    let code = ran?;
-    removed?;
-    Ok(code)
+    // Unless the second process did it. Errors are ignored as in Go.
+    let _ = std::fs::remove_dir_all(&root);
+    ran
 }
 
 /// Makes a `gh` that opens no pull request but answers like one, and returns a `PATH` that has
@@ -157,8 +158,10 @@ fn serve(root: &Path) -> Result<(), Failure> {
     writeln!(io::stdout(), "ORCHESTRA_E2E_READY {ready}")?;
 
     io::stdin().lock().read_line(&mut String::new())?;
-    running.stop()?;
-    Ok(())
+    let stopped = running.stop();
+    // Here too: the first process may have been killed.
+    let _ = std::fs::remove_dir_all(root);
+    Ok(stopped?)
 }
 
 fn ready_line(running: &Running, project: &str) -> Result<String, Failure> {

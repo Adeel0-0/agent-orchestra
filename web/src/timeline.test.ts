@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { mergeEvents, timeline, splitDiff, latestVerify } from "./timeline";
+import {
+  activity,
+  latestVerify,
+  mergeEvents,
+  splitDiff,
+  timeline,
+} from "./timeline";
 describe("durable transcript presentation", () => {
   it("deduplicates replay offsets and preserves event order", () => {
     const merged = mergeEvents(
@@ -56,6 +62,24 @@ describe("durable transcript presentation", () => {
     expect(files[0].path).toBe("a.py");
     expect(files[0].added).toBe(1);
     expect(files[0].removed).toBe(1);
+  });
+});
+
+describe("session activity", () => {
+  const events = (...types: string[]) =>
+    types.map((type, i) => ({ seq: i + 1, type, stop_reason: "end_turn" }));
+  it("is running again once a permission is answered", () => {
+    const asked = ["message.user", "permission.requested"];
+    expect(activity(events(...asked), "idle")).toBe("waiting_permission");
+    expect(activity(events(...asked, "permission.answered"), "idle")).toBe(
+      "running",
+    );
+  });
+  it("stays idle when a quick turn ends before its answer is recorded", () => {
+    const turn = ["message.user", "permission.requested", "turn.completed"];
+    expect(activity(events(...turn, "permission.answered"), "running")).toBe(
+      "idle",
+    );
   });
 });
 
