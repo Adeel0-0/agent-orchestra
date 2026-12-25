@@ -1488,3 +1488,12 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Reviews:** `security-reviewer`: nothing above low; Rust/parity: approved, 2 medium. Fixed: Ctrl+D after a part of a line didn't end the input; a chat whose output nobody reads went on unseen; Ctrl+C now wins over anything that comes at the same moment; the PORTING rows. Left, as in Go: a few low points; the owner has the details outside this public repository.
 - **Not tested:** a real agent, a real Windows console, a Mac.
 - **Next:** the switch (browser tests against Rust, release packages, the program's name).
+
+## 2026-12-25 Claude: signals stop the agents (Go first)
+
+- **Status / writer:** Go change done, not reviewed yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `ab00af4` (#73 merged, all 19 checks green: Rust has every command). The owner accepted the four `chat` differences on 2026-12-25.
+- **Why:** on Linux and macOS agents run in process groups of their own, and Go only caught Ctrl+C. A closed terminal, `kill`, Ctrl+\ or `chat | head` ended `orchestra` while its agent went on changing files. On Windows the Job Object ends them.
+- **Fix:** the new `internal/interrupt` catches SIGTERM, SIGHUP and SIGQUIT like Ctrl+C in `chat`, `serve`, `ui` and `start`. `chat` then ends with the exit code a shell showed before (143, 129, 131; 141 when nobody reads its output), also in the middle of a conversation; the others end with 0, as after Ctrl+C. After such a signal a closed output no longer ends the program before its agents are stopped. `nohup` works as before. Windows is unchanged.
+- **Checks:** `cmd/orchestra/stop_unix_test.go` ends the real program with a made-up agent that hangs and looks whether the agent is gone; without the fix it is still running in 11 cases.
+- **Not covered:** SIGKILL or a crash of `orchestra` (nothing can be caught); `run`. The owner has the details outside this public repository.
+- **Next:** the reviews; then the same in Rust, which has the same gap; then the switch.

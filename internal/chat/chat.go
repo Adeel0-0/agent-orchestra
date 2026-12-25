@@ -3,7 +3,8 @@
 //
 // One prompt runs one turn and exits. With no prompt it opens a conversation that keeps
 // the same backend session until you type /exit. Ctrl+C during a turn stops that turn
-// (and kills the CLI's process tree); Ctrl+C at the prompt exits.
+// (and kills the CLI's process tree); Ctrl+C at the prompt exits. A closed terminal, `kill`,
+// Ctrl+\ and an output that nobody reads any more stop the turn too, and then end the program.
 package chat
 
 import (
@@ -13,14 +14,15 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
+	"github.com/Adeel0-0/agent-orchestra/internal/interrupt"
 	"github.com/Adeel0-0/agent-orchestra/internal/players"
 	"github.com/Adeel0-0/agent-orchestra/internal/registry"
 )
@@ -43,7 +45,7 @@ type Options struct {
 	// Interactive says whether stdin is a terminal that can answer approval prompts;
 	// nil detects it. Non-interactive input always denies.
 	Interactive *bool
-	// Interrupts delivers Ctrl+C; nil installs a handler for os.Interrupt.
+	// Interrupts delivers Ctrl+C and the signals that end the program; nil catches them.
 	Interrupts <-chan os.Signal
 	// StopTimeout is how long a stopped turn may take to end; 0 means players.SendStopTimeout.
 	StopTimeout time.Duration
@@ -115,21 +117,23 @@ func Run(opts Options, stdin io.Reader, stdout, stderr io.Writer) int {
 		s.stopTimeout = players.SendStopTimeout
 	}
 	defer s.lines.close()
+	s.interrupts = opts.Interrupts
+	if s.interrupts == nil {
+		signals, stop := interrupt.Catch()
+		defer stop()
+		s.interrupts = signals
+		interrupt.KeepWriting()
+		s.out = &watchedOutput{stdout, signals}
+	}
 	if !opts.JSON {
-		s.renderer = NewRenderer(stdout, opts.Color, spec.LoginHint, cwd)
+		s.renderer = NewRenderer(stdout, opts.Color, spec.LoginHint, cwd) // looks whether stdout is a terminal
+		s.renderer.out = s.out
 	}
 	if opts.Interactive != nil {
 		s.interactive = *opts.Interactive
 	} else {
 		f, ok := stdin.(*os.File)
 		s.interactive = ok && isTerminal(f.Fd())
-	}
-	s.interrupts = opts.Interrupts
-	if s.interrupts == nil {
-		c := make(chan os.Signal, 1)
-		signal.Notify(c, os.Interrupt)
-		defer signal.Stop(c)
-		s.interrupts = c
 	}
 
 	if prompt != nil {
@@ -138,9 +142,16 @@ func Run(opts Options, stdin io.Reader, stdout, stderr io.Writer) int {
 		if id := s.sessionID(); id != "" && !opts.JSON {
 			fmt.Fprintf(stderr, "session: %s  (continue with --resume %s)\n", id, id)
 		}
+		select {
+		case sig := <-s.interrupts: // at the very end of the turn
+			s.noteEnd(sig)
+		default:
+		}
 		switch {
 		case s.unsafe:
 			return exitTurnFailed
+		case s.ended != nil:
+			return interrupt.ExitCode(s.ended)
 		case stopped:
 			return exitInterrupted
 		case ok:
@@ -161,7 +172,33 @@ type session struct {
 	interactive bool
 	interrupts  <-chan os.Signal
 	stopTimeout time.Duration
-	unsafe      bool // something the agent started may still be running
+	unsafe      bool      // something the agent started may still be running
+	ended       os.Signal // the signal that ends the program, if there was one
+}
+
+// noteEnd remembers a signal that ends the program. Ctrl+C only ends what is running.
+func (s *session) noteEnd(sig os.Signal) {
+	if sig != os.Interrupt {
+		s.ended = sig
+	}
+}
+
+// watchedOutput is stdout. Once nobody reads it any more (`chat | head`), that ends the program
+// like a signal: the agent must not go on unseen.
+type watchedOutput struct {
+	io.Writer
+	signals chan<- os.Signal
+}
+
+func (o *watchedOutput) Write(p []byte) (int, error) {
+	n, err := o.Writer.Write(p)
+	if errors.Is(err, syscall.EPIPE) {
+		select {
+		case o.signals <- syscall.SIGPIPE:
+		default: // others are waiting already
+		}
+	}
+	return n, err
 }
 
 // loop is the interactive conversation.
@@ -177,8 +214,11 @@ func (s *session) loop(name, cwd, permission string) int {
 				return exitOK
 			}
 			line = strings.TrimSpace(l)
-		case <-s.interrupts:
+		case sig := <-s.interrupts:
 			fmt.Fprintln(s.out)
+			if s.noteEnd(sig); s.ended != nil {
+				return interrupt.ExitCode(s.ended)
+			}
 			return exitOK
 		}
 		switch line {
@@ -198,6 +238,9 @@ func (s *session) loop(name, cwd, permission string) int {
 		if s.unsafe {
 			return exitTurnFailed // another turn could clash with what is still running
 		}
+		if s.ended != nil {
+			return interrupt.ExitCode(s.ended)
+		}
 	}
 }
 
@@ -209,9 +252,9 @@ func (s *session) sessionID() string {
 	return s.player.SessionID()
 }
 
-// turn runs one turn. ok is false when an error event was seen; stopped is true when the
-// user pressed Ctrl+C, which cancels the turn and kills the backend. If it cannot be
-// confirmed that everything stopped, ok is false and s.unsafe is set.
+// turn runs one turn. ok is false when an error event was seen; stopped is true after Ctrl+C or
+// a signal that ends the program (see ended), which cancel the turn and kill the backend. If it
+// cannot be confirmed that everything stopped, ok is false and s.unsafe is set.
 func (s *session) turn(prompt string) (ok, stopped bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -253,7 +296,8 @@ func (s *session) turn(prompt string) (ok, stopped bool) {
 			s.display(players.ErrorEvent(err.Error()))
 		}
 		return s.checkCleanup(s.player.Cleanup()) && ok, false
-	case <-s.interrupts:
+	case sig := <-s.interrupts:
+		s.noteEnd(sig)
 		cancel()
 		err := players.AwaitSend(ctx, done, s.stopTimeout)
 		ended.Store(true)

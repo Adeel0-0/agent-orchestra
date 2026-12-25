@@ -9,11 +9,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"strings"
 
 	"github.com/Adeel0-0/agent-orchestra/internal/app"
 	"github.com/Adeel0-0/agent-orchestra/internal/chat"
+	"github.com/Adeel0-0/agent-orchestra/internal/interrupt"
 	"github.com/Adeel0-0/agent-orchestra/internal/players"
 	"github.com/Adeel0-0/agent-orchestra/internal/pyjson"
 	"github.com/Adeel0-0/agent-orchestra/internal/registry"
@@ -164,7 +164,7 @@ func launchFailed(err error, errOut io.Writer) int {
 }
 
 func cmdServe(p parsed, out, errOut io.Writer) int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := interrupt.Context()
 	defer stop()
 	err := app.Serve(ctx, app.LaunchConfig{DataDir: p.str("data-dir"), Out: out, App: appDependencies(false)})
 	if err != nil {
@@ -174,7 +174,7 @@ func cmdServe(p parsed, out, errOut io.Writer) int {
 }
 
 func cmdUI(p parsed, out, errOut io.Writer) int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := interrupt.Context()
 	defer stop()
 	err := app.RunUI(ctx, app.LaunchConfig{DataDir: p.str("data-dir"), Out: out, App: appDependencies(true)})
 	if err != nil {

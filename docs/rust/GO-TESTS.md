@@ -27,6 +27,12 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestLauncherFilesQuoteTheExecutablePath` |  | pass | `cli::shortcut::tests::launcher_files_quote_the_executable_path` |
 | `TestShortcutCreatesAndRemovesTheLauncher` |  | pass | `tests/cli.rs::shortcut_creates_and_removes_the_launcher` (extras: `cli::shortcut::tests::{the_launcher_goes_where_the_system_looks, a_folder_that_is_not_unicode_is_refused}`; the comparison suite's `TestShortcutMatches`) |
 | `TestVersionCommand` |  | pass | `cli::tests::version_command` (the version text differs: pending PORTING row) |
+| `TestASignalStopsTheAgentOfAChat` |  | not built | |
+| `TestASignalEndsAConversation` |  | not built | |
+| `TestAClosedOutputStopsTheAgentOfAChat` |  | not built | |
+| `TestNohupStillWorks` |  | not built | |
+| `TestASignalStopsTheAgentsOfTheServer` |  | not built | |
+| `TestASignalStopsTheDaemon` |  | not built | |
 
 ## `internal/app`
 
