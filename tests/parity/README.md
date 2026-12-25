@@ -435,6 +435,9 @@ it is told to use doesn't exist.
 `shortcut` runs on every system (`shortcut_test.go`): the home folder, the Start menu folder
 and the XDG folder are all temporary. `openrouter-key` runs on a terminal of its own on Linux
 (`keyprompt_linux_test.go`), with the keyring shut out, so nothing is ever saved.
+`chat` runs on every system (`chat_test.go`) with `PATH` holding only the made-up agents of
+`playertool`, and on a terminal of its own on Linux (`chat_linux_test.go`). OpenRouter is
+never asked for: it would read the real key on Windows and macOS.
 
 ## Not covered yet
 
@@ -444,7 +447,6 @@ and the XDG folder are all temporary. `openrouter-key` runs on a terminal of its
 | Stopping processes, including failed cleanup | Rust PR 1B is finished |
 | Runs, settings and player states written by the candidate (Go writes them and the dump reads them) | Rust Phase 5 is finished |
 | Saved keys from the full programs (the key tools cover the keyring) | Rust PR 1D is finished |
-| Agents and chat, using recorded output | Rust Phase 3 is finished |
 | Tools and OpenRouter, using a local fake server | Rust Phase 4 is finished |
 | HTTP, WebSocket and the browser tests | Rust Phase 5 is finished |
 | Crashes while a file or the database is being saved | Each phase that saves data |

@@ -1477,3 +1477,13 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Checks:** `TestAPasteWithCtrlCSavesNothing` failed before the fix; `TestKeyTypedAfterCtrlCIsNotSaved` now sends one paste to both programs.
 - **Security review:** nothing above low. Its one point is taken: a last look for a signal after the wait, in case the process was held up.
 - **Next:** `chat`, the last Rust command.
+
+## 2026-12-25 Claude: `chat` in Rust, the last command
+
+- **Status / writer:** done, not reviewed yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `eeebdb9` (#72 merged, all 19 checks green). **Go reference is now `eeebdb9`:** Rust already has #72's fix.
+- **Port:** `chat.rs` (turns, conversation, approvals), `chat/inbox.rs` (typed lines, Ctrl+C and the end of a turn, waited for together), `chat/render.rs`; `orchestra_platform::terminal` says whether a stream is a terminal and turns colors on in a Windows console. No new crate or feature. "Not available yet" is gone from the command line.
+- **`orchestra-rs` no longer flushes stdout before it exits:** `exit` does that without waiting, so a stopped turn that is stuck writing can't keep the program from ending.
+- **Checks:** all 26 Go tests of `internal/chat`; three new comparison tests, 76 in all: 22 chats with made-up agents on every system, Ctrl+C, and five chats on a real terminal (Linux). By hand, both programs: Ctrl+C while nobody reads the output ends both after 45 s with the same warning. 12 deliberately broken Rust builds caught; two of them only after a new case (the agent's folder) and more rounds of one test (Ctrl+C at a question).
+- **Differences:** four new PORTING rows, three of them waiting for the owner.
+- **Not tested:** a real agent, a real Windows console, a Mac.
+- **Next:** the reviews; then the switch (browser tests against Rust, release packages, the program's name).

@@ -22,9 +22,6 @@ use crate::daemon::{self, Daemon};
 use crate::gojson;
 use crate::runner::{Options, Runner};
 
-/// The exit code of a command that `orchestra-rs` doesn't have yet.
-pub const NOT_PORTED_EXIT: i32 = 1;
-
 /// Writes a line like Go's `fmt.Fprintf(w, "...\n")`, ignoring errors.
 macro_rules! sayln {
     ($w:expr, $($arg:tt)*) => {{
@@ -53,17 +50,8 @@ pub fn dispatch(c: &Command, p: &Parsed, io: &mut Io<'_>) -> i32 {
             sayln!(io.out, "{}", version_string());
             0
         }
-        Action::NotPorted => not_ported(c.name, io),
+        Action::Chat => agents::cmd_chat(p),
     }
-}
-
-/// Tells the user that this command needs the Go program for now.
-fn not_ported(name: &str, io: &mut Io<'_>) -> i32 {
-    sayln!(
-        io.err,
-        "orchestra-rs: \"{name}\" is not available yet; use the Go orchestra"
-    );
-    NOT_PORTED_EXIT
 }
 
 /// Loads `orchestra.json` from the current folder (Go: `loadConfig`). A config problem

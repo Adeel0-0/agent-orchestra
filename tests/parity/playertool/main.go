@@ -28,6 +28,9 @@
 //	                   prints PLAYER_FIXTURE, writes "fake stderr line" on stderr and
 //	                   exits with PLAYER_EXIT; with PLAYER_HANG set it prints only the
 //	                   fixture's first line, then sleeps for a minute
+//	<cli> --version, login status, auth status
+//	                   what a health check runs: prints a version, and exits with 1 when
+//	                   PLAYER_LOGGED_OUT is set and the login is asked for
 //
 // Wrong arguments exit with 2.
 package main
@@ -181,6 +184,16 @@ func turn(args []string, cancelAtStart bool) int {
 
 // fakeCLI plays a one-shot agent CLI.
 func fakeCLI(args []string) int {
+	switch strings.Join(args, " ") {
+	case "--version":
+		fmt.Println("fake 1.0")
+		return 0
+	case "login status", "auth status":
+		if os.Getenv("PLAYER_LOGGED_OUT") != "" {
+			return 1
+		}
+		return 0
+	}
 	stdin, _ := io.ReadAll(os.Stdin)
 	if args == nil {
 		args = []string{}

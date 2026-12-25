@@ -1,9 +1,10 @@
-//! The terminal's echo on Linux and macOS.
+//! The terminal on Linux and macOS.
 
 use std::io;
+use std::os::fd::AsFd;
 
 use rustix::process::Signal;
-use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr};
+use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
 
 /// The signals that cancel a hidden prompt, so that the terminal is always put back (Go:
 /// `endPrompt`): those that end a program, and Ctrl+Z and its like.
@@ -75,3 +76,12 @@ pub fn drop_typed() {
 pub fn is_gone() -> bool {
     tcgetattr(io::stdin()).is_err()
 }
+
+/// Whether `stream` is a terminal: only terminals have a window size.
+#[must_use]
+pub fn is_terminal(stream: &impl AsFd) -> bool {
+    tcgetwinsize(stream).is_ok()
+}
+
+/// Nothing to do: terminals here handle color codes already.
+pub fn enable_colors(_stream: &impl AsFd) {}

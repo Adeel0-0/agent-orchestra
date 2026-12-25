@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod app;
+mod chat;
 pub mod cli;
 pub mod core;
 pub mod daemon;

@@ -1,4 +1,5 @@
-//! Reading a secret from the terminal without showing it (Go: `readHiddenLine` in
+//! The terminal: whether there is one (Go: `internal/chat/term_{other,windows}.go`), and
+//! reading a secret from it without showing it (Go: `readHiddenLine` in
 //! `internal/openrouter/term_{unix,windows}.go`).
 //!
 //! [`Hidden`] stops the echo until it is dropped. Linux and macOS keep line editing; the
@@ -11,9 +12,11 @@ mod unix;
 mod windows;
 
 #[cfg(unix)]
-pub use unix::{Hidden, PROMPT_SIGNALS, drop_typed, ends_saving, is_gone};
+pub use unix::{
+    Hidden, PROMPT_SIGNALS, drop_typed, enable_colors, ends_saving, is_gone, is_terminal,
+};
 #[cfg(windows)]
-pub use windows::{Hidden, drop_typed, next_unit};
+pub use windows::{Hidden, drop_typed, enable_colors, is_terminal, next_unit};
 
 /// Ctrl+C and Ctrl+Z as characters. Neither is a part of a key.
 const CTRL_C: u16 = 3;
