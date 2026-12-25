@@ -28,6 +28,8 @@ func TestChatOnATerminalMatches(t *testing.T) {
 		"Ctrl+C in a conversation": {env: []string{"PLAYER_SCRIPT=cancel"},
 			steps: []step{{"\n> ", "one\n"}, {"working", "\x03"}, {"[stopped]", ""}, {"\n> ", "/session\n"}, {"\n> ", "two\n"}, {"working", "\x03"}, {"[stopped]", ""}, {"\n> ", "\x03"}},
 			want:  []string{"exit status 0", "/exit to quit", "thread-1"}},
+		"the end of the input after a part of a line": {args: []string{"-a", "antigravity"}, env: []string{c.recording("agy_pong.jsonl")},
+			steps: []step{{"\n> ", "ping\x04\x04"}}, want: []string{"exit status 0", "pong"}},
 		"the end of the input": {steps: []step{{"\n> ", "\x04"}}, want: []string{"exit status 0"}},
 	} {
 		t.Run(name, func(t *testing.T) {

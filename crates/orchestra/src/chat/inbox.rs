@@ -81,11 +81,6 @@ impl Inbox {
         self.change(|state| state.interrupted = true);
     }
 
-    /// Wakes a waiting [`Inbox::answer`] so that it looks at its context again.
-    pub(super) fn wake(&self) {
-        self.change(|_| {});
-    }
-
     /// The running turn's send returned.
     pub(super) fn sent(&self, result: Sent) {
         self.change(|state| state.sent = Some(result));
@@ -110,8 +105,10 @@ impl Inbox {
             loop {
                 let mut line = Vec::new();
                 let read = input.read_until(b'\n', &mut line);
+                // Without its end it is the last one, also on a terminal, which could give more.
+                let whole = line.last() == Some(&b'\n');
                 if !line.is_empty() {
-                    if line.last() == Some(&b'\n') {
+                    if whole {
                         line.pop();
                     }
                     if line.last() == Some(&b'\r') {
@@ -121,7 +118,7 @@ impl Inbox {
                     inbox.wait(|state| state.line.is_none().then_some(()));
                     inbox.change(|state| state.line = Some(line));
                 }
-                if !matches!(read, Ok(n) if n > 0) {
+                if read.is_err() || !whole {
                     break;
                 }
             }
@@ -144,12 +141,12 @@ impl Inbox {
         })
     }
 
-    /// The answer to a question during a turn: `None` when the input ended or `ctx` was
-    /// cancelled, also if an answer came at the same time.
+    /// The answer to a question during a turn: `None` when the input ended, after Ctrl+C, or
+    /// when `ctx` was cancelled, also if an answer came at the same time.
     pub(super) fn answer(&self, ctx: &Context) -> Option<String> {
         self.start_reading();
         self.wait(|state| {
-            if ctx.is_cancelled() {
+            if state.interrupted || ctx.is_cancelled() {
                 return Some(None);
             }
             self.take_line(state)
@@ -163,10 +160,13 @@ impl Inbox {
         self.wait(|state| state.line.is_some().then_some(()));
     }
 
-    /// Waits for the turn's result, or `None` for Ctrl+C, which comes first.
-    pub(super) fn turn_ended(&self) -> Option<Sent> {
+    /// Waits for the turn's result, or `None` for Ctrl+C, which comes first and cancels
+    /// `ctx`: here, so that there is no moment in which a question could still be answered.
+    pub(super) fn turn_ended(&self, ctx: &Context) -> Option<Sent> {
         self.wait(|state| {
             if std::mem::take(&mut state.interrupted) {
+                ctx.cancel();
+                self.0.changed.notify_all(); // a question on the screen
                 return Some(None);
             }
             state.sent.take().map(Some)

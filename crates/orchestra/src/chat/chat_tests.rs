@@ -546,18 +546,84 @@ fn ctrl_c_returns_when_the_terminal_is_blocked() {
     back.recv_timeout(LONG).unwrap();
 }
 
-/// Go: `TestACancelledTurnNeverAcceptsAPermission`.
+/// Go: `TestACancelledTurnNeverAcceptsAPermission` (extra: Ctrl+C that nobody answered yet).
 #[test]
 fn a_cancelled_turn_never_accepts_a_permission() {
-    let (ctx, inbox) = (Context::new(), Inbox::new(Box::new(Cursor::new("y\n"))));
-    inbox.wait_for_a_line();
-    ctx.cancel();
-    assert_eq!(inbox.answer(&ctx), None);
-    assert_eq!(inbox.typed(), Typed::Line("y".into()), "still there");
+    for interrupted in [false, true] {
+        let (ctx, inbox) = (Context::new(), Inbox::new(Box::new(Cursor::new("y\n"))));
+        inbox.wait_for_a_line();
+        if interrupted {
+            inbox.interrupt();
+            assert_eq!(inbox.answer(&ctx), None);
+            assert_eq!(inbox.turn_ended(&ctx), None);
+            assert!(ctx.is_cancelled(), "no moment without either");
+        } else {
+            ctx.cancel();
+        }
+        assert_eq!(inbox.answer(&ctx), None);
+        assert_eq!(inbox.typed(), Typed::Line("y".into()), "still there");
+    }
+}
+
+/// Ctrl+D after a part of a line ends the input, though a terminal could give more.
+#[test]
+fn a_line_without_its_end_is_the_last_one() {
+    let (keyboard, typed) = channel();
+    for text in ["one\n", "two", "", "never\n"] {
+        keyboard.send(text).unwrap();
+    }
+    let player = replying("ok");
+    let mut h = Harness::new(&player, None);
+    h.stdin = Box::new(Typing(typed));
+    assert_eq!(h.start().1.recv_timeout(LONG).unwrap().0, 0);
+    assert_eq!(*player.turns.lock().unwrap(), ["one", "two"]);
+}
+
+/// Stdout whose reader is gone after `left` writes, as in `chat | head -1`.
+#[cfg(unix)]
+struct Closing {
+    left: usize,
+}
+
+#[cfg(unix)]
+impl Write for Closing {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.left == 0 {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        self.left -= 1;
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Nothing runs unseen once nobody reads the output (Go: SIGPIPE ends the program).
+#[cfg(unix)]
+#[test]
+fn a_closed_output_ends_the_chat() {
+    let ends = |player: &Arc<Fake>, prompt: Option<&str>, left| {
+        let h = Harness::new(player, prompt).typed("one\ntwo\n");
+        PLAYER.set(Some(h.player));
+        let err = Box::new(h.err);
+        run(h.opts, h.stdin, Box::new(Closing { left }), err, |_| Ok(()))
+    };
+    let player = replying("ok");
+    ends(&player, None, 0);
+    assert_eq!(*player.turns.lock().unwrap(), [""; 0]);
+    let player = fake(|_, ctx, emit| {
+        emit(event(TEXT_DELTA, r#"{"text": "a"}"#));
+        ctx.wait();
+        Err(SendError::Cancelled)
+    });
+    assert_eq!(ends(&player, Some("go"), 0), EXIT_INTERRUPTED);
+    ends(&player, None, 2); // the greeting and the first prompt
+    assert_eq!(*player.turns.lock().unwrap(), ["go", "one"]);
 }
 
 /// Ctrl+C while a question is on the screen denies it and stops the turn (Go: the
-/// `ctx.Done()` case of `askPermission`). Without the inbox's `wake`, about one round in
+/// `ctx.Done()` case of `askPermission`). If the question isn't woken, about one round in
 /// three hangs.
 #[test]
 fn ctrl_c_at_a_question_denies_it() {

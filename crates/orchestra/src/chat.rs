@@ -142,7 +142,11 @@ pub(crate) fn run(
     let renderer = (!opts.json).then(|| Renderer::new(opts.color, &spec.login_hint, &cwd));
     let mut session = Session {
         player: Arc::from(player),
-        screen: Arc::new(Mutex::new(Screen { out, renderer })),
+        screen: Arc::new(Mutex::new(Screen {
+            out,
+            renderer,
+            inbox: inbox.clone(),
+        })),
         err_out: Some(err_out),
         inbox,
         ask: opts.interactive && !opts.json,
@@ -190,13 +194,21 @@ struct Screen {
     out: Output,
     /// `None` in JSON mode.
     renderer: Option<Renderer>,
+    inbox: Inbox,
 }
 
 impl Screen {
-    /// Writes at once, also half a line. Errors are ignored as in Go.
+    /// Writes at once, also half a line. When nobody reads the output any more (`chat | head`),
+    /// that counts as Ctrl+C on Linux and macOS, where it ends the Go program: the agent must
+    /// not go on unseen. Other errors are ignored as in Go.
     fn write(&mut self, text: &str) {
-        let _ = self.out.write_all(text.as_bytes());
-        let _ = self.out.flush();
+        let written = self
+            .out
+            .write_all(text.as_bytes())
+            .and_then(|()| self.out.flush());
+        if cfg!(unix) && written.is_err_and(|err| err.kind() == io::ErrorKind::BrokenPipe) {
+            self.inbox.interrupt();
+        }
     }
 
     fn display(&mut self, evt: &Event) {
@@ -312,7 +324,7 @@ impl Session {
             )));
             return Ended::Failed;
         }
-        if let Some(result) = self.inbox.turn_ended() {
+        if let Some(result) = self.inbox.turn_ended(&ctx) {
             let mut ok = !turn.failed.load(Ordering::SeqCst);
             if let Err(err) = result
                 && err != SendError::Cancelled
@@ -327,8 +339,6 @@ impl Session {
             };
         }
 
-        ctx.cancel();
-        self.inbox.wake(); // a question on the screen
         let stopped = self.inbox.turn_ended_within(self.stop_timeout).is_some();
         turn.ended.store(true, Ordering::SeqCst);
         if stopped {
