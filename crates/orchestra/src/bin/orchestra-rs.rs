@@ -22,7 +22,9 @@ fn main() {
             // Not locked for the whole run: other threads (a panic message, the
             // daemon's) may need to write too.
             let (mut out, mut err) = (io::stdout(), io::stderr());
-            let code = cli::run(
+            // Nothing is flushed afterwards: `exit` does that, without waiting for a thread
+            // that is stuck writing (a stopped `chat` turn).
+            cli::run(
                 &args,
                 &mut Io {
                     out: &mut out,
@@ -31,10 +33,7 @@ fn main() {
                     stop: StopSignal::new(),
                     catch_interrupt: true,
                 },
-            );
-            let _ = out.flush();
-            let _ = err.flush();
-            code
+            )
         }
         Err(err) => {
             let _ = writeln!(io::stderr(), "orchestra-rs: {err}");

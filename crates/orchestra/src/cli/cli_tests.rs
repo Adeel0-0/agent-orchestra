@@ -239,38 +239,42 @@ fn version_command() {
     assert!(r.out.starts_with("orchestra "), "{}", r.out);
 }
 
+/// `chat` runs agents, so only what it would be given is looked at here.
 #[test]
-fn commands_not_ported_parse_like_go_then_say_so() {
-    let not_yet = |name: &str| {
-        format!("orchestra-rs: \"{name}\" is not available yet; use the Go orchestra\n")
+fn chat_takes_go_s_arguments() {
+    let c = COMMANDS.iter().find(|c| c.name == "chat").unwrap();
+    let parsed = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        parse_args(&args, c.flags, c.stop_after).unwrap()
     };
-    for (args, name) in [
-        (
-            &["chat", "-a", "claude", "hello", "-x", "-abc", "-a=codex"][..],
-            "chat",
-        ),
-        (
-            &[
-                "chat",
-                "-p",
-                "read-only",
-                "-C",
-                "dir",
-                "-m",
-                "m",
-                "-r",
-                "id",
-                "--json",
-            ],
-            "chat",
-        ),
-    ] {
-        let r = run_args(args);
-        assert_eq!(r.code, commands::NOT_PORTED_EXIT, "{args:?}");
-        assert_eq!(r.out, "", "{args:?}");
-        assert_eq!(r.err, not_yet(name), "{args:?}");
-    }
-    // Their help and usage errors are Go's.
+    let p = parsed(&[]);
+    let texts = ["agent", "model", "permission", "cwd", "resume"].map(|name| p.str(name));
+    assert_eq!(texts, ["codex", "", "edit", ".", ""]);
+    assert!(p.positional.is_empty() && !p.flag("json"));
+    let p = parsed(&[
+        "-p",
+        "read-only",
+        "a",
+        "-C",
+        "dir",
+        "-m",
+        "m",
+        "-r",
+        "id",
+        "--json",
+        "-a",
+        "x",
+        "-a=y", // not a flag in Go
+        "b",
+    ]);
+    let texts = ["agent", "model", "permission", "cwd", "resume"].map(|name| p.str(name));
+    assert_eq!(texts, ["x", "m", "read-only", "dir", "id"]);
+    assert_eq!(p.positional, ["a", "-a=y", "b"]);
+    assert!(p.flag("json"));
+}
+
+#[test]
+fn agent_commands_have_go_s_help_and_usage_errors() {
     let r = run_args(&["doctor", "-h"]);
     assert_eq!(
         (r.code, r.out.as_str()),

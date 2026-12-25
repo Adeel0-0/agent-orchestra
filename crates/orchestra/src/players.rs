@@ -41,8 +41,8 @@ pub use codex::{
 };
 pub use codexapp::{CodexAppPlayer, DialFn, RpcConn, new_codex_app, new_codex_player};
 pub use context::Context;
-pub(crate) use jsonvalues::format_g;
 pub use jsonvalues::{dumps_json, py_str};
+pub(crate) use jsonvalues::{format_g, truthy};
 pub use mapper::{Mapper, MapperBase};
 
 use crate::gojson::Value;
@@ -367,4 +367,4 @@ pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "players/mappers_tests.rs"]
-mod mappers_tests;
+pub(crate) mod mappers_tests;

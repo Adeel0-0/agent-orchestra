@@ -7,8 +7,8 @@ approves the switch. The full plan is kept outside the repository, as the owner 
 
 ## Go reference
 
-Rust is compared with the Go commit that the newest entries of `CHECKPOINT.md` name (`d79ceb4`
-on 2026-12-24). This list was written for
+Rust is compared with the Go commit that the newest entries of `CHECKPOINT.md` name (`eeebdb9`
+on 2026-12-25). This list was written for
 **`main` at `1cfc8b4`** (2026-12-09), which includes the agent cleanup fix (#19),
 the comparison suite (#20), the Verify cleanup fix (#21), the Job Object fix (#23),
 which refuses to start an agent that Windows won't put in a Job Object, the `.cmd`

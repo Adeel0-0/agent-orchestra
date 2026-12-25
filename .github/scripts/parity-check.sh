@@ -29,6 +29,8 @@ else
   expected_skips+=(TestUICommandMatches)
   # doctor and models could reach the real keyring and network there.
   expected_skips+=(TestDoctorMatches TestModelsMatch)
+  # Ctrl+C can't be sent to one program only.
+  expected_skips+=(TestChatInterruptedMatches)
 fi
 
 tests=$(grep -E '^Test[A-Za-z0-9_]+$' "$list" || true)

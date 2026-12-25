@@ -1,12 +1,15 @@
-//! `doctor` and `models` (Go: `cmdDoctor` in `cmd/orchestra/backend.go` and `cmdModels` in
-//! `cmd/orchestra/openrouter_cmds.go`).
+//! `doctor`, `chat` and `models` (Go: `cmdDoctor` and `cmdChat` in
+//! `cmd/orchestra/backend.go` and `cmdModels` in `cmd/orchestra/openrouter_cmds.go`).
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use orchestra_platform::terminal;
+
 use super::Io;
 use super::args::Parsed;
 use super::commands::stop_on_interrupt;
+use crate::chat;
 use crate::core::pyjson::{self, Value};
 use crate::openrouter::json::{Object, go_dumps, go_v};
 use crate::openrouter::{Client, HttpsTransport};
@@ -75,6 +78,35 @@ fn row(r: &Health) -> Value {
         ("ready", Value::Bool(r.ready())),
     ];
     Value::Object(members.map(|(key, value)| (key.to_owned(), value)).into())
+}
+
+/// Talks to an agent on this process's own stdin, stdout and stderr: a turn's threads write
+/// there too, so `io`'s writers can't be used.
+pub(super) fn cmd_chat(p: &Parsed) -> i32 {
+    let (stdin, out) = (std::io::stdin(), std::io::stdout());
+    let json = p.flag("json");
+    let color = !json
+        && terminal::is_terminal(&out)
+        && std::env::var_os("NO_COLOR").is_none_or(|set| set.is_empty());
+    if color {
+        terminal::enable_colors(&out);
+    }
+    let opts = chat::Options {
+        agent: p.str("agent").to_owned(),
+        prompt: (!p.positional.is_empty()).then(|| p.positional.join(" ")),
+        cwd: p.str("cwd").to_owned(),
+        model: p.str("model").to_owned(),
+        permission: p.str("permission").to_owned(),
+        resume: p.str("resume").to_owned(),
+        json,
+        color,
+        interactive: terminal::is_terminal(&stdin),
+        ..chat::Options::default()
+    };
+    let err_out = Box::new(std::io::stderr());
+    chat::run(opts, Box::new(stdin), Box::new(out), err_out, |inbox| {
+        crate::interrupt::on_interrupt(move || inbox.interrupt())
+    })
 }
 
 pub(super) fn cmd_models(p: &Parsed, io: &mut Io<'_>) -> i32 {

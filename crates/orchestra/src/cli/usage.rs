@@ -39,8 +39,8 @@ pub enum Action {
     Shortcut,
     /// `version`.
     Version,
-    /// A command that parses like Go's but isn't ported yet.
-    NotPorted,
+    /// `chat`.
+    Chat,
 }
 
 /// One subcommand (Go: `command`).
@@ -194,7 +194,7 @@ pub const COMMANDS: [Command; 16] = [
             FlagSpec::new("resume", Kind::String).short("r"),
             JSON,
         ],
-        Action::NotPorted,
+        Action::Chat,
     ),
     command(
         "version",

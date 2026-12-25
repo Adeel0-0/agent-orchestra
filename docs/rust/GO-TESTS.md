@@ -2,11 +2,11 @@
 
 Generated from `main` at `4a3bdd7`. The 3 Go tests added by the Job Object fix (#23)
 the 1 added by the `.cmd` guard fix (#24) and the 10 added by the transcript and keyring
-hardening (#29) were added by hand; the Go reference is now `d79ceb4`. The 16 added by the
+hardening (#29) were added by hand; the Go reference is now `eeebdb9`. The 16 added by the
 `Run` cmd guard and git option-name fix (runner, gitsync, app and daemon, 2026-12-07) were also added
 by hand and are not in the counts below. So were the 13 added by the daemon lock, cursor and temp-file fix
 (daemon and bus, 2026-12-08), and those of the handoff, push-address and exact-commit fixes
-(#58, #59, #63, #65 and #70; daemon, gitsync, app and openrouter, 2026-12-23 and 2026-12-24). Each Go test needs a Rust test
+(#58, #59, #63, #65, #70 and #72; daemon, gitsync, app and openrouter, 2026-12-23 to 2026-12-25). Each Go test needs a Rust test
 that checks the same behavior, or a reason, approved by the owner, why it doesn't.
 Write the Rust test before the Rust code, and put its name in the **Rust test** column.
 
@@ -199,32 +199,32 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestACancelledTurnNeverAcceptsAPermission` |  | pass | |
-| `TestAuthErrorShowsFix` |  | pass | |
-| `TestColorWrapsText` |  | pass | |
-| `TestCtrlCReturnsWhenTheAgentNeverStops` |  | pass | |
-| `TestCtrlCReturnsWhenTheTerminalIsBlocked` |  | pass | |
-| `TestCtrlCStopsTheTurnThenExitsAtThePrompt` |  | pass | |
-| `TestFailedCleanupEndsTheConversation` |  | pass | |
-| `TestFailedCleanupFailsAOneShotTurn` |  | pass | |
-| `TestInteractiveApproval` |  | pass | |
-| `TestInteractiveConversation` |  | pass | |
-| `TestInteractiveEOFExits` |  | pass | |
-| `TestJSONModePrintsEventsAndDeniesApprovals` |  | pass | |
-| `TestLongOutsidePathKeepsTheFileName` |  | pass | |
-| `TestMultiLineCommandStaysOnOneLine` |  | pass | |
-| `TestNonInteractiveApprovalDenies` |  | pass | |
-| `TestNotReadyAndUnknownAgent` |  | pass | |
-| `TestOneShotChat` |  | pass | |
-| `TestOneShotCtrlCExits130` |  | pass | |
-| `TestOneShotErrorExitsOne` |  | pass | |
-| `TestOneShotPromptFromStdin` |  | pass | |
-| `TestRealRegistryRejectsBadPermission` |  | pass | |
-| `TestRendersATurnWithoutColor` |  | pass | |
-| `TestTextThenToolBreaksTheLineAndUsageLine` |  | pass | |
-| `TestToolOutputShowsTheLastFourLines` |  | pass | |
-| `TestToolPathsAreRelativeToTheProject` |  | pass | |
-| `TestToolSummaryFallbacks` |  | pass | |
+| `TestACancelledTurnNeverAcceptsAPermission` |  | pass | `chat::tests::a_cancelled_turn_never_accepts_a_permission` (extra: `ctrl_c_at_a_question_denies_it`) |
+| `TestAuthErrorShowsFix` |  | pass | `chat::render::tests::auth_error_shows_fix` |
+| `TestColorWrapsText` |  | pass | `chat::render::tests::color_wraps_text` |
+| `TestCtrlCReturnsWhenTheAgentNeverStops` |  | pass | `chat::tests::ctrl_c_returns_when_the_agent_never_stops` |
+| `TestCtrlCReturnsWhenTheTerminalIsBlocked` |  | pass | `chat::tests::ctrl_c_returns_when_the_terminal_is_blocked` |
+| `TestCtrlCStopsTheTurnThenExitsAtThePrompt` |  | pass | `chat::tests::ctrl_c_stops_the_turn_then_exits_at_the_prompt` (also the comparison suite's `TestChatOnATerminalMatches`, Linux only) |
+| `TestFailedCleanupEndsTheConversation` |  | pass | `chat::tests::failed_cleanup_ends_the_conversation` |
+| `TestFailedCleanupFailsAOneShotTurn` |  | pass | `chat::tests::failed_cleanup_fails_a_one_shot_turn` |
+| `TestInteractiveApproval` |  | pass | `chat::tests::interactive_approval` |
+| `TestInteractiveConversation` |  | pass | `chat::tests::interactive_conversation` |
+| `TestInteractiveEOFExits` |  | pass | `chat::tests::interactive_eof_exits` |
+| `TestJSONModePrintsEventsAndDeniesApprovals` |  | pass | `chat::tests::json_mode_prints_events_and_denies_approvals` |
+| `TestLongOutsidePathKeepsTheFileName` |  | pass | `chat::render::tests::long_outside_path_keeps_the_file_name` |
+| `TestMultiLineCommandStaysOnOneLine` |  | pass | `chat::render::tests::multi_line_command_stays_on_one_line` |
+| `TestNonInteractiveApprovalDenies` |  | pass | `chat::tests::non_interactive_approval_denies` |
+| `TestNotReadyAndUnknownAgent` |  | pass | `chat::tests::not_ready_and_unknown_agent` |
+| `TestOneShotChat` |  | pass | `chat::tests::one_shot_chat` (also the comparison suite's `TestChatMatches`) |
+| `TestOneShotCtrlCExits130` |  | pass | `chat::tests::one_shot_ctrl_c_exits_130` (also the comparison suite's `TestChatInterruptedMatches`, not on Windows) |
+| `TestOneShotErrorExitsOne` |  | pass | `chat::tests::one_shot_error_exits_one` (extra: `a_failed_or_lost_send_fails_the_turn`) |
+| `TestOneShotPromptFromStdin` |  | pass | `chat::tests::one_shot_prompt_from_stdin` |
+| `TestRealRegistryRejectsBadPermission` |  | pass | `chat::tests::real_registry_rejects_bad_permission` |
+| `TestRendersATurnWithoutColor` |  | pass | `chat::render::tests::renders_a_turn_without_color` |
+| `TestTextThenToolBreaksTheLineAndUsageLine` |  | pass | `chat::render::tests::text_then_tool_breaks_the_line_and_usage_line` |
+| `TestToolOutputShowsTheLastFourLines` |  | pass | `chat::render::tests::tool_output_shows_the_last_four_lines` (extra: `lines_end_like_pythons`) |
+| `TestToolPathsAreRelativeToTheProject` |  | pass | `chat::render::tests::tool_paths_are_relative_to_the_project` |
+| `TestToolSummaryFallbacks` |  | pass | `chat::render::tests::tool_summary_fallbacks` |
 
 ## `internal/config`
 
@@ -418,6 +418,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestAReaderThatIsGoneLeavesTheEchoOn` |  | not built | the comparison suite's `TestKeyPromptIntoAPipeMatches` (both programs on a real terminal, Linux only) |
 | `TestAHangupDoesNotSaveAPartOfTheKey` |  | not built | the comparison suite's `TestKeyPromptThatHangsUpSavesNothing` (both programs on a real terminal, Linux only) |
 | `TestAKeyPastedAgainWhileSavingIsDropped` |  | not built | the comparison suite's `TestKeyPastedAgainWhileSavingIsDropped` (both programs on a real terminal, Linux only) |
+| `TestAPasteWithCtrlCSavesNothing` |  | not built | the comparison suite's `TestKeyTypedAfterCtrlCIsNotSaved` (both programs on a real terminal, Linux only) |
 | `TestSecurityAddLineQuotesEachField` |  | pass | `keys::keychain_text::tests::the_save_command_quotes_like_go` |
 | `TestSecurityAddLineRefusesLineBreaksAndNUL` |  | pass | `keys::keychain_text::tests::the_save_command_refuses_line_breaks_and_nul` |
 | `TestStepLimitFinishesWithError` |  | pass | `openrouter::player::tests::step_limit_finishes_with_error` |

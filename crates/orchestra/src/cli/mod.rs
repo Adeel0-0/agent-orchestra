@@ -4,10 +4,8 @@
 //! see [`args`]. The coordination commands (`init`, `status`, `claim`, `release`,
 //! `emit`, `listen`, `run`, `start`, `version`) are ported; `status`, `claim`,
 //! `release` and `start` call [`crate::daemon`]. So are `serve` and `ui`
-//! ([`crate::app::launcher`]), `doctor`, `models`, `shortcut` and
-//! `openrouter-key`.
-//! Every other Go command parses exactly as in Go, then reports that it isn't available
-//! yet.
+//! ([`crate::app::launcher`]), `chat`, `doctor`, `models`, `shortcut` and
+//! `openrouter-key`: every Go command.
 //!
 //! Exit codes are Go's: 0 success, 1 refused or failed, 2 usage error.
 
@@ -42,7 +40,7 @@ pub struct Io<'a> {
     /// and `ui`, which exit with 0. `models` prints `context canceled` and exits with 2.
     pub stop: StopSignal,
     /// Whether those commands make Ctrl+C give `stop` (Go: `signal.NotifyContext`).
-    /// `openrouter-key` catches it whenever stdin is a terminal.
+    /// `openrouter-key` catches it whenever stdin is a terminal, and `chat` always.
     /// The program sets it; tests that run commands in their own process don't, as the
     /// handler is the whole process's and can be installed once.
     pub catch_interrupt: bool,
