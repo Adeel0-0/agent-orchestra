@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 )
 
 var (
@@ -16,6 +17,21 @@ var (
 
 // keyPrompt is the hidden-input prompt text.
 const keyPrompt = "OpenRouter API key (hidden): "
+
+// lateSignal is how long a typed line waits for a signal that came before it but is noticed
+// later. The terminal dropped what was typed before such a signal, so the line is only the
+// rest of the key: Ctrl+C in the middle of a pasted text, or a signal just before Enter.
+const lateSignal = 25 * time.Millisecond
+
+// unlessSignalled is the typed line, or ErrCancelled if a signal belongs before it.
+func unlessSignalled(line string, err error, signals <-chan os.Signal) (string, error) {
+	select {
+	case <-signals:
+		return "", ErrCancelled
+	case <-time.After(lateSignal):
+		return line, err
+	}
+}
 
 // readHidden reads one line from a terminal with echo off. Replaced in tests.
 var readHidden = readHiddenLine

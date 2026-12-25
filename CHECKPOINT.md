@@ -1468,3 +1468,11 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Not tested:** the Windows and macOS prompt on a real console, as in Go.
 - **Reviews:** `security-reviewer`: 1 medium and 2 low; Rust/parity: approved, 1 medium and 5 low. Fixed: a signal just before the end of the line was noticed too late, so that a part of a key could be saved; the PORTING row about signals was wrong; SIGPIPE is caught as in Go; stricter and shorter tests.
 - **Next:** a small follow-up in Go (ask the owner, who has the details); then `chat`, the last command.
+
+## 2026-12-25 Claude: a signal just before the end of the key (Go)
+
+- **Status / writer:** Go change done, not reviewed, no PR yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `9e05d51` (#71 merged, all 19 checks green).
+- **Why:** found in the review of #71. The terminal drops what was typed before Ctrl+C, Ctrl+Z or Ctrl+\. In one pasted text the rest of the key and its Enter arrive together with the signal, and Go sometimes took the rest as the key.
+- **Fix (`internal/openrouter/prompt.go`, `term_unix.go`, `term_windows.go`):** a typed line waits 25 ms for such a signal, as Rust already does. Rust needs no change; when this is merged, its commit is the new Go reference.
+- **Checks:** `TestAPasteWithCtrlCSavesNothing` failed before the fix; `TestKeyTypedAfterCtrlCIsNotSaved` now sends one paste to both programs.
+- **Next:** security review and PR (ask the owner); then `chat`, the last Rust command.
