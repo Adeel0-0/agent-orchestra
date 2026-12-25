@@ -64,6 +64,9 @@ pub(super) const LOCK_HELD: &str = "daemon::tests::helper_verify_lock_held";
 /// The helper test that always fails (Go's `verify-fails` mode).
 pub(super) const FAILS: &str = "daemon::tests::helper_verify_fails";
 
+/// The helper test that says it started and never ends (Go's `verify-hangs` mode).
+pub(super) const HANGS: &str = "daemon::tests::helper_verify_hangs";
+
 /// Whether this process was started to play `helper`.
 fn playing(helper: &str) -> bool {
     std::env::args().any(|arg| arg == helper)
@@ -88,6 +91,15 @@ fn helper_verify_lock_held() {
 fn helper_verify_fails() {
     if playing(FAILS) {
         std::process::exit(1);
+    }
+}
+
+/// Go: `TestMain`, mode `verify-hangs`. Does nothing in a normal test run.
+#[test]
+fn helper_verify_hangs() {
+    if playing(HANGS) {
+        std::fs::write("verify.started", "").unwrap();
+        std::thread::sleep(Duration::from_secs(60));
     }
 }
 
@@ -651,3 +663,58 @@ mod publish_tests;
 
 #[path = "daemon_remote_tests.rs"]
 mod remote_tests;
+
+/// Go: `TestStoppingTheDaemonStopsThePipeline`.
+#[test]
+fn stopping_the_daemon_stops_the_pipeline() {
+    let _serial = serial();
+    let f = new_repo();
+    let mut d = f.daemon(HANGS);
+    let marker = f.repo.with_file_name("ran");
+    let hook = format!("echo ran > \"{}\"", marker.to_str().unwrap());
+    d.config.pipeline.post_sync_command = Some(hook.clone());
+    d.config.pipeline.on_error_command = Some(hook);
+    std::fs::write(f.repo.join(".gitignore"), ".orchestra/\nverify.started\n").unwrap();
+    f.agent_finishes(&d, "complete");
+    f.agent_finishes(&d, "complete"); // a second handoff in the same batch
+    d.cursor = 0;
+    d.save_cursor().unwrap();
+    let stop = StopSignal::new();
+    let started = f.repo.join("verify.started");
+    let mut d = std::thread::scope(|scope| {
+        let running = scope.spawn(|| {
+            d.start(&stop, Duration::from_millis(10)).unwrap();
+            d
+        });
+        let limit = Instant::now() + Duration::from_secs(20);
+        while !started.exists() && Instant::now() < limit {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        stop.stop();
+        let asked = Instant::now();
+        let d = running.join().unwrap();
+        assert!(asked.elapsed() < Duration::from_secs(30), "it went on");
+        d
+    });
+    assert!(started.exists(), "Verify never started");
+    assert_eq!(f.head(), f.base_sha, "it still committed");
+    assert!(!marker.exists(), "it still ran a hook");
+    assert_eq!(events_of(&d, EventType::VerificationStarted).len(), 1);
+    let skipped = events_of(&d, EventType::CustomEvent);
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
+    assert_eq!(
+        skipped[0].payload.get("reason"),
+        Some(&text("daemon_stopped"))
+    );
+    // Go: `TestAStoppedDaemonCommitsNothing`: stopped after Verify passed.
+    let want = d.git.snapshot().unwrap();
+    assert!(!d.execute_git_sync(Some(&want)));
+    assert_eq!(f.head(), f.base_sha);
+    let failed = events_of(&d, EventType::GitSyncFailed);
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].payload.get("step"), Some(&text("stopped")));
+    assert_eq!(
+        failed[0].payload.get("error"),
+        Some(&text("the daemon was stopped before the commit"))
+    );
+}

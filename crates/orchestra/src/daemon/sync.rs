@@ -39,6 +39,9 @@ impl Daemon {
                 }
             }
         }
+        if self.sync_stopped("the commit") {
+            return false;
+        }
         let st = self.git.status();
         if st.branch != cfg.main_branch {
             let msg = format!(
@@ -106,6 +109,9 @@ impl Daemon {
     /// remote's commits (Go: the pushing half of `executeGitSync`). `false` once a failure
     /// was emitted.
     fn publish(&mut self, cfg: &GitSync, work: &str, route: &Route) -> bool {
+        if self.sync_stopped("the push") {
+            return false;
+        }
         if !self.git.fetch(&route.fetch_from(&cfg.remote)) {
             return self.sync_failed("fetch", &self.git.last_error);
         }
@@ -131,6 +137,9 @@ impl Daemon {
         let Some(route) = self.same_route() else {
             return false;
         };
+        if self.sync_stopped("the push") {
+            return false;
+        }
         // By its id, not as the branch, which someone else may have moved.
         if !self
             .git
@@ -139,6 +148,9 @@ impl Daemon {
             return self.push_failed("push");
         }
         for branch in &cfg.sync_branches {
+            if self.sync_stopped(&format!("the push to {branch}")) {
+                return false;
+            }
             let Some(route) = self.same_route() else {
                 return false;
             };
@@ -150,6 +162,16 @@ impl Daemon {
             }
         }
         true
+    }
+
+    /// Whether the daemon was told to stop, reported as a sync that failed before `what`
+    /// (Go: `syncStopped`).
+    fn sync_stopped(&self, what: &str) -> bool {
+        let stopped = self.stop.is_stopped();
+        if stopped {
+            self.sync_failed("stopped", &format!("the daemon was stopped before {what}"));
+        }
+        stopped
     }
 
     /// Reports a failed push at `step`, or at `remote` if git refused it because the way to
@@ -234,6 +256,9 @@ impl Daemon {
             if staged == self.git.tree_of(&want.head) {
                 return Some(None); // only the runtime folder changed: nothing to commit
             }
+        }
+        if self.sync_stopped("the commit") {
+            return None;
         }
         if !self.git.commit(&msg) {
             self.sync_failed("commit", &self.git.last_error);

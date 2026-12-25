@@ -163,7 +163,11 @@ impl Runner {
             ..RunResult::default()
         };
         let start = Instant::now();
-        self.run_into(&mut res, c, cwd, &opts.env, timeout);
+        if opts.stop.is_stopped() {
+            res.stderr = "context canceled".to_owned(); // Go's `Start`
+        } else {
+            self.run_into(&mut res, c, cwd, opts, timeout);
+        }
         res.duration_seconds = (start.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
         res.parsed_json = extract_json(&res.stdout);
         res
@@ -174,11 +178,11 @@ impl Runner {
         res: &mut RunResult,
         c: &Command,
         cwd: &str,
-        env: &BTreeMap<String, String>,
+        opts: &Options,
         timeout: Duration,
     ) {
         let deadline = later(Instant::now(), timeout);
-        let mut prepared = match command::prepare(c, cwd, env, cfg!(windows)) {
+        let mut prepared = match command::prepare(c, cwd, &opts.env, cfg!(windows)) {
             Ok(prepared) => prepared,
             Err(reason) => {
                 res.stderr = reason;
@@ -222,6 +226,7 @@ impl Runner {
                 Err(err) => Some(Err(err)),
             },
             deadline,
+            || opts.stop.is_stopped(),
             LIMITS,
             || {
                 let _sent = group.kill(); // Go's `Cancel`: only confirm_stopped decides
@@ -256,7 +261,23 @@ impl Runner {
                 if let Some(until) = pipes_until {
                     readers.wait_until(until);
                 }
-                self.finish(res, status, &stdout, &stderr, deadline, timeout);
+                self.finish(res, status, &stdout, &stderr);
+                // Go checks its context here: the time may have run out, or the stop come,
+                // while the pipes were waited for, even if the command exited before.
+                let stopped_first = cancelled.is_some_and(|at| at < deadline);
+                let ended = if Instant::now() >= deadline && !stopped_first {
+                    format!(
+                        "Command timed out after {} seconds.",
+                        format_seconds(timeout)
+                    )
+                } else if opts.stop.is_stopped() {
+                    "Command was stopped.".to_owned()
+                } else {
+                    String::new()
+                };
+                if !ended.is_empty() {
+                    (res.stderr, res.exit_code, res.success) = (ended, -1, false);
+                }
             }
         }
         #[cfg(test)]
@@ -281,19 +302,8 @@ impl Runner {
         status: io::Result<ExitStatus>,
         stdout: &Buffer,
         stderr: &Buffer,
-        deadline: Instant,
-        timeout: Duration,
     ) {
         res.stdout = stdout.text();
-        // Go checks its context here: the time may have run out while the pipes were
-        // waited for, even if the command exited before.
-        if Instant::now() >= deadline {
-            res.stderr = format!(
-                "Command timed out after {} seconds.",
-                format_seconds(timeout)
-            );
-            return;
-        }
         res.stderr = stderr.text();
         match status {
             Ok(status) => res.exit_code = exit_code(status),
@@ -448,12 +458,13 @@ pub(super) enum Waited<S> {
 
 /// Waits for the main process, as Go's `exec.Cmd.Wait` with a context, `Cancel` and
 /// `WaitDelay`, inside `waitBounded`, do: `poll` returns the exit once there is one.
-/// A command is never limited while its time lasts. When `deadline` passes, `cancel`
-/// stops its group; after [`Limits::grace`] more, `kill_main` kills the main process;
-/// after [`Limits::bound`] the wait is given up on.
+/// A command is never limited while its time lasts. When `deadline` passes or `stopped` says
+/// so, `cancel` stops its group; after [`Limits::grace`] more, `kill_main` kills the main
+/// process; after [`Limits::bound`] the wait is given up on.
 pub(super) fn wait_process<S>(
     mut poll: impl FnMut() -> Option<S>,
     deadline: Instant,
+    stopped: impl Fn() -> bool,
     limits: Limits,
     cancel: impl FnOnce(),
     kill_main: impl FnOnce(),
@@ -463,28 +474,34 @@ pub(super) fn wait_process<S>(
         cancelled,
         at: Instant::now(),
     };
-    if let Some(status) = poll_until(&mut poll, deadline) {
+    if let Some(status) = poll_until(&mut poll, deadline, stopped) {
         return exited(status, None);
     }
+    let deadline = deadline.min(Instant::now()); // when it was stopped
     cancel();
-    if let Some(status) = poll_until(&mut poll, later(deadline, limits.grace)) {
+    if let Some(status) = poll_until(&mut poll, later(deadline, limits.grace), || false) {
         return exited(status, Some(deadline));
     }
     kill_main();
-    match poll_until(&mut poll, later(deadline, limits.bound)) {
+    match poll_until(&mut poll, later(deadline, limits.bound), || false) {
         Some(status) => exited(status, Some(deadline)),
         None => Waited::Stuck,
     }
 }
 
-/// Calls `poll` until it returns something or `until` passes. It always tries once.
-fn poll_until<S>(poll: &mut impl FnMut() -> Option<S>, until: Instant) -> Option<S> {
+/// Calls `poll` until it returns something, `until` passes or `stopped` says so. It always tries
+/// once.
+fn poll_until<S>(
+    poll: &mut impl FnMut() -> Option<S>,
+    until: Instant,
+    stopped: impl Fn() -> bool,
+) -> Option<S> {
     loop {
         if let Some(status) = poll() {
             return Some(status);
         }
         let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
+        if left.is_zero() || stopped() {
             return None;
         }
         thread::sleep(left.min(POLL_INTERVAL));

@@ -32,7 +32,7 @@ use crate::core::model::{self, AgentEvent, EventType, HandoffPayload, Map, State
 use crate::core::policy;
 use crate::gitsync::{self, Route, Snapshot};
 use crate::gojson::Value;
-use crate::runner::{Command, Options, Runner};
+use crate::runner::{Command, Options, RunResult, Runner};
 use crate::watcher::{self, Watcher};
 
 use coordination::Workspace;
@@ -75,6 +75,9 @@ pub struct Daemon {
     /// Where the configured remote was when [`Daemon::start`] began; `None` if not looked
     /// at.
     route: Option<Route>,
+    /// The one [`Daemon::start`] got: once it is given, running commands are stopped and
+    /// nothing more is verified, committed or published.
+    stop: StopSignal,
 }
 
 impl fmt::Debug for Daemon {
@@ -179,6 +182,7 @@ impl Daemon {
             locks,
             state: State::IdleClean,
             should_ship: Box::new(policy::should_ship),
+            stop: StopSignal::new(),
             cursor_file,
             cursor,
             route: None,
@@ -303,6 +307,9 @@ impl Daemon {
             return self.emit_skipped(&handoff, "policy");
         }
 
+        if self.stop.is_stopped() {
+            return self.emit_skipped(&handoff, "daemon_stopped");
+        }
         // Hold the writer lock so no agent starts editing while we verify and commit.
         let ok = self.locks.acquire(
             &handoff.task_id,
@@ -372,9 +379,7 @@ impl Daemon {
             EventType::VerificationStarted,
             Map::from([text_member("command", &verify)]),
         );
-        let res = self
-            .runner
-            .run(&Command::shell(&verify), &Options::default());
+        let res = self.run_command(&verify);
         self.emit(EventType::VerificationResult, res.payload());
         if !res.success {
             self.fail_pipeline();
@@ -387,18 +392,27 @@ impl Daemon {
             return false;
         }
         let post = config::command_text(&self.config.pipeline.post_sync_command).to_owned();
-        if !post.is_empty() {
-            let _ = self.runner.run(&Command::shell(&post), &Options::default());
+        if !post.is_empty() && !self.stop.is_stopped() {
+            let _ = self.run_command(&post);
         }
         self.state = State::IdleClean;
         true
     }
 
+    /// Runs a configured command until it ends or the daemon is told to stop.
+    fn run_command(&self, command: &str) -> RunResult {
+        let opts = Options {
+            stop: self.stop.clone(),
+            ..Options::default()
+        };
+        self.runner.run(&Command::shell(command), &opts)
+    }
+
     fn fail_pipeline(&mut self) {
         self.state = State::Error;
         let cmd = config::command_text(&self.config.pipeline.on_error_command).to_owned();
-        if !cmd.is_empty() {
-            let _ = self.runner.run(&Command::shell(&cmd), &Options::default());
+        if !cmd.is_empty() && !self.stop.is_stopped() {
+            let _ = self.run_command(&cmd);
         }
     }
 
@@ -442,6 +456,7 @@ impl Daemon {
     /// can't be saved, an ignore pattern can't be compiled (Go panics), the watcher
     /// can't start, or a tick fails.
     pub fn start(&mut self, stop: &StopSignal, interval: Duration) -> Result<(), DaemonError> {
+        self.stop = stop.clone();
         // Dropping it closes the file, which releases the lock; the file stays.
         let _lock = self.lock_daemon()?;
         if self.config.git.auto_push {

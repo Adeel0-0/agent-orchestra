@@ -2,7 +2,8 @@
 //!
 //! One prompt runs one turn and exits. With no prompt it opens a conversation that keeps
 //! the same backend session until you type /exit. Ctrl+C during a turn stops that turn
-//! (and kills the CLI's process tree); Ctrl+C at the prompt exits.
+//! (and kills the CLI's process tree); Ctrl+C at the prompt exits. A closed terminal, `kill`,
+//! Ctrl+\ and an output that nobody reads any more stop the turn too, and then end the program.
 
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,6 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::core::config::{PathError, go_abs};
+use crate::interrupt;
 use crate::players::registry::{self, Spec};
 use crate::players::{
     self, Context, ERROR, Event, NewPlayerError, PERMISSION_REQUESTED, Player, SEND_STOP_TIMEOUT,
@@ -28,9 +30,6 @@ const EXIT_OK: i32 = 0;
 const EXIT_TURN_FAILED: i32 = 1;
 const EXIT_NOT_READY: i32 = 2;
 const EXIT_INTERRUPTED: i32 = 130;
-
-/// How long the warning about a stuck agent may take to write: stderr may be blocked too.
-const WARNING_LIMIT: Duration = Duration::from_secs(1);
 
 /// `orchestra chat`'s arguments and terminal (Go: `Options`).
 pub(crate) struct Options {
@@ -80,8 +79,8 @@ impl Default for Options {
 pub(crate) type Output = Box<dyn Write + Send>;
 
 /// Runs `orchestra chat` and returns the exit code (Go: `Run`). `catch` starts to report
-/// Ctrl+C to the inbox; it is called once everything was checked, so that Ctrl+C ends the
-/// program until then.
+/// signals to the inbox; it is called once everything was checked, so that they end the program
+/// until then.
 pub(crate) fn run(
     opts: Options,
     mut stdin: Box<dyn Read + Send>,
@@ -156,11 +155,11 @@ pub(crate) fn run(
     match prompt {
         Some(prompt) => session.one_turn(&prompt, opts.json),
         None => {
-            session.say(&format!(
+            let greeting = format!(
                 "{} in {cwd}  [{permission}]  /exit to quit\n",
                 spec.display_name
-            ));
-            session.conversation()
+            );
+            session.conversation(greeting)
         }
     }
 }
@@ -199,15 +198,15 @@ struct Screen {
 
 impl Screen {
     /// Writes at once, also half a line. When nobody reads the output any more (`chat | head`),
-    /// that counts as Ctrl+C on Linux and macOS, where it ends the Go program: the agent must
-    /// not go on unseen. Other errors are ignored as in Go.
+    /// that ends the program like a signal on Linux and macOS: the agent must not go on unseen.
+    /// Other errors are ignored as in Go.
     fn write(&mut self, text: &str) {
         let written = self
             .out
             .write_all(text.as_bytes())
             .and_then(|()| self.out.flush());
         if cfg!(unix) && written.is_err_and(|err| err.kind() == io::ErrorKind::BrokenPipe) {
-            self.inbox.interrupt();
+            self.inbox.signal(Some(interrupt::CLOSED_OUTPUT));
         }
     }
 
@@ -239,13 +238,23 @@ enum Ended {
     Ok,
     /// An error event was seen, or cleaning up failed.
     Failed,
-    /// Ctrl+C.
+    /// Ctrl+C or a signal that ends the program.
     Stopped,
 }
 
 impl Session {
-    fn say(&self, text: &str) {
-        lock(&self.screen).write(text);
+    /// Writes while no turn runs; false if that is blocked and a signal came.
+    fn say(&self, text: String) -> bool {
+        let screen = Arc::clone(&self.screen);
+        self.inbox
+            .written(false, move || lock(&screen).write(&text))
+    }
+
+    /// Ends the conversation because of a signal.
+    fn end_at_prompt(&self) -> i32 {
+        let screen = Arc::clone(&self.screen);
+        self.inbox.written(true, move || lock(&screen).write("\n"));
+        self.inbox.ended_by().map_or(EXIT_OK, interrupt::exit_code)
     }
 
     fn one_turn(&mut self, prompt: &str, json: bool) -> i32 {
@@ -257,9 +266,14 @@ impl Session {
         let id = self.player.session_id();
         if !id.is_empty()
             && !json
-            && let Some(err_out) = &mut self.err_out
+            && let Some(mut err_out) = self.err_out.take()
         {
-            let _ = writeln!(err_out, "session: {id}  (continue with --resume {id})");
+            self.inbox.written(false, move || {
+                let _ = writeln!(err_out, "session: {id}  (continue with --resume {id})");
+            });
+        }
+        if let Some(signal) = self.inbox.ended_by() {
+            return interrupt::exit_code(signal);
         }
         match ended {
             Ended::Ok => EXIT_OK,
@@ -269,35 +283,49 @@ impl Session {
     }
 
     /// The interactive conversation (Go: `loop`).
-    fn conversation(&mut self) -> i32 {
+    fn conversation(&mut self, greeting: String) -> i32 {
+        if !self.say(greeting) {
+            return self.end_at_prompt();
+        }
         loop {
-            self.say("\n> ");
+            if !self.say("\n> ".to_owned()) {
+                return self.end_at_prompt();
+            }
             let line = match self.inbox.typed() {
                 Typed::Line(line) => line,
-                Typed::End | Typed::Interrupted => {
-                    self.say("\n");
+                Typed::End => {
+                    self.say("\n".to_owned());
                     return EXIT_OK;
                 }
+                Typed::Interrupted => return self.end_at_prompt(),
             };
             match line.trim() {
                 "" => {}
                 "/exit" | "/quit" => return EXIT_OK,
-                "/session" => match self.player.session_id() {
-                    id if id.is_empty() => self.say("(none yet)\n"),
-                    id => self.say(&format!("{id}\n")),
-                },
+                "/session" => {
+                    let id = match self.player.session_id() {
+                        id if id.is_empty() => "(none yet)".to_owned(),
+                        id => id,
+                    };
+                    if !self.say(id + "\n") {
+                        return self.end_at_prompt();
+                    }
+                }
                 prompt => {
                     self.turn(prompt);
                     if self.unsafe_ {
                         // Another turn could clash with what is still running.
                         return EXIT_TURN_FAILED;
                     }
+                    if let Some(signal) = self.inbox.ended_by() {
+                        return interrupt::exit_code(signal);
+                    }
                 }
             }
         }
     }
 
-    /// Runs one turn. Ctrl+C cancels it and kills the backend. If it can't be confirmed that
+    /// Runs one turn. Ctrl+C and the signals that end the program cancel it and kill the backend. If it can't be confirmed that
     /// everything stopped, `unsafe_` is set.
     fn turn(&mut self, prompt: &str) -> Ended {
         let ctx = Context::new();
@@ -382,7 +410,7 @@ impl Session {
             let _ = writeln!(err_out, "[FAILED] {warning}");
             drop(written);
         });
-        let _ = done.recv_timeout(WARNING_LIMIT);
+        let _ = done.recv_timeout(inbox::BLOCKED_LIMIT);
     }
 }
 

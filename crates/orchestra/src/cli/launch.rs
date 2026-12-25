@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::Io;
 use super::args::Parsed;
-use super::commands::stop_on_interrupt;
+use super::commands::stop_on_end;
 use crate::app::Web;
 use crate::app::launcher::{self, LaunchConfig, LaunchError};
 use crate::gojson::Value;
@@ -43,13 +43,13 @@ fn dependencies(p: &Parsed, web: Option<Web>) -> LaunchConfig {
 }
 
 pub(super) fn cmd_serve(p: &Parsed, io: &mut Io<'_>) -> i32 {
-    stop_on_interrupt(io);
+    stop_on_end(io);
     let served = launcher::serve(dependencies(p, None), &io.stop, io.out);
     exit(served, io)
 }
 
 pub(super) fn cmd_ui(p: &Parsed, io: &mut Io<'_>) -> i32 {
-    stop_on_interrupt(io);
+    stop_on_end(io);
     let served = launcher::run_ui(dependencies(p, Some(Web::embedded())), &io.stop, io.out);
     exit(served, io)
 }

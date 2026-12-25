@@ -30,7 +30,7 @@ use super::errors::ApiError;
 use super::gh::run_gh;
 use super::hub::{Hub, SharedStore, Snapshots};
 use super::{CallbackError, Log};
-use crate::core::bus::LockManager;
+use crate::core::bus::{LockManager, StopSignal};
 use crate::gojson::Value;
 use crate::players::{self, Context, Image, Map, NOTICE, Player};
 use crate::store::{Attachment, Session, Store, StoreError, resolve_strict};
@@ -158,6 +158,8 @@ pub(crate) struct Manager {
     verify_timeout: Duration,
     /// Runs Verify's command (tests replace it).
     run_verify: VerifyRunner,
+    /// Given by [`Manager::close`]: stops running verifications.
+    closing: StopSignal,
     /// Runs the GitHub CLI (tests replace it).
     pr_command: PrCommand,
 }
@@ -253,6 +255,7 @@ impl Manager {
             jobs: Arc::default(),
             verify_timeout: DEFAULT_VERIFY_TIME,
             run_verify: verify::default_runner(),
+            closing: StopSignal::new(),
             pr_command: Arc::new(run_gh),
         }
     }
@@ -757,6 +760,7 @@ impl Manager {
             let _start = lock(&self.start_mu);
             let mut state = self.state();
             state.closed = true;
+            self.closing.stop();
             for run in state.runs.values() {
                 run.cancel(); // run coordinators cancel their own turns
             }

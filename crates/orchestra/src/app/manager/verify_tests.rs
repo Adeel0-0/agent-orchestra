@@ -411,3 +411,26 @@ fn waiting_for_jobs_is_bounded() {
     drop(running);
     assert!(jobs.wait(Duration::ZERO));
 }
+
+/// Go: `TestCloseStopsVerify`.
+#[test]
+fn close_stops_verify() {
+    let running = Arc::new(Gate::default());
+    let started = Arc::clone(&running);
+    let runner: VerifyRunner = Arc::new(move |_, _, opts| {
+        started.set();
+        assert!(opts.stop.wait(Duration::from_secs(20)), "not stopped");
+        RunResult {
+            exit_code: -1,
+            ..RunResult::default()
+        }
+    });
+    let Some((f, session)) = fixture("close_stops_verify", Some(runner)) else {
+        return;
+    };
+    f.manager.verify(&session.id).unwrap();
+    running.wait_long();
+    f.manager.close();
+    f.wait_jobs();
+    assert!(!f.blocked(&session.id));
+}

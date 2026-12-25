@@ -171,6 +171,7 @@ impl VerifyJob {
                 "1".to_owned(),
             )]),
             timeout,
+            stop: m.closing.clone(),
             ..Options::default()
         };
         // A panic (Go would crash) can't tell whether the command stopped, so it

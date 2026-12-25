@@ -1499,3 +1499,14 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Security review:** 1 high, 2 medium, 3 low. Fixed: a stopped daemon first finished the whole pipeline, with its commit and push (new with the first version of this change); Verify went on after `serve` ended; a conversation with a blocked output ignored the signals at its prompt; a wrong exit code here; two weak tests. A second look at these fixes: nothing high; fixed: a race between starting a command and stopping it (older, but easier to hit now), two more writes in `chat`. Left: a few points; the owner has the details outside this public repository.
 - **Not covered:** SIGKILL or a crash of `orchestra` (nothing can be caught); `run`. The owner has the details outside this public repository.
 - **Next:** the same in Rust; then the switch.
+
+## 2026-12-25 Claude: #74 in Rust
+
+- **Status / writer:** done and reviewed; the owner asked for the reviews and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `0b0be00` (#74 merged, all 19 checks green). **Go reference is now `0b0be00`:** Rust has every security and data-loss fix up to it.
+- **Port:** `interrupt::on_end` (SIGTERM, SIGHUP and SIGQUIT besides Ctrl+C; `nohup` is seen in `/proc/self/status`), `runner::Options::stop`, the daemon's `stop`, the app's `closing`, and `chat` with the exit codes 128 plus the signal's number. No new crate or feature, no unsafe code.
+- **Found on the way:** after Ctrl+C at an approval question, Rust sent the "no" a moment before it cancelled the turn, so the agent could show one more line. It now cancels first, as Go does.
+- **Checks:** Go's new tests; four new comparison tests, 80 in all, that end both real programs with each signal while an agent or Verify hangs. On the old Rust program they fail. Nine deliberately broken Rust builds are caught.
+- **Differences:** one new PORTING row, waiting for the owner: `nohup` on macOS.
+- **Reviews:** `security-reviewer`: nothing above low; Rust/parity: 1 medium and a few low. Fixed: SIGTERM and SIGQUIT stayed ignored if they were ignored at the start (Go catches them); a stop just before the time limit was called a timeout; one more write at the prompt that could block; comments and one missing test case. Left, as in Go: a few low points; the owner has the details outside this public repository.
+- **Not tested:** a real agent, a Mac, a real Windows console.
+- **Next:** the switch (browser tests against Rust, release packages, the program's name).
