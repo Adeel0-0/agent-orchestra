@@ -508,6 +508,8 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestKillGroupNeedsAGoneGroupNotJustASentSignal` |  | not run (!windows) | `proctree::unix::kill_group_needs_a_gone_group_not_just_a_sent_signal` |
 | `TestKillGroupRefusesUnsafeGroups` |  | not run (!windows) | `proctree::unix::kill_group_refuses_unsafe_groups` |
 | `TestKillJobCountsAndStopsALiveProcess` |  | pass (windows only) | `proctree::windows::kill_job_counts_and_stops_a_live_process` |
+| `TestTheCountOfProcessesIsRightAtEveryStackDepth` |  | pass | not needed: Rust hands Windows real pointers, which the compiler keeps valid during the call, never an address as a number |
+| `TestANewJobEndsItsProcessesAtEveryStackDepth` |  | pass | not needed: Rust hands Windows real pointers, which the compiler keeps valid during the call, never an address as a number |
 | `TestKillJobNeedsAUsableJob` |  | pass (windows only) | not needed: a Rust `Job` always owns an open handle (PORTING.md) |
 | `TestKillJobNeedsAnEmptyJobNotJustASuccessfulKill` |  | pass (windows only) | `proctree::windows::kill_job_needs_an_empty_job_not_just_a_successful_kill` |
 | `TestOnlyZombiesTellsDeadFromRunning` |  | not run (linux) | `proctree::linux::only_zombies_tells_dead_from_running` |

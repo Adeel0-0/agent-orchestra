@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -142,6 +143,26 @@ func TestTheCountOfProcessesIsRightAtEveryStackDepth(t *testing.T) {
 	atEveryDepth(t, func() error {
 		if n, err := activeProcesses(job); err != nil || n != 1 {
 			return fmt.Errorf("active = %d, %v; want 1", n, err)
+		}
+		return nil
+	})
+}
+
+// Without this limit, agents would outlive an `orchestra` that is killed.
+func TestANewJobEndsItsProcessesAtEveryStackDepth(t *testing.T) {
+	atEveryDepth(t, func() error {
+		job, err := NewJob()
+		if err != nil {
+			return err
+		}
+		defer windows.CloseHandle(job)
+		var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+		err = inPlace(&info, func(address uintptr) error {
+			return windows.QueryInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+				address, uint32(unsafe.Sizeof(info)), nil)
+		})
+		if flags := info.BasicLimitInformation.LimitFlags; err != nil || flags != windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE {
+			return fmt.Errorf("limits %#x, %v", flags, err)
 		}
 		return nil
 	})
