@@ -1,0 +1,29 @@
+name: Probe (temporary)
+on:
+  push:
+    branches: [claude/migration-efficiency-speed-4e3a5d-bymnz8]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [go, rust-one-try, rust-fixed]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      ORCHESTRA_PROBE: 1
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.part == 'go'
+        run: go test -count=2 -v -run ZZProbe ./internal/gitsync
+      - if: matrix.part == 'rust-one-try'
+        run: |
+          sed -i 's/^const SHARING_RETRIES: .*/const SHARING_RETRIES: usize = 1;/' crates/orchestra/src/core/bus.rs
+          git diff --stat
+      - if: matrix.part != 'go'
+        run: cargo test --locked -p orchestra --lib zz_probe -- --nocapture

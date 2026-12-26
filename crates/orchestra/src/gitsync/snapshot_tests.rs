@@ -223,3 +223,64 @@ fn snapshot_waits_for_an_index_that_is_briefly_in_use() {
     release.join().unwrap();
     assert_eq!(fs::read(&to).unwrap(), fs::read(&index).unwrap());
 }
+
+/// Temporary: does reading the index fail while another git refreshes it?
+#[test]
+fn zz_probe() {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant, SystemTime};
+    if std::env::var_os("ORCHESTRA_PROBE").is_none() {
+        return;
+    }
+    let repo = new_test_repo();
+    write(&repo, "a.txt", "a");
+    git(&repo.0, &["add", "."]);
+    git(&repo.0, &["commit", "-q", "-m", "init"]);
+    let stop = Arc::new(AtomicBool::new(false));
+    let workers: Vec<_> = (0..2)
+        .map(|_| {
+            let (stop, dir) = (Arc::clone(&stop), repo.0.clone());
+            std::thread::spawn(move || {
+                let mut n = 0;
+                while !stop.load(Ordering::Relaxed) {
+                    n += 1;
+                    if let Ok(file) = fs::File::options().write(true).open(dir.join("a.txt")) {
+                        let _ = file.set_modified(SystemTime::now() + Duration::from_secs(n));
+                    }
+                    let _ = std::process::Command::new("git")
+                        .arg("-C")
+                        .arg(&dir)
+                        .args(["status", "--porcelain=v1"])
+                        .output();
+                }
+            })
+        })
+        .collect();
+    let index = repo.0.join(".git").join("index");
+    let to = repo.0.join(".git").join("copy");
+    let (mut copies, mut failed) = (0, BTreeMap::<String, u32>::new());
+    let end = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < end {
+        copies += 1;
+        if let Err(err) = copy_with_time(index.to_str().unwrap(), to.to_str().unwrap()) {
+            *failed.entry(err.to_string()).or_default() += 1;
+        }
+    }
+    let (mut snaps, mut bad) = (0, BTreeMap::<String, u32>::new());
+    let mut engine = Engine::new(repo.text());
+    let end = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < end {
+        snaps += 1;
+        if engine.snapshot().is_none() {
+            *bad.entry(engine.last_error.clone()).or_default() += 1;
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    println!("PROBE rust copies {copies}, failed {failed:?}");
+    println!("PROBE rust snapshots {snaps}, failed {bad:?}");
+}
