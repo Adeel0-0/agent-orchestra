@@ -9,7 +9,6 @@ use std::io::{self, Write as _};
 use orchestra_platform::gopath::{self, Style};
 
 use super::Engine;
-use crate::core::bus::retry_sharing;
 use crate::core::config::{PathError, is_not_exist};
 
 /// The tree without files, which git knows by this name in every repository.
@@ -289,23 +288,16 @@ fn write_private(path: &str, data: &[u8]) -> Result<fs::File, PathError> {
 /// Copies a file for this user only and keeps its modification time (Go: `copyWithTime`):
 /// git compares the index's with the files' to notice an edit made right after staging. The
 /// time is read first, so an index replaced meanwhile looks older, which only makes git look
-/// closer. A file that doesn't exist is not copied. Windows briefly refuses the index while
-/// another git replaces it, such as the daemon's `git status`, so reading it is tried again
-/// (Go gives up; see `docs/rust/PORTING.md`).
+/// closer. A file that doesn't exist is not copied.
 fn copy_with_time(from: &str, to: &str) -> Result<(), PathError> {
     let time = match fs::metadata(from).and_then(|info| info.modified()) {
         Err(err) if is_not_exist(&err) => return Ok(()),
         time => time.map_err(|err| PathError::new("stat", from, err))?,
     };
-    let mut data = Vec::new();
-    let read = retry_sharing(|| {
-        data = fs::read(from)?;
-        Ok(())
-    });
-    match read {
+    let data = match fs::read(from) {
         Err(err) if is_not_exist(&err) => return Ok(()),
-        read => read.map_err(|err| PathError::new("open", from, err))?,
-    }
+        data => data.map_err(|err| PathError::new("open", from, err))?,
+    };
     write_private(to, &data)?
         .set_modified(time)
         .map_err(|err| PathError::new("chtimes", to, err))

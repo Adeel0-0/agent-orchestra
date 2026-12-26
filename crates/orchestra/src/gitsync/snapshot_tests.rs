@@ -197,90 +197,33 @@ fn snapshot_sees_an_edit_made_right_after_staging() {
     assert_eq!(held, "new");
 }
 
-/// No Go test: Go gives up here. While a git command replaces the index, Windows refuses to
-/// open it for a moment. The handoff would then be skipped.
+/// No Go test: Go fails here now and then, and the handoff is skipped. While git replaces the
+/// index, it holds the file with the right to delete it. Windows then refuses everyone who
+/// doesn't share that right, as Go's `os.ReadFile` doesn't.
 #[cfg(windows)]
 #[test]
-fn snapshot_waits_for_an_index_that_is_briefly_in_use() {
+fn snapshot_reads_an_index_that_git_is_replacing() {
     use std::os::windows::fs::OpenOptionsExt as _;
+    const DELETE: u32 = 0x0001_0000;
+    const SHARE_READ_WRITE: u32 = 1 | 2;
+    const SHARE_ALL: u32 = SHARE_READ_WRITE | 4;
 
     let repo = new_test_repo();
     write(&repo, "a.txt", "text");
     git(&repo.0, &["add", "."]);
     let index = repo.0.join(".git").join("index");
-    let (from, to) = (index.to_str().unwrap(), repo.0.join("copy"));
-    let held = fs::File::options()
-        .read(true)
-        .share_mode(0)
+    let _replacing = fs::File::options()
+        .access_mode(DELETE)
+        .share_mode(SHARE_ALL)
         .open(&index)
         .unwrap();
-    assert!(fs::read(&index).is_err(), "the index isn't in use");
-    let release = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(75));
-        drop(held);
-    });
-    copy_with_time(from, to.to_str().unwrap()).unwrap();
-    release.join().unwrap();
-    assert_eq!(fs::read(&to).unwrap(), fs::read(&index).unwrap());
-}
+    let like_go = fs::File::options()
+        .read(true)
+        .share_mode(SHARE_READ_WRITE)
+        .open(&index);
+    assert_eq!(like_go.unwrap_err().raw_os_error(), Some(32));
 
-/// Temporary: does reading the index fail while another git refreshes it?
-#[test]
-fn zz_probe() {
-    use std::collections::BTreeMap;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::{Duration, Instant, SystemTime};
-    if std::env::var_os("ORCHESTRA_PROBE").is_none() {
-        return;
-    }
-    let repo = new_test_repo();
-    write(&repo, "a.txt", "a");
-    git(&repo.0, &["add", "."]);
-    git(&repo.0, &["commit", "-q", "-m", "init"]);
-    let stop = Arc::new(AtomicBool::new(false));
-    let workers: Vec<_> = (0..2)
-        .map(|_| {
-            let (stop, dir) = (Arc::clone(&stop), repo.0.clone());
-            std::thread::spawn(move || {
-                let mut n = 0;
-                while !stop.load(Ordering::Relaxed) {
-                    n += 1;
-                    if let Ok(file) = fs::File::options().write(true).open(dir.join("a.txt")) {
-                        let _ = file.set_modified(SystemTime::now() + Duration::from_secs(n));
-                    }
-                    let _ = std::process::Command::new("git")
-                        .arg("-C")
-                        .arg(&dir)
-                        .args(["status", "--porcelain=v1"])
-                        .output();
-                }
-            })
-        })
-        .collect();
-    let index = repo.0.join(".git").join("index");
-    let to = repo.0.join(".git").join("copy");
-    let (mut copies, mut failed) = (0, BTreeMap::<String, u32>::new());
-    let end = Instant::now() + Duration::from_secs(60);
-    while Instant::now() < end {
-        copies += 1;
-        if let Err(err) = copy_with_time(index.to_str().unwrap(), to.to_str().unwrap()) {
-            *failed.entry(err.to_string()).or_default() += 1;
-        }
-    }
-    let (mut snaps, mut bad) = (0, BTreeMap::<String, u32>::new());
-    let mut engine = Engine::new(repo.text());
-    let end = Instant::now() + Duration::from_secs(60);
-    while Instant::now() < end {
-        snaps += 1;
-        if engine.snapshot().is_none() {
-            *bad.entry(engine.last_error.clone()).or_default() += 1;
-        }
-    }
-    stop.store(true, Ordering::Relaxed);
-    for worker in workers {
-        worker.join().unwrap();
-    }
-    println!("PROBE rust copies {copies}, failed {failed:?}");
-    println!("PROBE rust snapshots {snaps}, failed {bad:?}");
+    let copy = repo.0.join("copy");
+    copy_with_time(index.to_str().unwrap(), copy.to_str().unwrap()).unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), fs::read(&index).unwrap());
 }

@@ -1552,12 +1552,11 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Checks:** the trial run of every Linux and macOS package now closes the "terminal" twice: a normal server must end, one started as by `nohup` must go on. It refuses a program that does either wrong. On a pull request that runs on a real Intel Mac; the Apple-chip package is tried when the workflow is started by hand.
 - **Next:** the owner's trial with a real agent, then the switch. The owner accepted the ten older rows in PORTING that were still open (2026-12-26), so none is waiting any more.
 
-## 2026-12-26 Claude: a handoff skipped while git replaces its index (Windows)
+## 2026-12-26 Claude: Go skips a handoff while git replaces its index (Windows)
 
-- **Status / writer:** done, not reviewed yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `b87624b` (#80 merged, all 27 checks green). Go reference unchanged: `5fec5df`.
+- **Status / writer:** done and reviewed (`security-reviewer`: nothing above low); the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `b87624b` (#80 merged, all 27 checks green). Go reference unchanged: `5fec5df`.
 - **Why:** Go's `TestHandoffIsNotPublishedToAnAddressChangedWhileTheDaemonRuns` failed once on Windows (#80) without saying what the daemon did.
-- **Found:** `release` and the daemon read git's index with one try. While another git (the daemon's own `git status`) replaces it, Windows refuses, and the handoff is skipped. No work is lost, but it isn't published. Measured on GitHub's Windows machines: 1 of 258 snapshots under load.
-- **Change:** Rust tries again, like for the other shared files (ordinary bug, so Rust only; row in PORTING). Go keeps the bug, so that Go test can still fail now and then; its helpers now print the reason and the daemon's events.
+- **Found:** `release` and the daemon read git's index with one try. While another git (the daemon's own `git status`) replaces it, Windows now and then refuses Go, and the handoff is skipped. No work is lost, but it isn't published. **Rust isn't affected:** 0 of 481700 reads refused, against 161 of 143961 in Go.
+- **Change:** no program change. A Rust test keeps it that way, a row in PORTING explains it, and Go's test helpers print the reason and the daemon's events when a handoff test fails. A retry in Rust was tried and taken out again: it wasn't needed.
 - **Not proven:** that this caused the failure in #80. That test and the ones like it passed every one of about 1300 cases on Windows afterwards. If it fails again, read what it prints.
-- **Checks:** the new Rust test on Windows passes with the fix and fails with a single try (temporary workflow, removed again).
-- **Next:** review and pull request when the owner asks; the owner's trial with a real agent, then the switch.
+- **Next:** the owner's trial with a real agent, then the switch.
