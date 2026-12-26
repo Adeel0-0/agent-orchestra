@@ -341,6 +341,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestReadRouteTellsAMissingRemoteFromAFailure` |  | pass | `gitsync::route::tests::read_route_tells_a_missing_remote_from_a_failure` |
 | `TestReadRouteSeesWhatSteersAPush` |  | pass | `gitsync::route::tests::read_route_sees_what_steers_a_push` |
 | `TestSnapshotSeesAnEditMadeRightAfterStaging` |  | pass | `gitsync::snapshot::tests::snapshot_sees_an_edit_made_right_after_staging` |
+| `TestCopyWaitsForAnIndexThatGitIsReplacing` |  | pass | `gitsync::snapshot::tests::snapshot_reads_an_index_that_git_is_replacing` (Windows only; Rust needs one try) |
 | `TestAFetchGoesWhereTheRouteLed` |  | pass | `gitsync::pin::tests::a_fetch_goes_where_the_route_led` (the 5 cases in one loop) |
 | `TestAPinKeepsSettingsFromTheEnvironment` |  | pass | `gitsync::pin::tests::a_pin_keeps_settings_from_the_environment` (in a child process) |
 | `TestAFetchByNameWithoutAPin` |  | pass | `gitsync::pin::tests::a_fetch_by_name_without_a_pin` |

@@ -197,7 +197,7 @@ fn snapshot_sees_an_edit_made_right_after_staging() {
     assert_eq!(held, "new");
 }
 
-/// No Go test: Go fails here now and then, and the handoff is skipped. While git replaces the
+/// Go: `TestCopyWaitsForAnIndexThatGitIsReplacing`, where Go has to try again. While git replaces the
 /// index, it holds the file with the right to delete it. Windows then refuses everyone who
 /// doesn't share that right, as Go's `os.ReadFile` doesn't.
 #[cfg(windows)]

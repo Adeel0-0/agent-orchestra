@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Adeel0-0/agent-orchestra/internal/bus"
 	"github.com/Adeel0-0/agent-orchestra/internal/runner"
 )
 
@@ -207,12 +208,18 @@ func (e *Engine) Snapshot() (snap Snapshot, ok bool) {
 // copyWithTime copies a file for this user only and keeps its modification time: git
 // compares the index's with the files' to notice an edit made right after staging. The time
 // is read first, so an index replaced meanwhile looks older, which only makes git look closer.
+// Windows can briefly refuse the index while another git replaces it, such as the daemon's own
+// `git status`, so reading it is tried again.
 func copyWithTime(from, to string) error {
 	info, err := os.Stat(from)
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(from)
+	var data []byte
+	err = bus.RetrySharing(func() (err error) {
+		data, err = os.ReadFile(from)
+		return err
+	})
 	if err != nil {
 		return err
 	}
