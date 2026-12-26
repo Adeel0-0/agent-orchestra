@@ -1563,6 +1563,16 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Open, separate:** Go's `internal/runner` tests crashed again with 0xc0000005 on Windows (#81, first run), with #78's fix in place. Go's own runtime memory was damaged. #78's explanation was incomplete, and the cause isn't known.
 - **Next:** the owner's trial with a real agent, then the switch.
 
+## 2026-12-26 Claude: Go waits for the end of a turn before a commit or message
+
+- **Status / writer:** done and reviewed (`security-reviewer`: nothing above low, two low points fixed); the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `4b05851` (#81 merged, all 20 checks green). **Go reference: `4b05851`** (#81's handoff fix; Rust never had that bug). This change becomes the reference once merged. `main` with #82 (`a8db84a`) is merged in; it changes no Go program code, only the page that both programs embed.
+- **Owner decision (2026-12-26):** fix this in Go too, as a second exception to "ordinary bugs in Rust only": people meet it, and Go's browser tests failed because of it on 23 December, in #80 and in #81.
+- **Change:** as in Rust: once `turn.completed` was announced, review actions, messages and a run's next turn wait up to 5 seconds for the turn to be over. A running turn is refused at once.
+- **From the review, fixed in both programs:** a run could take the end and answer of a turn sent by hand for its own, if that turn ended just as the run's turn started; and a run cancelled while it waited still started an agent. A run now ignores events up to its own message, and looks at its cancellation after waiting.
+- **Kept, in both programs:** switching the model right after a turn starts a second session in the same folder, which can be refused while the first still ends.
+- **Checks:** the new Go tests fail without the wait and pass with it, also with the race detector. With 1.5 s of extra time after the two turns where the browser tests failed, all six pass. All 80 comparison tests on Linux. In `internal/app` only the known container failure.
+- **Next:** the 0xc0000005 crash in Go's `internal/runner` tests (cause unknown), if the owner wants; the owner's trial with a real agent; the switch.
+
 ## 2026-12-27 Claude: UI and desktop feature list (research only)
 
 - **Status / writer:** list written, nothing built; writer released. Branch `claude/desktop-app-ui-ux-48c487` on `origin/main` `b87624b`, uncommitted. Changed files: `docs/UI-FEATURES.md` (new), this file.

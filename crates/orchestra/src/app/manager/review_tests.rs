@@ -593,7 +593,7 @@ fn nested_repositories_are_found_in_the_raw_diff() {
 
 /// Starts a turn that changes a file, and returns once its end was announced. The agent is
 /// then still cleaning up, until the channel gets a message.
-fn announced_turn(f: &Review) -> (Session, mpsc::Sender<()>) {
+pub(in crate::app::manager) fn announced_turn(f: &Review) -> (Session, mpsc::Sender<()>) {
     let session = f.isolated();
     let file = worktree(&session).join("greeting.txt");
     f.on_send(&session.id, move || write_file(&file, "changed\n"));
@@ -608,7 +608,7 @@ fn announced_turn(f: &Review) -> (Session, mpsc::Sender<()>) {
     (session, cleaned)
 }
 
-/// No Go test: Go refuses this (`PORTING.md`). The page lets the user commit as soon as it is
+/// Go: `TestACommitRightAfterTheEndOfATurnWaitsForIt`. The page lets the user commit as soon as it is
 /// told that the turn ended, which is a moment before the server is done with it.
 #[test]
 fn a_commit_right_after_the_end_of_a_turn_waits_for_it() {
@@ -626,7 +626,7 @@ fn a_commit_right_after_the_end_of_a_turn_waits_for_it() {
     assert_eq!(subject, "right away");
 }
 
-/// No Go test: an agent that takes too long to stop is reported as before.
+/// Go: `TestACommitDoesNotWaitForEver`. An agent that takes too long to stop is reported as before.
 #[test]
 fn a_commit_does_not_wait_for_ever() {
     let short = |m: &mut Manager| m.settle_limit = Duration::from_millis(20);

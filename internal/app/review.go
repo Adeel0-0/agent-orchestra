@@ -87,6 +87,7 @@ type folderHold struct {
 }
 
 func (m *Manager) holdFolders(sid string, leaseSeconds int, folders ...string) (*folderHold, error) {
+	m.settle(sid)
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
 	m.mu.Lock()

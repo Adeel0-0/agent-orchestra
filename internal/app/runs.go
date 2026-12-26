@@ -339,6 +339,10 @@ type turnResult struct {
 // to answer them in the session. Cancelling ctx cancels the turn.
 func (m *Manager) runTurn(ctx context.Context, sid, prompt string, deny bool) (turnResult, error) {
 	var res turnResult
+	m.settle(sid) // a message sent by hand may just be ending
+	if ctx.Err() != nil {
+		return res, ctx.Err()
+	}
 	after, err := m.store.LastSeq(sid)
 	if err != nil {
 		return res, err
@@ -348,7 +352,8 @@ func (m *Manager) runTurn(ctx context.Context, sid, prompt string, deny bool) (t
 		return res, err
 	}
 	defer func() { sub.Close() }()
-	if err := m.Start(sid, prompt); err != nil {
+	sent, err := m.startTurn(sid, prompt, nil)
+	if err != nil {
 		return res, fmt.Errorf("could not start the next turn in session %s (was it used or closed by hand?): %w", sid, err)
 	}
 	m.mu.Lock()
@@ -384,6 +389,9 @@ func (m *Manager) runTurn(ctx context.Context, sid, prompt string, deny bool) (t
 			return res, err
 		}
 		after = rec.Seq
+		if rec.Seq <= sent {
+			continue // of a turn before this one, which ended after LastSeq was read
+		}
 		f := rec.Fields()
 		switch f["type"] {
 		case players.TextDelta:
