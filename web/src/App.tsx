@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -43,6 +44,18 @@ import { RunForm, RunView, runDot, runLabel } from "./Runs";
 import { COMMANDS, parseCommand, type Command } from "./commands";
 import { isFresh, notificationFor } from "./notify";
 import { imageProblem, readBase64, type PendingImage } from "./images";
+import { atEdge, recall, shortcut } from "./composer";
+import { ModelPicker } from "./ModelPicker";
+import { QueueList } from "./QueueList";
+import {
+  enqueue,
+  lastTurnFailed,
+  nextQueued,
+  sendWhenFree,
+  takeQueued,
+  type QueuedMessage,
+  type Queues,
+} from "./queue";
 import type { ReviewQuestion, SearchHit } from "./types";
 
 const NOTIFY_KEY = "orchestra-notify";
@@ -127,6 +140,9 @@ function Dialog({
   );
 }
 
+const dropImages = (images: PendingImage[]) =>
+  images.forEach((image) => URL.revokeObjectURL(image.url));
+
 export function App({ api }: { api: Api }) {
   const [projects, setProjects] = useState<Project[]>([]),
     [projectId, setProjectId] = useState<string | null>(null),
@@ -148,7 +164,7 @@ export function App({ api }: { api: Api }) {
     [starting, setStarting] = useState(false),
     [submitting, setSubmitting] = useState(false);
   const [dialog, setDialog] = useState<
-      "folder" | "session" | "settings" | "projects" | "run" | null
+      "folder" | "session" | "settings" | "projects" | "run" | "recover" | null
     >(null),
     [folder, setFolder] = useState(""),
     [sessionAgent, setSessionAgent] = useState("codex"),
@@ -177,8 +193,11 @@ export function App({ api }: { api: Api }) {
     viewScope.current = { key: viewKey, request: 0 };
   const project = projects.find((item) => item.id === projectId),
     session = sessions.find((item) => item.id === sessionId);
-  const allModels =
-    health.find((item) => item.id === "openrouter")?.models ?? [];
+  const modelsOf = (id: string) =>
+    health.find((item) => item.id === id)?.models ?? [];
+  const allModels = modelsOf("openrouter");
+  // Before a project is open there is nothing to compare.
+  const diffOpen = showDiff && Boolean(project);
 
   useEffect(() => {
     const narrow = matchMedia("(max-width: 1149px)");
@@ -302,16 +321,26 @@ export function App({ api }: { api: Api }) {
   }
   function clearImages() {
     setPendingImages((list) => {
-      list.forEach((img) => URL.revokeObjectURL(img.url));
+      dropImages(list);
       return [];
     });
   }
+  const [queues, setQueues] = useState<Queues>({}),
+    [heldSessions, setHeldSessions] = useState<ReadonlySet<string>>(new Set()),
+    [sendingQueued, setSendingQueued] = useState(false),
+    [recalled, setRecalled] = useState<number | null>(null);
+  const queueId = useRef(0),
+    sendingNow = useRef(false),
+    heldNow = useRef<ReadonlySet<string>>(new Set());
   const [hint, setHint] = useState(""),
     [notify, setNotify] = useState(storedNotify),
     [searchText, setSearchText] = useState(""),
     [searchHits, setSearchHits] = useState<SearchHit[] | null>(null),
     [searchPartial, setSearchPartial] = useState(false);
-  useEffect(() => setHint(""), [sessionId]);
+  useEffect(() => {
+    setHint("");
+    setRecalled(null);
+  }, [sessionId]);
   // Pasted images belong to the conversation they were pasted into: picking another
   // session or project drops them. A session created by sending keeps them.
   useEffect(() => clearImages(), [projectId]);
@@ -648,7 +677,8 @@ export function App({ api }: { api: Api }) {
         else setError("Open a session first.");
         break;
       case "model":
-        if (command.arg) {
+        if (busy) setHint("Wait for this turn before you change the model.");
+        else if (command.arg) {
           setModel(command.arg);
           setHint(
             `Model set to ${command.arg}; your next message starts a new session with it.`,
@@ -675,7 +705,18 @@ export function App({ api }: { api: Api }) {
       runCommand(command);
       return;
     }
-    if (!prompt.trim() || busy || submitting) return;
+    if (!prompt.trim() || submitting) return;
+    const text = prompt,
+      images = pendingImages;
+    if (busy) {
+      if (!sessionId) return;
+      setQueues((all) =>
+        enqueue(all, sessionId, { id: ++queueId.current, text, images }),
+      );
+      setPendingImages([]);
+      writePrompt("");
+      return;
+    }
     setError("");
     setHint("");
     setSubmitting(true);
@@ -692,26 +733,28 @@ export function App({ api }: { api: Api }) {
           Boolean(active?.worktree),
         );
       if (projectScope.current !== scope) return;
-      submittedSeq.current =
-        active.id === sessionId ? (events.at(-1)?.seq ?? 0) : 0;
-      setStarting(true);
-      await api.request(`/api/sessions/${active.id}/messages`, "POST", {
-        prompt,
-        ...(pendingImages.length
-          ? {
-              images: pendingImages.map(({ media_type, data }) => ({
-                media_type,
-                data,
-              })),
-            }
-          : {}),
-      });
-      clearImages();
-      if (
-        viewScope.current.key === JSON.stringify([active.project_id, active.id])
-      )
-        setPrompt("");
-      await refreshSessions();
+      // The box is free for the next message at once. What was added since stays.
+      setPrompt((now) => (now === text ? "" : now));
+      setRecalled(null);
+      setPendingImages((now) => now.filter((image) => !images.includes(image)));
+      hold(active.id, false);
+      const view = JSON.stringify([active.project_id, active.id]);
+      try {
+        await send(active.id, text, images);
+      } catch (e) {
+        if (viewScope.current.key === view) {
+          setPrompt((now) => (now ? `${text}\n\n${now}` : text));
+          setPendingImages((now) => [...images, ...now]);
+        } else {
+          // Another session is open: the message waits in its own.
+          const sid = active.id;
+          hold(sid, true);
+          setQueues((all) =>
+            enqueue(all, sid, { id: ++queueId.current, text, images }),
+          );
+        }
+        throw e;
+      }
       composer.current?.focus();
     } catch (e) {
       setError(message(e));
@@ -720,8 +763,88 @@ export function App({ api }: { api: Api }) {
       setSubmitting(false);
     }
   }
+  function writePrompt(text: string) {
+    setPrompt(text);
+    setRecalled(null);
+  }
+  /** Starts a turn. The images are let go only when the server has them. */
+  async function send(sid: string, text: string, images: PendingImage[]) {
+    submittedSeq.current = sid === sessionId ? (events.at(-1)?.seq ?? 0) : 0;
+    setStarting(true);
+    await api.request(`/api/sessions/${sid}/messages`, "POST", {
+      prompt: text,
+      ...(images.length
+        ? {
+            images: images.map(({ media_type, data }) => ({
+              media_type,
+              data,
+            })),
+          }
+        : {}),
+    });
+    dropImages(images);
+    await refreshSessions();
+  }
+  /** Keeps a session's queue until the user sends it, or lets it go on. */
+  function hold(sid: string, on: boolean) {
+    const next = new Set(heldNow.current);
+    if (on) next.add(sid);
+    else next.delete(sid);
+    heldNow.current = next;
+    setHeldSessions(next);
+  }
+  /** Sends a waiting message. When that fails, the queue waits for the user. */
+  async function sendQueued(sid: string, next: QueuedMessage) {
+    if (sendingNow.current) return;
+    sendingNow.current = true;
+    setSendingQueued(true);
+    hold(sid, false);
+    const stopped = () => heldNow.current.has(sid);
+    try {
+      const sent = await sendWhenFree(
+        () => send(sid, next.text, next.images),
+        stopped,
+      );
+      if (sent) {
+        setQueues((all) => takeQueued(all, sid, next.id));
+        // Stop was pressed while the message was on its way.
+        if (stopped()) await api.request(`/api/sessions/${sid}/cancel`, "POST");
+      } else setStarting(false);
+    } catch (e) {
+      hold(sid, true);
+      setStarting(false);
+      setError(message(e));
+    } finally {
+      sendingNow.current = false;
+      setSendingQueued(false);
+    }
+  }
+  const queue = (sessionId && queues[sessionId]) || [],
+    connected = connection === "connected" && events.length > 0,
+    held =
+      Boolean(sessionId && heldSessions.has(sessionId)) ||
+      lastTurnFailed(events);
+  const sending = busy || submitting || sendingQueued;
+  const next = nextQueued(queue, {
+    status: currentStatus,
+    busy: sending,
+    connected,
+    held,
+  });
+  useEffect(() => {
+    if (next && sessionId) void sendQueued(sessionId, next);
+  }, [next, sessionId]);
+  const sentPrompts = useMemo(
+    () =>
+      events
+        .filter((event) => event.type === "message.user")
+        .map((event) => String(event.text ?? "")),
+    [events],
+  );
   async function stop() {
     if (!sessionId) return;
+    // Before the request: the turn may end by itself in the meantime.
+    hold(sessionId, true);
     try {
       await api.request(`/api/sessions/${sessionId}/cancel`, "POST");
       setStarting(false);
@@ -731,13 +854,8 @@ export function App({ api }: { api: Api }) {
     }
   }
   async function recover() {
-    if (
-      !sessionId ||
-      !confirm(
-        "Confirm that you inspected and stopped any leftover agent or command processes. This confirmation does not stop them for you.",
-      )
-    )
-      return;
+    if (!sessionId) return;
+    setDialog(null);
     try {
       await api.request(`/api/sessions/${sessionId}/cancel`, "POST", {
         confirm_stopped: true,
@@ -749,7 +867,8 @@ export function App({ api }: { api: Api }) {
   }
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (dialog) return;
+      // Escape and Enter belong to the input method while it composes text.
+      if (dialog || event.isComposing) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") {
         event.preventDefault();
         newSession();
@@ -770,6 +889,10 @@ export function App({ api }: { api: Api }) {
         event.preventDefault();
         agentSelect.current?.focus();
       }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") {
+        event.preventDefault();
+        void openFolder();
+      }
       if (event.key === "Escape" && busy) {
         event.preventDefault();
         void stop();
@@ -780,7 +903,7 @@ export function App({ api }: { api: Api }) {
   });
   const available = health.filter((item) => item.ready).length;
   return (
-    <div className="workspace" data-nav={showNav} data-diff={showDiff}>
+    <div className="workspace" data-nav={showNav} data-diff={diffOpen}>
       <aside className="sidebar" aria-label="Projects and sessions">
         <div className="brand">
           <span className="brand-mark">
@@ -795,14 +918,14 @@ export function App({ api }: { api: Api }) {
           disabled={modalBusy}
         >
           <FolderOpen size={16} />
-          Open folder<kbd>⌘</kbd>
+          Open folder<kbd aria-hidden="true">{shortcut("O")}</kbd>
         </button>
         <div className="rail-title">
           <h2>Projects</h2>
           <button
             className="icon-button"
             aria-label="Find project"
-            title="Find project (Ctrl+K)"
+            title={`Find project (${shortcut("K")})`}
             onClick={() => setDialog("projects")}
           >
             <Search size={14} />
@@ -932,7 +1055,7 @@ export function App({ api }: { api: Api }) {
             onClick={() => setDialog("settings")}
           >
             <SettingsIcon size={16} />
-            Settings<span>Ctrl ,</span>
+            Settings<span>{shortcut(",")}</span>
           </button>
         </div>
       </aside>
@@ -960,18 +1083,20 @@ export function App({ api }: { api: Api }) {
             <button
               className="icon-button"
               aria-label="New session"
-              title="New session (Ctrl+N)"
+              title={`New session (${shortcut("N")})`}
               onClick={newSession}
             >
               <Plus size={18} />
             </button>
-            <button
-              className={`icon-button ${showDiff ? "pressed" : ""}`}
-              aria-label="Toggle changes"
-              onClick={() => setShowDiff((value) => !value)}
-            >
-              <PanelRight size={17} />
-            </button>
+            {project && (
+              <button
+                className={`icon-button ${showDiff ? "pressed" : ""}`}
+                aria-label="Toggle changes"
+                onClick={() => setShowDiff((value) => !value)}
+              >
+                <PanelRight size={17} />
+              </button>
+            )}
           </div>
         </header>
         {error && (
@@ -992,58 +1117,62 @@ export function App({ api }: { api: Api }) {
           </div>
         ) : !project ? (
           <section className="welcome">
-            <div className="welcome-symbol">
-              <AudioLines size={36} />
-            </div>
-            <h1>Open a project to start</h1>
-            <p>
-              A place for your code, your agents,
-              <br />
-              and the next thing you want to build.
-            </p>
-            <button
-              className="button primary"
-              onClick={() => void openFolder()}
-              disabled={modalBusy}
-            >
-              <FolderOpen size={17} />
-              Open folder
-            </button>
-            <div className="agent-health">
-              <div className="section-heading">
-                <h2>Your agents</h2>
-                <span>
-                  {healthLoading ? "Checking availability…" : "On this machine"}
-                </span>
+            <div className="welcome-content">
+              <div className="welcome-symbol">
+                <AudioLines size={36} />
               </div>
-              {health.map((item) => (
-                <div className="health-row" key={item.id}>
-                  <span className={`agent-avatar ${item.id}`}>
-                    {agentName(item.id)[0]}
+              <h1>Open a project to start</h1>
+              <p>
+                A place for your code, your agents,
+                <br />
+                and the next thing you want to build.
+              </p>
+              <button
+                className="button primary"
+                onClick={() => void openFolder()}
+                disabled={modalBusy}
+              >
+                <FolderOpen size={17} />
+                Open folder
+              </button>
+              <div className="agent-health">
+                <div className="section-heading">
+                  <h2>Your agents</h2>
+                  <span>
+                    {healthLoading
+                      ? "Checking availability…"
+                      : "On this machine"}
                   </span>
-                  <div>
-                    <strong>{agentName(item.id)}</strong>
-                    <span>
-                      {item.ready
-                        ? "Ready to work"
-                        : item.path
-                          ? "Sign in or configure access"
-                          : "Not set up"}
-                    </span>
-                    {!item.ready && item.fix && <code>{item.fix}</code>}
-                  </div>
-                  {item.ready ? (
-                    <Check size={16} />
-                  ) : (
-                    <ArrowUpRight size={15} />
-                  )}
                 </div>
-              ))}
+                {health.map((item) => (
+                  <div className="health-row" key={item.id}>
+                    <span className={`agent-avatar ${item.id}`}>
+                      {agentName(item.id)[0]}
+                    </span>
+                    <div>
+                      <strong>{agentName(item.id)}</strong>
+                      <span>
+                        {item.ready
+                          ? "Ready to work"
+                          : item.path
+                            ? "Sign in or configure access"
+                            : "Not set up"}
+                      </span>
+                      {!item.ready && item.fix && <code>{item.fix}</code>}
+                    </div>
+                    {item.ready ? (
+                      <Check size={16} />
+                    ) : (
+                      <ArrowUpRight size={15} />
+                    )}
+                  </div>
+                ))}
+              </div>
+              <p className="welcome-footer">
+                <ShieldCheck size={13} />
+                Your projects and conversations stay on your machine.
+              </p>
             </div>
-            <p className="welcome-footer">
-              <ShieldCheck size={13} />
-              Your projects and conversations stay on your machine.
-            </p>
           </section>
         ) : (
           <>
@@ -1057,6 +1186,13 @@ export function App({ api }: { api: Api }) {
             {sessionId ? (
               <Transcript
                 key={sessionId}
+                author={
+                  session
+                    ? [agentName(session.player), session.model]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : "Agent"
+                }
                 events={events}
                 api={api}
                 sid={sessionId}
@@ -1085,12 +1221,29 @@ export function App({ api }: { api: Api }) {
                 <span>
                   Inspect and stop leftover processes before continuing.
                 </span>
-                <button className="button" onClick={() => void recover()}>
+                <button className="button" onClick={() => setDialog("recover")}>
                   Confirm processes stopped
                 </button>
               </div>
             )}
             <div className="composer-area">
+              {queue.length > 0 && (
+                <QueueList
+                  queue={queue}
+                  state={
+                    sending || next
+                      ? "waiting"
+                      : connected
+                        ? "held"
+                        : "disconnected"
+                  }
+                  onRemove={(id) => {
+                    dropImages(queue.find((m) => m.id === id)?.images ?? []);
+                    setQueues((all) => takeQueued(all, sessionId!, id));
+                  }}
+                  onSend={() => void sendQueued(sessionId!, queue[0])}
+                />
+              )}
               <form
                 className="composer"
                 onSubmit={submit}
@@ -1137,13 +1290,28 @@ export function App({ api }: { api: Api }) {
                   aria-label="Message"
                   placeholder={
                     busy
-                      ? "A turn is in progress…"
+                      ? "Write the next message. It waits for this turn…"
                       : `Ask ${agentName(agent)} to work on ${project.name}…`
                   }
                   value={prompt}
-                  disabled={busy}
-                  onChange={(event) => setPrompt(event.target.value)}
+                  onChange={(event) => writePrompt(event.target.value)}
                   onKeyDown={(event) => {
+                    if (
+                      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+                      !(event.shiftKey || event.ctrlKey || event.altKey) &&
+                      !(event.metaKey || event.nativeEvent.isComposing) &&
+                      (!prompt || recalled !== null)
+                    ) {
+                      const step = event.key === "ArrowUp" ? -1 : 1;
+                      const caret = event.currentTarget.selectionStart;
+                      if (!atEdge(prompt, caret, step)) return;
+                      const earlier = recall(sentPrompts, recalled, step);
+                      if (earlier) {
+                        event.preventDefault();
+                        setPrompt(earlier.text);
+                        setRecalled(earlier.index);
+                      }
+                    }
                     if (
                       event.key === "Enter" &&
                       !event.shiftKey &&
@@ -1175,23 +1343,12 @@ export function App({ api }: { api: Api }) {
                       ))}
                     </select>
                   </label>
-                  <label className="model-picker">
-                    <input
-                      aria-label="Model"
-                      list="composer-models"
-                      placeholder="Default model"
-                      value={model}
-                      disabled={busy}
-                      onChange={(event) => setModel(event.target.value)}
-                    />
-                    <datalist id="composer-models">
-                      {allModels.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name ?? item.id}
-                        </option>
-                      ))}
-                    </datalist>
-                  </label>
+                  <ModelPicker
+                    value={model}
+                    onChange={setModel}
+                    models={modelsOf(agent)}
+                    disabled={busy}
+                  />
                   <span className="permission-label">
                     <ShieldCheck size={12} />
                     {session?.permission === "read-only"
@@ -1200,7 +1357,7 @@ export function App({ api }: { api: Api }) {
                         ? "Full access"
                         : "Edit mode"}
                   </span>
-                  {busy ? (
+                  {busy && (
                     <button
                       type="button"
                       className="stop-button"
@@ -1210,10 +1367,12 @@ export function App({ api }: { api: Api }) {
                       <Square size={13} fill="currentColor" />
                       Stop
                     </button>
-                  ) : (
+                  )}
+                  {(!busy || prompt.trim()) && (
                     <button
                       className="send-button"
-                      aria-label="Send message"
+                      aria-label={busy ? "Queue message" : "Send message"}
+                      title={busy ? "Send when this turn is done" : "Send"}
                       disabled={!prompt.trim() || submitting}
                     >
                       <Send size={17} />
@@ -1296,6 +1455,26 @@ export function App({ api }: { api: Api }) {
           </form>
         </Dialog>
       )}
+      {dialog === "recover" && (
+        <Dialog
+          title="Are the leftover processes stopped?"
+          label="Close question"
+          close={() => setDialog(null)}
+        >
+          <p className="dialog-copy">
+            Confirm that you inspected and stopped any leftover agent or command
+            processes. This confirmation does not stop them for you.
+          </p>
+          <div className="dialog-actions">
+            <button className="button" onClick={() => setDialog(null)}>
+              Cancel
+            </button>
+            <button className="button primary" onClick={() => void recover()}>
+              They are stopped
+            </button>
+          </div>
+        </Dialog>
+      )}
       {dialog === "session" && (
         <Dialog title="New session" error={error} close={() => setDialog(null)}>
           <p className="dialog-copy">
@@ -1352,7 +1531,7 @@ export function App({ api }: { api: Api }) {
                 }
               />
               <datalist id="session-models">
-                {allModels.map((item) => (
+                {modelsOf(sessionAgent).map((item) => (
                   <option key={item.id} value={item.id} />
                 ))}
               </datalist>
@@ -1542,13 +1721,16 @@ export function App({ api }: { api: Api }) {
           </div>
           <div className="settings-shortcuts">
             <span>
-              New session<kbd>Ctrl N</kbd>
+              Open folder<kbd>{shortcut("O")}</kbd>
             </span>
             <span>
-              Switch project<kbd>Ctrl K</kbd>
+              New session<kbd>{shortcut("N")}</kbd>
             </span>
             <span>
-              Choose agent<kbd>Ctrl Shift P</kbd>
+              Switch project<kbd>{shortcut("K")}</kbd>
+            </span>
+            <span>
+              Choose agent<kbd>{shortcut("Shift+P")}</kbd>
             </span>
             <span>
               Stop turn<kbd>Esc</kbd>
