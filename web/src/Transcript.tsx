@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import Markdown from "react-markdown";
+import Markdown, { type Components } from "react-markdown";
 import {
   Check,
   ChevronRight,
@@ -139,14 +139,26 @@ function Tool({ row }: { row: Entry }) {
     </details>
   );
 }
+/** Links leave the page alone: they open in a new tab, or the browser. */
+const LINKS: Components = {
+  a: ({ href, children }) => (
+    <a href={href} target="_blank" rel="noreferrer">
+      {children}
+    </a>
+  ),
+};
+
 export function Transcript({
   events,
+  author,
   api,
   sid,
   onError,
   active,
 }: {
   events: StreamEvent[];
+  /** The agent, and the model if one was chosen. */
+  author: string;
   api: Api;
   sid: string;
   onError: (s: string) => void;
@@ -196,20 +208,10 @@ export function Transcript({
             row.kind === "message" ? (
               <article key={row.key} className={`message ${row.role}`}>
                 <div className="message-author">
-                  {row.role === "user" ? "You" : "Orchestra"}
+                  {row.role === "user" ? "You" : author}
                 </div>
                 <div className="message-copy">
-                  <Markdown
-                    components={{
-                      a: ({ href, children }) => (
-                        <a href={href} target="_blank" rel="noreferrer">
-                          {children}
-                        </a>
-                      ),
-                    }}
-                  >
-                    {row.text ?? ""}
-                  </Markdown>
+                  <Markdown components={LINKS}>{row.text ?? ""}</Markdown>
                 </div>
                 {row.images && row.images.length > 0 && (
                   <div className="message-images">
@@ -237,7 +239,7 @@ export function Transcript({
             ) : row.kind === "reasoning" ? (
               <details key={row.key} className="reasoning">
                 <summary>Reasoning</summary>
-                <Markdown>{row.text ?? ""}</Markdown>
+                <Markdown components={LINKS}>{row.text ?? ""}</Markdown>
               </details>
             ) : row.kind === "usage" ? (
               <div key={row.key} className="usage">

@@ -101,6 +101,17 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
     page.getByRole("heading", { name: "Open a project to start" }),
   ).toBeVisible();
   await expect(page).not.toHaveURL(/bootstrap=/);
+  // Nothing to compare yet: no empty panel, and the page scrolls at its edge.
+  await expect(
+    page.getByRole("complementary", { name: "Changes", exact: true }),
+  ).not.toBeVisible();
+  const edges = await page.evaluate(() => ({
+    welcome: document.querySelector(".welcome")!.getBoundingClientRect().right,
+    main: document.querySelector("main")!.getBoundingClientRect().right,
+  }));
+  expect(edges.welcome).toBe(edges.main);
+  await expect(page.locator(".sidebar .open-folder kbd")).not.toHaveText("⌘");
+  await page.screenshot({ path: "test-results/start.png" });
   await page
     .getByRole("button", { name: "Open folder", exact: true })
     .first()
@@ -164,6 +175,19 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
   await expect(
     page.getByText("No files changed.", { exact: true }),
   ).toBeVisible();
+  // No text is too small to read.
+  const smallest = await page.evaluate(() =>
+    Math.min(
+      ...[...document.querySelectorAll("body *")]
+        .filter((el) =>
+          [...el.childNodes].some(
+            (n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim(),
+          ),
+        )
+        .map((el) => parseFloat(getComputedStyle(el).fontSize)),
+    ),
+  );
+  expect(smallest).toBeGreaterThanOrEqual(12);
   // A delayed response for the old session must not overwrite the new view.
   const firstSession = new URL(connections[0]).pathname.split("/")[3];
   let releaseOld!: () => void;
@@ -386,8 +410,102 @@ test("session search, slash commands and desktop notification setting", async ({
   await page.getByLabel("Search sessions").fill("");
   await expect(page.locator(".search-hit")).toHaveCount(0);
 
-  // Slash commands act on the workspace and never reach the agent.
+  // While the agent works, the next messages can be written and wait their turn.
   const box = page.getByRole("textbox", { name: "Message" });
+  await page
+    .getByRole("button", { name: "New session", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Session agent").selectOption("codex");
+  await page.getByLabel("Session permissions").selectOption("read-only");
+  await page.getByRole("button", { name: "Create session" }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  const allow = page.getByRole("button", { name: "Allow edit" });
+  const queue = page.getByRole("region", { name: "Queued messages" });
+  // As the Go server does while it cleans up after a turn: refuse the first try.
+  let refusals = 0;
+  await page.route("**/api/sessions/*/messages", async (route) => {
+    if (
+      refusals === 0 &&
+      route.request().postDataJSON().prompt === "Queue test two"
+    ) {
+      refusals++;
+      await route.fulfill({
+        status: 409,
+        json: { error: "A turn is already running in this session" },
+      });
+    } else await route.continue();
+  });
+  await box.fill("Queue test one");
+  await box.press("Enter");
+  await expect(allow).toBeVisible();
+  await expect(box).toHaveValue("");
+  await box.fill("Queue test two");
+  await box.press("Enter");
+  await box.fill("Queue test three");
+  await page.getByRole("button", { name: "Queue message" }).click();
+  await expect(queue.getByRole("listitem")).toHaveCount(2);
+  await expect(page.locator(".message.user")).toHaveCount(1);
+  await page.screenshot({ path: "test-results/queue.png" });
+  await queue
+    .getByRole("button", { name: "Remove queued message: Queue test three" })
+    .click();
+  await page.getByRole("button", { name: "Deny", exact: true }).click();
+  // The second message is sent by itself, once.
+  await expect(page.locator(".message.user")).toHaveCount(2);
+  await expect(queue).toHaveCount(0);
+  await expect(allow).toBeVisible();
+  expect(refusals).toBe(1);
+  // A stopped turn holds the queue until the user says so.
+  await box.fill("Queue test four");
+  await box.press("Enter");
+  await box.fill("/stop");
+  await box.press("Enter");
+  const sendNow = queue.getByRole("button", { name: "Send now" });
+  await expect(sendNow).toBeVisible();
+  await expect(page.locator(".message.user")).toHaveCount(2);
+  // Looking at a session that is ready must not release it.
+  const sessionList = page.locator(".session-list");
+  await sessionList
+    .getByRole("button", { name: "Another test on the selected model" })
+    .click();
+  await expect(page.locator(".message.user")).toHaveCount(1);
+  await sessionList.getByRole("button", { name: "Queue test one" }).click();
+  await expect(sendNow).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(page.locator(".message.user")).toHaveCount(2);
+  await sendNow.click();
+  await expect(page.locator(".message.user")).toHaveCount(3);
+  await expect(page.locator(".message.user").last()).toContainText(
+    "Queue test four",
+  );
+  await expect(allow).toBeVisible();
+  await page.getByRole("button", { name: "Deny", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Stop turn" })).toHaveCount(0);
+  await expect(page.locator(".message-author").last()).toContainText("Codex");
+  // Up brings back what was sent before.
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue("Queue test four");
+  await box.press("ArrowDown");
+  await expect(box).toHaveValue("");
+
+  // The model list belongs to the chosen agent and works with the keyboard.
+  const model = page.getByLabel("Model", { exact: true });
+  await page.getByLabel("Agent", { exact: true }).selectOption("openrouter");
+  const models = page.getByRole("listbox", { name: "Models" });
+  await model.fill("large");
+  await expect(models.getByRole("option")).toHaveCount(1);
+  await page.screenshot({ path: "test-results/models.png" });
+  await model.press("ArrowDown");
+  await model.press("Enter");
+  await expect(model).toHaveValue("fixture-large");
+  await expect(models.getByRole("option")).toHaveCount(0);
+  await page.getByLabel("Agent", { exact: true }).selectOption("codex");
+  await model.click();
+  await expect(page.getByText("Large offline model")).toHaveCount(0);
+  await model.press("Escape");
+
+  // Slash commands act on the workspace and never reach the agent.
   await box.fill("/help");
   await box.press("Enter");
   await expect(page.getByText(/\/verify: Run the project/)).toBeVisible();
@@ -404,6 +522,42 @@ test("session search, slash commands and desktop notification setting", async ({
   // A prompt that only starts like a command goes to the agent: no command runs.
   await box.fill("/help me read this stack trace");
   await expect(box).toHaveValue("/help me read this stack trace");
+
+  // Freeing a blocked session always asks first. The desktop window replaces
+  // window.confirm with one that answers later, which would count as a yes.
+  await page.evaluate(() => {
+    Object.assign(window, { confirm: async () => false });
+  });
+  const cancels: unknown[] = [];
+  await page.route("**/api/sessions/*/cancel", async (route) => {
+    cancels.push(route.request().postDataJSON());
+    await route.fulfill({ json: {} });
+  });
+  await page.route("**/api/projects/*/sessions", async (route) => {
+    const response = await route.fetch();
+    const list = (await response.json()) as { title: string }[];
+    await route.fulfill({
+      json: list.map((s) =>
+        s.title === "Queue test one" ? { ...s, status: "interrupted" } : s,
+      ),
+    });
+  });
+  await box.fill("/verify");
+  await box.press("Enter");
+  const recover = page.getByRole("button", {
+    name: "Confirm processes stopped",
+  });
+  await recover.click();
+  const question = page.getByRole("dialog");
+  await expect(question).toContainText("does not stop them");
+  expect(cancels).toEqual([]);
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await recover.click();
+  await question.getByRole("button", { name: "They are stopped" }).click();
+  await expect.poll(() => cancels).toEqual([{ confirm_stopped: true }]);
+  await page.unroute("**/api/projects/*/sessions");
+  await page.unroute("**/api/sessions/*/cancel");
+  await page.getByRole("button", { name: "Dismiss error" }).click();
 
   // Notifications are opt-in and remembered.
   await page.getByRole("button", { name: "Settings", exact: true }).click();

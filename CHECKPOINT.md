@@ -1565,10 +1565,41 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 
 ## 2026-12-26 Claude: Go waits for the end of a turn before a commit or message
 
-- **Status / writer:** done and reviewed (`security-reviewer`: nothing above low, two low points fixed); the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `4b05851` (#81 merged, all 20 checks green). **Go reference: `4b05851`** (#81's handoff fix; Rust never had that bug). This change becomes the reference once merged.
+- **Status / writer:** done and reviewed (`security-reviewer`: nothing above low, two low points fixed); the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `4b05851` (#81 merged, all 20 checks green). **Go reference: `4b05851`** (#81's handoff fix; Rust never had that bug). This change becomes the reference once merged. `main` with #82 (`a8db84a`) is merged in; it changes no Go program code, only the page that both programs embed.
 - **Owner decision (2026-12-26):** fix this in Go too, as a second exception to "ordinary bugs in Rust only": people meet it, and Go's browser tests failed because of it on 23 December, in #80 and in #81.
 - **Change:** as in Rust: once `turn.completed` was announced, review actions, messages and a run's next turn wait up to 5 seconds for the turn to be over. A running turn is refused at once.
 - **From the review, fixed in both programs:** a run could take the end and answer of a turn sent by hand for its own, if that turn ended just as the run's turn started; and a run cancelled while it waited still started an agent. A run now ignores events up to its own message, and looks at its cancellation after waiting.
 - **Kept, in both programs:** switching the model right after a turn starts a second session in the same folder, which can be refused while the first still ends.
 - **Checks:** the new Go tests fail without the wait and pass with it, also with the race detector. With 1.5 s of extra time after the two turns where the browser tests failed, all six pass. All 80 comparison tests on Linux. In `internal/app` only the known container failure.
 - **Next:** the 0xc0000005 crash in Go's `internal/runner` tests (cause unknown), if the owner wants; the owner's trial with a real agent; the switch.
+
+## 2026-12-27 Claude: UI and desktop feature list (research only)
+
+- **Status / writer:** list written, nothing built; writer released. Branch `claude/desktop-app-ui-ux-48c487` on `origin/main` `b87624b`, uncommitted. Changed files: `docs/UI-FEATURES.md` (new), this file.
+- **Why:** the owner tried the Rust package, found the UI poor, and asked for the features of T3 Code and Claude Code Desktop, what users ask for, and a desktop app instead of a browser tab.
+- **Found:** the native window of `PLAN.md` D2 was lost in the Go port. The start screen's scrollbar, tiny text and locked message box are causes in `web/src`.
+- **Waiting for the owner:** the window technology (Tauri 2 proposed; new crates need approval), the order of work, and whether a terminal and file view are wanted.
+- **Not done:** Reddit (it blocks our tools), a Tauri prototype. No tests run: documents only.
+- **Next:** after the owner's choice, step 1 of the list, starting with `web/src/styles.css:475`.
+
+## 2026-12-27 Claude: basic UI fixes and a window to try
+
+- **Status / writer:** done and reviewed; the owner asked for the reviews and the PR; writer Claude. Same branch and base as the entry above.
+- **Page (`web/src`, used by Go and Rust; `internal/webui/dist` rebuilt):** start screen scrolls at its edge; no text below 12px; real shortcuts (new: Ctrl+O); no empty Changes panel without a project; the message box stays usable while an agent works, and messages wait in a queue (`queue.ts`, `QueueList.tsx`); Up recalls earlier messages; own model list with the chosen agent's models only (`ModelPicker.tsx`); replies name the agent and model.
+- **Queue:** lives in the page, for the open session only; closing or reloading loses it. It goes on only after a turn that ended well. A queue on the server is for after the switch.
+- **Window (`desktop/`, prototype, Tauri 2.13.1):** a workspace of its own, so the main `Cargo.lock` is unchanged; no CI. The page has no access to Tauri. `Orchestra.exe` starts the app with a hidden console, because agents are started without `CREATE_NO_WINDOW`.
+- **Rust:** `LaunchConfig.folder_picker`, `launcher::open_browser` and `cli::launch::dependencies` are public; the last one also registers OpenRouter (it was missing in the window at first). `orchestra` behaves as before.
+- **Checks:** Go vet (3 systems) and tests; Rust fmt, clippy, 1,007 tests; comparison suite with both programs; 39 UI unit tests; 6 browser tests on Rust and on Go; `desktop/`: fmt, clippy, 3 tests, and the real window driven through start, reload, a blocked address, close, second start and quit. Two browser suites at the same time fail on Git's lock file; run them one after the other.
+- **Not tested:** the folder dialog by hand, a real agent's turn in the window, a release build, Linux, macOS.
+- **Owner decision (2026-12-27):** keep Tauri. Approved crates and versions are in `.claude/rules/agent-orchestra.md`, pinned in `desktop/Cargo.toml`.
+- **Reviews (`security-reviewer`, code):** 3 high, 7 medium, 8 low (two of them found twice). Fixed: the dialog plugin replaces `window.confirm`, so "Confirm processes stopped" would have gone ahead without asking in the window (now a dialog of the page); a held message could be sent after Stop or after switching sessions; Go refuses a message while it cleans up after a turn, so the page tries again; lost text when sending fails; Escape while an input method composes; images dropped on the window; downloads are refused; and the smaller points. Left: on Linux and macOS a signal must stop the agents before the window is used there (`desktop/README.md`).
+- **After the review:** the page's unit and browser tests on both servers, `desktop/` checks and the real window ran again. The long Go, Rust and comparison suites ran before the review fixes, which changed only `web/`, `desktop/` and documents.
+- **Next:** installer, system notifications, window size, a CI job for `desktop/`; each new plugin needs approval.
+
+## 2026-12-27 Claude: a commit no longer collides with the page's status request (Rust)
+
+- **Status / writer:** done; writer Claude (Auto-fix on PR #82). `main` (#81) is merged in.
+- **Bug:** the browser tests on Rust failed once in CI: `GET /review` runs `git status`, which took the index lock to save file times, and a commit at that moment failed at staging. Go has the same.
+- **Fix:** `gitrun` passes `--no-optional-locks`, as `gitread` always did. Rust only (owner's rule for ordinary bugs); a new PORTING row. Until the switch, Go's browser job can still fail this way.
+- **Checks:** the new test fails without the fix; 286 app tests, clippy, and the browser tests on Rust three times.
+- **In progress (nothing in the repository yet):** the owner asked for a full redesign with several agents, and global design skills. It gets its own branch after PR #82.

@@ -3,29 +3,39 @@ import type { Api } from "./api";
 import type { StreamEvent, Theme } from "./types";
 import { mergeEvents } from "./timeline";
 
+const NO_EVENTS: StreamEvent[] = [];
+
+/** The open session's events. Right after another session is chosen they are empty, never
+ * the earlier session's: what the page sends depends on them. */
 export function useSessionEvents(
   api: Api,
   session: string | null,
   onSettled: () => void,
 ) {
-  const [events, setEvents] = useState<StreamEvent[]>([]),
-    [connection, setConnection] = useState("connecting");
+  const [view, setView] = useState<{
+    session: string | null;
+    events: StreamEvent[];
+    connection: string;
+  }>({ session: null, events: NO_EVENTS, connection: "connecting" });
   const cache = useRef(new Map<string, StreamEvent[]>()),
     callback = useRef(onSettled);
   callback.current = onSettled;
   useEffect(() => {
     if (!session) {
-      setEvents([]);
-      setConnection("idle");
+      setView({ session, events: NO_EVENTS, connection: "idle" });
       return;
     }
     const sid = session;
+    const setEvents = (events: StreamEvent[]) =>
+      setView((now) => ({ ...now, session: sid, events }));
+    const setConnection = (connection: string) =>
+      setView((now) => ({ ...now, session: sid, connection }));
     let stopped = false,
       socket: WebSocket | undefined,
       timer: ReturnType<typeof setTimeout> | undefined,
       attempt = 0,
       pending: StreamEvent[] = [];
-    setEvents(cache.current.get(sid) ?? []);
+    setEvents(cache.current.get(sid) ?? NO_EVENTS);
     function flush() {
       if (!pending.length) return;
       const next = mergeEvents(cache.current.get(sid) ?? [], pending);
@@ -77,7 +87,9 @@ export function useSessionEvents(
         cache.current.delete(cache.current.keys().next().value!);
     };
   }, [api, session]);
-  return { events, connection };
+  return view.session === session
+    ? { events: view.events, connection: view.connection }
+    : { events: NO_EVENTS, connection: "connecting" };
 }
 
 export function useTheme() {

@@ -1,10 +1,20 @@
-/** A refusal the user can settle: the same request goes ahead with this `confirm`. */
-export class ConfirmError extends Error {
+/** A request the server refused. */
+export class ApiError extends Error {
   constructor(
     message: string,
-    readonly confirm: string,
+    readonly status: number,
   ) {
     super(message);
+  }
+}
+/** A refusal the user can settle: the same request goes ahead with this `confirm`. */
+export class ConfirmError extends ApiError {
+  constructor(
+    message: string,
+    status: number,
+    readonly confirm: string,
+  ) {
+    super(message, status);
   }
 }
 export class Api {
@@ -29,8 +39,12 @@ export class Api {
         .json()
         .catch(() => ({ error: `Request failed (${response.status})` }));
       if (typeof error.confirm === "string")
-        throw new ConfirmError(String(error.error), error.confirm);
-      throw new Error(String(error.error));
+        throw new ConfirmError(
+          String(error.error),
+          response.status,
+          error.confirm,
+        );
+      throw new ApiError(String(error.error), response.status);
     }
     return response.json() as Promise<T>;
   }
