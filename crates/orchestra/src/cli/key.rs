@@ -114,10 +114,7 @@ fn read_hidden(io: &mut Io<'_>) -> Result<String, PromptError> {
     // First: nothing may end the program while the echo is off.
     let cancelled = StopSignal::new();
     if let Err(err) = catch(&io.stop, &cancelled) {
-        let _ = writeln!(
-            io.err,
-            "orchestra-rs: warning: Ctrl+C can't be caught: {err}"
-        );
+        let _ = writeln!(io.err, "orchestra: warning: Ctrl+C can't be caught: {err}");
         return Err(PromptError::NotInteractive);
     }
     let hidden = Hidden::new().ok_or(PromptError::NotInteractive)?;

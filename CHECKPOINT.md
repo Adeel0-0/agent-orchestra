@@ -1536,3 +1536,10 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Checks:** a test that counts at many stack depths was pushed alone and failed on a real Windows machine: "nothing runs" at 14 of 400 depths with a process running. Another checks the limit of a new job.
 - **Security review:** nothing above low; no other place has the mistake. Fixed: test range and names, wording here. Rust isn't affected: it hands over real pointers.
 - **Next:** the program's name; the owner's trial. Still open: `nohup` on macOS and the oldest systems for the packages (PORTING).
+
+## 2026-12-26 Claude: the Rust program is called `orchestra`
+
+- **Status / writer:** done, not reviewed yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `5fec5df` (#78 merged, all 20 checks green). **Go reference is now `5fec5df`:** #78 fixed a mistake that Rust can't make.
+- **Change:** `src/bin/orchestra-rs.rs` is `src/main.rs`, so Cargo names the program `orchestra`, like Go's. Its own warnings, the packages (`orchestra-<version>-<os>-<arch>`), CI and the documents follow. Entries above keep the old name.
+- **Telling the two apart:** both print `orchestra <version> (<os>/<arch>)`; give a Rust build for a trial a version such as `v0.1.0-rust.1`.
+- **Next:** the owner's trial with a real agent, then the switch: which program people get, and what happens to the Go code. Still open: `nohup` on macOS, the oldest systems for the packages (PORTING), and the Windows-only Go test without a Rust match (GO-TESTS).

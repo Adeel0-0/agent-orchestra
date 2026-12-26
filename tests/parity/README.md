@@ -23,7 +23,7 @@ To compare two programs, use **full paths**:
 
 ```powershell
 $env:PARITY_REFERENCE = "D:\builds\orchestra-go.exe"
-$env:PARITY_CANDIDATE = "D:\builds\orchestra-rs.exe"
+$env:PARITY_CANDIDATE = "D:\builds\orchestra.exe"
 go test -count=1 ./tests/parity
 Remove-Item Env:PARITY_REFERENCE, Env:PARITY_CANDIDATE
 ```

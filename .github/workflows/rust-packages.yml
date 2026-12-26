@@ -107,11 +107,11 @@ jobs:
             echo
             echo "| Package | Size (bytes) |"
             echo "|---|---:|"
-            for file in orchestra-rs-*; do echo "| $file | $(wc -c < "$file") |"; done
+            for file in orchestra-*; do echo "| $file | $(wc -c < "$file") |"; done
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: orchestra-rs-${{ env.VERSION }}
+          name: orchestra-${{ env.VERSION }}
           path: dist-release
           if-no-files-found: error
           retention-days: 30

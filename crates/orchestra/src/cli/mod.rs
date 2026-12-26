@@ -1,4 +1,4 @@
-//! The `orchestra` command line (Go: `cmd/orchestra`), run by the `orchestra-rs` binary.
+//! The `orchestra` command line (Go: `cmd/orchestra`), run by `main.rs`.
 //!
 //! The parser, the dispatch, the usage text and the messages are Go's, quirks included;
 //! see [`args`]. The coordination commands (`init`, `status`, `claim`, `release`,
@@ -108,7 +108,7 @@ impl fmt::Display for NotUnicode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "argument {} is not valid UTF-8; orchestra-rs needs text arguments",
+            "argument {} is not valid UTF-8; orchestra needs text arguments",
             self.position
         )
     }

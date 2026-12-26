@@ -57,7 +57,7 @@ pub(super) fn on_interrupt(f: Callback) -> io::Result<()> {
 
 /// Sends Ctrl+Break to the process group `group` (a process started with
 /// `CREATE_NEW_PROCESS_GROUP`; its id is the group id) on this process's console, as
-/// pressing Ctrl+Break would. Only for tests, to stop `orchestra-rs` the way a user
+/// pressing Ctrl+Break would. Only for tests, to stop `orchestra` the way a user
 /// does. Group 0 means every process on the console, the caller and its test runner
 /// included, so it is refused.
 ///

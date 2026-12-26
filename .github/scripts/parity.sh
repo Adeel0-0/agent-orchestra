@@ -27,7 +27,7 @@ declare -A candidates=(
   # The Go reference, set as well: the suite then leaves out its checks that build
   # broken copies of Go, which the Go job runs.
   [PARITY_REFERENCE]=$out/orchestra-go$exe
-  [PARITY_CANDIDATE]=$bin/orchestra-rs$exe
+  [PARITY_CANDIDATE]=$bin/orchestra$exe
   [PARITY_CANDIDATE_APP]=$bin/examples/app_tool$exe
   [PARITY_CANDIDATE_DB]=$bin/examples/db_tool$exe
   [PARITY_CANDIDATE_LOCKER]=$bin/examples/lock_holder$exe
