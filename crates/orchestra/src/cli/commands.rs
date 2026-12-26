@@ -410,7 +410,7 @@ pub(super) fn stop_on_interrupt(io: &mut Io<'_>) {
     if let Err(err) = crate::interrupt::on_interrupt(move || stop.stop()) {
         sayln!(
             io.err,
-            "orchestra-rs: warning: Ctrl+C will end the program at once: {err}"
+            "orchestra: warning: Ctrl+C will end the program at once: {err}"
         );
     }
 }
@@ -426,7 +426,7 @@ pub(super) fn stop_on_end(io: &mut Io<'_>) {
     if let Err(err) = crate::interrupt::on_end(move |_| stop.stop()) {
         sayln!(
             io.err,
-            "orchestra-rs: warning: Ctrl+C will end the program at once: {err}"
+            "orchestra: warning: Ctrl+C will end the program at once: {err}"
         );
     }
 }

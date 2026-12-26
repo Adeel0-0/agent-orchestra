@@ -1,4 +1,4 @@
-//! `orchestra-rs`: the Rust port of the `orchestra` command line (Go: `cmd/orchestra`).
+//! The `orchestra` program: the Rust port of Go's `cmd/orchestra`.
 //! The Go program still ships; see `orchestra::cli` for what this one can do.
 
 #![forbid(unsafe_code)]
@@ -14,7 +14,7 @@ fn main() {
     if let Err(err) = orchestra_platform::process::stop_inheriting_std_handles() {
         let _ = writeln!(
             io::stderr(),
-            "orchestra-rs: warning: programs it starts may hold its output open: {err}"
+            "orchestra: warning: programs it starts may hold its output open: {err}"
         );
     }
     let code = match cli::text_args(std::env::args_os().skip(1)) {
@@ -36,7 +36,7 @@ fn main() {
             )
         }
         Err(err) => {
-            let _ = writeln!(io::stderr(), "orchestra-rs: {err}");
+            let _ = writeln!(io::stderr(), "orchestra: {err}");
             cli::USAGE_EXIT
         }
     };

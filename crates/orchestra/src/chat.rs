@@ -135,7 +135,7 @@ pub(crate) fn run(
     if let Err(err) = catch(inbox.clone()) {
         let _ = writeln!(
             err_out,
-            "orchestra-rs: warning: Ctrl+C will end the program at once: {err}"
+            "orchestra: warning: Ctrl+C will end the program at once: {err}"
         );
     }
     let renderer = (!opts.json).then(|| Renderer::new(opts.color, &spec.login_hint, &cwd));

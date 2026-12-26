@@ -7,8 +7,8 @@ approves the switch. The full plan is kept outside the repository, as the owner 
 
 ## Go reference
 
-Rust is compared with the Go commit that the newest entries of `CHECKPOINT.md` name (`0b0be00`
-on 2026-12-25). This list was written for
+Rust is compared with the Go commit that the newest entries of `CHECKPOINT.md` name (`5fec5df`
+on 2026-12-26). This list was written for
 **`main` at `1cfc8b4`** (2026-12-09), which includes the agent cleanup fix (#19),
 the comparison suite (#20), the Verify cleanup fix (#21), the Job Object fix (#23),
 which refuses to start an agent that Windows won't put in a Job Object, the `.cmd`
@@ -200,7 +200,7 @@ Remove-Item Env:PARITY_CANDIDATE_APP
 
 ## PR 3E: launcher
 
-`orchestra-rs serve` and `orchestra-rs ui` (also no arguments) run the app server until
+The Rust program's `serve` and `ui` (also no arguments) run the app server until
 Ctrl+C: `crates/orchestra/src/app/launcher.rs` and `src/cli/launch.rs`. Ctrl+C now works on
 Linux and macOS as well (`src/interrupt.rs`, tokio's `signal`), so `start` runs there too.
 `TestServeCommandMatches` and `TestUICommandMatches` (not on Windows, where it would open

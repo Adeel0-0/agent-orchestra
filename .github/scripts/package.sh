@@ -4,7 +4,8 @@
 # C compiler (for SQLite and ring), so rust-packages.yml runs this on six machines.
 # Usage, from anywhere in the repository:
 #   .github/scripts/package.sh <version, such as v1.2.3> <Rust target> [--build-only]
-# The package goes to dist-release/. Nothing is published.
+# The package goes to dist-release/rust/, apart from Go's packages of the same name. Nothing is
+# published.
 #
 # Like Go's packages, each one is a single file that needs nothing installed: Linux is linked
 # with musl instead of the system's C library, whose version would matter, and Windows holds
@@ -38,17 +39,17 @@ cd "$(git rev-parse --show-toplevel)"
 if [ "$os" = darwin ]; then
   export MACOSX_DEPLOYMENT_TARGET=11.0 # the oldest macOS for Apple chips
 fi
-built=${CARGO_TARGET_DIR:-target}/$target/release/orchestra-rs$exe
+built=${CARGO_TARGET_DIR:-target}/$target/release/orchestra$exe
 # As Go's -trimpath: the folders of this machine, often with the user's name, stay out.
 native() { if command -v cygpath > /dev/null; then cygpath -w "$1"; else echo "$1"; fi; }
 cargo_home=$(native "${CARGO_HOME:-$HOME/.cargo}")
 flags+=(--remap-path-prefix "$cargo_home=cargo" --remap-path-prefix "$(native "$PWD")=orchestra")
 joined=$(printf '%s\037' "${flags[@]}") # Cargo's separator, as a folder's name may hold spaces
 ORCHESTRA_VERSION=$version CARGO_ENCODED_RUSTFLAGS=${joined%?} \
-  cargo build --locked --release -p orchestra --bin orchestra-rs --target "$target"
+  cargo build --locked --release -p orchestra --bin orchestra --target "$target"
 
-mkdir -p dist-release
-package=$PWD/dist-release/orchestra-rs-$version-$os-$arch$exe
+mkdir -p dist-release/rust
+package=$PWD/dist-release/rust/orchestra-$version-$os-$arch$exe
 cp "$built" "$package"
 echo "built $(basename "$package"): $(wc -c < "$package" | tr -d ' ') bytes"
 

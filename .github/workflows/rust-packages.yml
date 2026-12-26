@@ -78,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.target }}
-          path: dist-release
+          path: dist-release/rust
           if-no-files-found: error
           retention-days: 1
 
@@ -91,10 +91,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: package-*
-          path: dist-release
+          path: dist-release/rust
           merge-multiple: true
       - name: Write SHA256SUMS
-        working-directory: dist-release
+        working-directory: dist-release/rust
         run: |
           test "$(ls | wc -l)" = 6
           sha256sum -- * > ../SHA256SUMS
@@ -107,11 +107,11 @@ jobs:
             echo
             echo "| Package | Size (bytes) |"
             echo "|---|---:|"
-            for file in orchestra-rs-*; do echo "| $file | $(wc -c < "$file") |"; done
+            for file in orchestra-*; do echo "| $file | $(wc -c < "$file") |"; done
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: orchestra-rs-${{ env.VERSION }}
-          path: dist-release
+          name: orchestra-${{ env.VERSION }}
+          path: dist-release/rust
           if-no-files-found: error
           retention-days: 30

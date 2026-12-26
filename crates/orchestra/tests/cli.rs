@@ -1,4 +1,4 @@
-//! Runs the `orchestra-rs` binary in temporary folders, as Go's `cmd/orchestra/cli_test.go`
+//! Runs the `orchestra` binary in temporary folders, as Go's `cmd/orchestra/cli_test.go`
 //! runs the Go binary. Each test names the Go test it matches; the others check texts
 //! and results printed by the Go program (`e7498f6`, Go 1.27.2, Windows amd64).
 
@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use orchestra::core::config;
 use orchestra::gojson::{self, Value};
 
-const BIN: &str = env!("CARGO_BIN_EXE_orchestra-rs");
+const BIN: &str = env!("CARGO_BIN_EXE_orchestra");
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -447,7 +447,7 @@ fn listen_streams_events() {
     }
 }
 
-/// `orchestra-rs` running with its stdout read line by line on another thread.
+/// `orchestra` running with its stdout read line by line on another thread.
 struct Running {
     child: KillOnDrop,
     lines: mpsc::Receiver<String>,
@@ -566,9 +566,9 @@ fn start_and_listen_run_until_interrupted() {
 }
 
 /// `main` stops the program's own stdin, stdout and stderr from being inherited, so a
-/// program that `orchestra-rs` starts doesn't hold them, as with Go (see
+/// program that `orchestra` starts doesn't hold them, as with Go (see
 /// `docs/rust/PORTING.md`). The started script asks PowerShell to look through its own
-/// handles for one that refers to the file `orchestra-rs` writes its stdout to.
+/// handles for one that refers to the file `orchestra` writes its stdout to.
 #[cfg(windows)]
 #[test]
 fn a_started_program_does_not_hold_the_programs_stdout() {
