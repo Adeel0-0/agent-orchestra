@@ -19,7 +19,7 @@ mod agents;
 pub mod args;
 pub mod commands;
 mod key;
-mod launch;
+pub mod launch;
 mod shortcut;
 pub mod usage;
 
