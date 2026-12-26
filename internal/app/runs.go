@@ -339,6 +339,7 @@ type turnResult struct {
 // to answer them in the session. Cancelling ctx cancels the turn.
 func (m *Manager) runTurn(ctx context.Context, sid, prompt string, deny bool) (turnResult, error) {
 	var res turnResult
+	m.settle(sid) // a message sent by hand may just be ending: its end is not this turn's
 	after, err := m.store.LastSeq(sid)
 	if err != nil {
 		return res, err

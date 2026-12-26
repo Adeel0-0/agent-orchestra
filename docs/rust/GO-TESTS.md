@@ -2,7 +2,7 @@
 
 Generated from `main` at `4a3bdd7`. The 3 Go tests added by the Job Object fix (#23)
 the 1 added by the `.cmd` guard fix (#24) and the 10 added by the transcript and keyring
-hardening (#29) were added by hand; the Go reference is now `5fec5df`. The 16 added by the
+hardening (#29) were added by hand; the Go reference is now `4b05851`. The 16 added by the
 `Run` cmd guard and git option-name fix (runner, gitsync, app and daemon, 2026-12-07) were also added
 by hand and are not in the counts below. So were the 13 added by the daemon lock, cursor and temp-file fix
 (daemon and bus, 2026-12-08), and those of the handoff, push-address and exact-commit fixes
@@ -101,6 +101,10 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestRelayRefusesToStartTheReviewerAfterAgentConfigChanges` |  | pass | `app::manager::runs::tests::relay_refuses_to_start_the_reviewer_after_agent_config_changes` |
 | `TestRelayStopsAfterMaxRoundsWithoutApproval` |  | pass | `app::manager::runs::tests::relay_stops_after_max_rounds_without_approval` |
 | `TestReviewActionsNeedAnIdleIsolatedSession` |  | pass | `app::manager::review::tests::review_actions_need_an_idle_isolated_session` |
+| `TestACommitRightAfterTheEndOfATurnWaitsForIt` |  | pass | `app::manager::review::tests::a_commit_right_after_the_end_of_a_turn_waits_for_it` |
+| `TestACommitDoesNotWaitForEver` |  | pass | `app::manager::review::tests::a_commit_does_not_wait_for_ever` |
+| `TestACommitDuringATurnIsRefusedAtOnce` |  | pass | `app::manager::review::tests::review_actions_need_an_idle_isolated_session` (without a time limit) |
+| `TestAMessageRightAfterTheEndOfATurnWaitsForIt`, `TestAnImageRightAfterTheEndOfATurnWaitsForIt` |  | pass | `app::turns::tests::a_message_right_after_the_end_of_a_turn_waits_for_it` |
 | `TestReviewActionsNeverRunHooksTheAgentWrote` |  | pass | `app::manager::review::tests::review_actions_never_run_hooks_the_agent_wrote` |
 | `TestReviewHoldsResolveALinkedDataFolder` |  | pass | `app::manager::review::tests::review_holds_resolve_a_linked_data_folder` |
 | `TestReviewPromptStaysUnderThePromptLimit` |  | pass | `app::manager::runs::prompts::tests::review_prompt_stays_under_the_prompt_limit` (extra: `prompts_read_like_go`) |

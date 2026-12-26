@@ -23,6 +23,7 @@ const (
 	blockedLeaseSecond = 86400
 	subscriberBuffer   = 128
 	defaultHeartbeat   = 30 * time.Second
+	settleLimit        = 5 * time.Second
 )
 
 // Factory builds the player for a session's next turn in cwd. The server never
@@ -46,6 +47,9 @@ type turn struct {
 	done     chan struct{}
 	returned chan struct{} // closed when Send returned, which a stuck one does after done
 
+	announced    chan struct{} // closed before turn.completed is published
+	announceOnce sync.Once
+
 	cleanupErr error // why cleanup was not confirmed and saved; read it only after done
 
 	mu    sync.Mutex // orders status writes from Cancel/Answer before the turn's final status
@@ -53,6 +57,8 @@ type turn struct {
 }
 
 func (t *turn) running() bool { return !isClosed(t.done) }
+
+func (t *turn) announceEnd() { t.announceOnce.Do(func() { close(t.announced) }) }
 
 func isClosed(ch <-chan struct{}) bool {
 	select {
@@ -72,6 +78,7 @@ type Manager struct {
 	launch         string
 	heartbeatEvery time.Duration
 	sendStopLimit  time.Duration // how long a cancelled Send may take to return
+	settleLimit    time.Duration // how long a request waits for a turn whose end was announced
 
 	startMu sync.Mutex // serializes Start and recovery so the overlap check is atomic
 	pubMu   sync.Mutex // one publish at a time: journal order == delivery order
@@ -105,8 +112,8 @@ func NewManager(store *Store, factory Factory) *Manager {
 	return &Manager{
 		closing: closing, stopVerifying: stopVerifying,
 		store: store, factory: factory, launch: model.RandomHex(16), heartbeatEvery: defaultHeartbeat,
-		sendStopLimit: players.SendStopTimeout,
-		players:       map[string]players.Player{}, turns: map[string]*turn{},
+		sendStopLimit: players.SendStopTimeout, settleLimit: settleLimit,
+		players: map[string]players.Player{}, turns: map[string]*turn{},
 		subs: map[string]map[*Subscription]struct{}{}, paths: map[string]string{},
 		permissions: map[string]map[string]bool{}, leases: map[string]lease{}, snapRev: map[string]int64{},
 		holds: map[string][]string{}, runs: map[string]context.CancelFunc{}, runIdle: defaultRunIdle, verifyTimeout: defaultVerifyTime, prCommand: runGH,
@@ -198,9 +205,29 @@ func (m *Manager) Busy(sid string) bool {
 	return t != nil && t.running()
 }
 
+// settle waits for the session's turn if its end was already announced. The page lets the user
+// go on as soon as it sees that event, but the agent's cleanup comes after it: without this, a
+// quick click was refused because "a turn is running". After settleLimit the caller refuses as
+// before. Hold no lock here: the end of a turn needs them.
+func (m *Manager) settle(sid string) {
+	m.mu.Lock()
+	t := m.turns[sid]
+	m.mu.Unlock()
+	if t == nil || !isClosed(t.announced) {
+		return
+	}
+	timer := time.NewTimer(m.settleLimit)
+	defer timer.Stop()
+	select { // the caller looks again
+	case <-t.done:
+	case <-timer.C:
+	}
+}
+
 // StartWithImages is Start for a prompt with attached images (already stored by
 // Store.SaveAttachments). Agents that cannot look at images refuse the turn.
 func (m *Manager) StartWithImages(sid string, prompt any, images []Attachment) error {
+	m.settle(sid)
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
 	m.mu.Lock()
@@ -280,7 +307,7 @@ func (m *Manager) StartWithImages(sid string, prompt any, images []Attachment) e
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t = &turn{cancel: cancel, done: make(chan struct{}), returned: make(chan struct{})}
+	t = &turn{cancel: cancel, done: make(chan struct{}), returned: make(chan struct{}), announced: make(chan struct{})}
 	ls := lease{lock: lock, owner: owner}
 	m.mu.Lock()
 	m.paths[sid] = cwd
@@ -410,7 +437,7 @@ func (m *Manager) run(ctx context.Context, sid, prompt string, images []players.
 	reportGitSettings := m.watchGitSettings(sid) // before the agent can change any
 	runCtx, stopRun := context.WithCancel(ctx)
 	out := &turnOutcome{status: "idle"}
-	emit := func(e players.Event) { m.handleEvent(runCtx, stopRun, sid, e, out) }
+	emit := func(e players.Event) { m.handleEvent(runCtx, stopRun, sid, e, out, t) }
 	sent := make(chan error, 1)
 	go func() {
 		defer close(t.returned)
@@ -464,6 +491,7 @@ func (m *Manager) run(ctx context.Context, sid, prompt string, images []players.
 		if status == "cancelled" {
 			reason = "cancelled"
 		}
+		t.announceEnd()
 		m.publishQuiet(sid, map[string]any{"type": players.TurnCompleted, "stop_reason": reason})
 	}
 	reportGitSettings()
@@ -495,7 +523,7 @@ func (m *Manager) run(ctx context.Context, sid, prompt string, images []players.
 
 // handleEvent is the turn's emit callback. Events after the turn was cancelled or
 // after Send returned are dropped, like events after Python's task cancellation.
-func (m *Manager) handleEvent(ctx context.Context, stop func(), sid string, e players.Event, out *turnOutcome) {
+func (m *Manager) handleEvent(ctx context.Context, stop func(), sid string, e players.Event, out *turnOutcome, t *turn) {
 	out.mu.Lock()
 	defer out.mu.Unlock()
 	if out.finished || ctx.Err() != nil {
@@ -527,6 +555,7 @@ func (m *Manager) handleEvent(ctx context.Context, stop func(), sid string, e pl
 		default:
 			out.status = "idle"
 		}
+		t.announceEnd()
 	}
 	if _, err := m.Publish(sid, e.ToMap()); err != nil {
 		out.failure = err

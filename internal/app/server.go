@@ -548,6 +548,7 @@ func (a *App) messages(w http.ResponseWriter, r *http.Request, sid string) error
 	var images []Attachment
 	if raw, ok := data["images"]; ok && raw != nil {
 		// Refuse early, before decoding and writing up to 20 MB of images.
+		a.Manager.settle(sid)
 		if a.Manager.Busy(sid) {
 			return conflictErr("A turn is already running in this session")
 		}

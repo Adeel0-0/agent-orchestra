@@ -343,8 +343,8 @@ impl Manager {
 
     /// Waits for the session's turn if its end was already announced. The page lets the user
     /// go on as soon as it sees that event, but the agent's cleanup comes after it. Without
-    /// this, a quick click was refused because "a turn is running". Go has no such wait
-    /// (`PORTING.md`). After [`Manager::settle_limit`] the caller refuses as before.
+    /// this, a quick click was refused because "a turn is running" (Go: `settle`).
+    /// After [`Manager::settle_limit`] the caller refuses as before.
     ///
     /// Hold no lock here: the end of a turn needs them.
     pub(crate) fn settle(&self, sid: &str) {
