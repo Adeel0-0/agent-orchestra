@@ -5,7 +5,8 @@ name: Rust packages
 # hand (Actions, Rust packages, Run workflow). It publishes nothing: that stays a separate,
 # deliberate step, as with Go's tools/release, which still makes the packages people use.
 #
-# A pull request that changes how packages are made runs it too, with a made-up version.
+# A pull request that changes how packages are made, or how signals are caught, runs it too,
+# with a made-up version.
 on:
   workflow_dispatch:
     inputs:
@@ -20,6 +21,10 @@ on:
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
+      # Only this trial runs the macOS signal check on a Mac.
+      - crates/orchestra-platform/src/signals.rs
+      - crates/orchestra-platform/src/signals/**
+      - crates/orchestra/src/interrupt.rs
 
 permissions:
   contents: read

@@ -145,7 +145,7 @@ if [ "$os" != windows ]; then
     sleep 0.1
   done
   if kill -0 "$server" 2> /dev/null; then
-    echo "serve went on after a hangup" >&2
+    echo "serve went on after a hangup (expected if this script itself runs under nohup)" >&2
     exit 1
   fi
   code=0
