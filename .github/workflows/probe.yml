@@ -5,11 +5,26 @@ on:
 permissions:
   contents: read
 jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        fix: [with, without]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.fix == 'without'
+        run: sed -i 's/^const SHARING_RETRIES: .*/const SHARING_RETRIES: usize = 1;/' crates/orchestra/src/core/bus.rs && grep -n SHARING_RETRIES crates/orchestra/src/core/bus.rs
+      - run: cargo test --locked -p orchestra --lib gitsync::snapshot 2>&1 | grep -E '^test |^error|panicked|Err'
   probe:
     strategy:
       fail-fast: false
       matrix:
-        part: [index, handoff-1, handoff-2, handoff-3]
+        part: [handoff-1, handoff-2, handoff-3]
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:
