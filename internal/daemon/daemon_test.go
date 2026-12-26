@@ -100,6 +100,8 @@ func (f *repoFixture) agentFinishes(d *Daemon, status string) {
 	}
 	if res, err := Release(d.Locks, d.Bus, "claude", status, "", false, d.Git); !res.Released || err != nil {
 		f.t.Fatalf("release: %+v %v", res, err)
+	} else if res.NoSnapshot {
+		f.t.Fatalf("release could not record the work, so the daemon will skip it: %s", d.Git.LastError)
 	}
 }
 
