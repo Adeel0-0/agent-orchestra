@@ -272,7 +272,8 @@ fn images_are_not_stored_when_the_session_is_busy() {
     f.app.inner.manager.wait(&sid);
 }
 
-/// Go: `TestAMessageRightAfterTheEndOfATurnWaitsForIt`, `TestAnImageRight...`. A message sent as soon as the page was told that
+/// Go: `TestAMessageRightAfterTheEndOfATurnWaitsForIt` and
+/// `TestAnImageRightAfterTheEndOfATurnWaitsForIt`. A message sent as soon as the page was told that
 /// the turn ended waits until the server is done with it, with or without images.
 #[test]
 fn a_message_right_after_the_end_of_a_turn_waits_for_it() {

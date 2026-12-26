@@ -86,11 +86,14 @@ impl Manager {
             .enable_time()
             .build()
             .map_err(|err| RunError(format!("could not follow session {sid}: {err}")))?;
-        // A message sent by hand may just be ending: its end is not this turn's.
-        self.settle(sid);
+        self.settle(sid); // a message sent by hand may just be ending
+        if ctx.is_cancelled() {
+            return Err(RunError("context canceled".to_owned()));
+        }
         let mut after = with_store(&self.store, |s| s.last_seq(sid))?;
         let mut sub = self.hub.subscribe(&self.store, sid, after)?;
-        self.start(sid, &Value::String(prompt.to_owned()), &[])
+        let sent = self
+            .start_turn(sid, &Value::String(prompt.to_owned()), &[])
             .map_err(|err| {
                 RunError(format!(
                     "could not start the next turn in session {sid} (was it used or closed by hand?): {err}"
@@ -132,6 +135,9 @@ impl Manager {
                 }
             };
             after = rec.seq;
+            if rec.seq <= sent {
+                continue; // of a turn before this one, which ended after `last_seq` was read
+            }
             let mut event = gojson::decode(rec.payload.as_bytes())
                 .ok()
                 .and_then(Value::into_object)

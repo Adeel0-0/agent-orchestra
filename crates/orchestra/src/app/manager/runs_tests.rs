@@ -12,8 +12,9 @@ use super::*;
 use crate::app::gitrun::GIT_OUTPUT_LIMIT;
 use crate::app::manager::Factory;
 use crate::app::manager::isolated::tests::{Review, read};
-use crate::app::manager::review::tests::conflict_text;
+use crate::app::manager::review::tests::{announced_turn, conflict_text};
 use crate::app::worktree::tests::{git, write_file};
+use crate::core::model::Map;
 use crate::gojson;
 use crate::players::{
     CleanupError, ERROR, Emit, Event, FILE_CHANGED, PERMISSION_REQUESTED, PermissionError, Player,
@@ -1429,4 +1430,66 @@ fn a_verification_that_cannot_start_is_noted() {
     let sid = &run.state.members[0].session_id;
     assert!(run.state.verify[sid].ok, "{run:?}");
     assert_eq!(run.state.verify.len(), 1);
+}
+
+/// Go: `TestARunIgnoresTheEndOfTheTurnBeforeItsOwn`. A turn sent by hand can end between a run's
+/// first look and the start of its own turn. Its answer and its end are not the run's.
+#[test]
+fn a_run_ignores_the_end_of_the_turn_before_its_own() {
+    let Some(f) = Review::new("a_run_ignores_the_end_before") else {
+        return;
+    };
+    let session = f.isolated();
+    f.on_send(&session.id, || ()); // its turn ends without a word
+    let waiting = lock(&f.manager.start_mu); // the run can look, but not start
+    let run = std::thread::spawn({
+        let (manager, sid) = (Arc::clone(&f.manager), session.id.clone());
+        move || manager.run_turn(&Context::new(), &sid, "from the run", false)
+    });
+    let until = Instant::now() + Duration::from_secs(5);
+    while f.manager.hub.subscribers(&session.id) == 0 {
+        assert!(Instant::now() < until, "the run doesn't follow the session");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    for (kind, key, value) in [
+        ("message.user", "text", "by hand"),
+        (TEXT_DELTA, "text", "not the run's answer"),
+        (TURN_COMPLETED, "stop_reason", "error"),
+    ] {
+        let event = Map::from([
+            ("type".to_owned(), string(kind)),
+            (key.to_owned(), string(value)),
+        ]);
+        f.manager.publish(&session.id, &event).unwrap();
+    }
+    with_store(&f.manager.store, |s| s.end_turn(&session.id, "idle", true)).unwrap();
+    drop(waiting);
+    let Ok(res) = run.join().unwrap() else {
+        panic!("the run's turn failed");
+    };
+    assert_eq!((res.stop.as_str(), res.text.as_str()), ("end_turn", ""));
+}
+
+/// Go: `TestARunCancelledWhileItWaitsStartsNothing`.
+#[test]
+fn a_run_cancelled_while_it_waits_starts_nothing() {
+    let Some(f) = Review::new("a_run_cancelled_while_it_waits") else {
+        return;
+    };
+    let (session, cleaned) = announced_turn(&f);
+    let ctx = Context::new();
+    let user = std::thread::spawn({
+        let ctx = ctx.clone();
+        move || {
+            std::thread::sleep(Duration::from_millis(100));
+            ctx.cancel();
+            cleaned.send(()).unwrap();
+        }
+    });
+    let Err(err) = f.manager.run_turn(&ctx, &session.id, "from the run", false) else {
+        panic!("the cancelled run went on");
+    };
+    user.join().unwrap();
+    assert_eq!(err.0, "context canceled");
+    assert_eq!(f.events(&session.id, "message.user").len(), 1);
 }

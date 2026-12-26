@@ -366,6 +366,17 @@ impl Manager {
         images: &[Attachment],
     ) -> Result<(), ApiError> {
         self.settle(sid);
+        self.start_turn(sid, prompt, images).map(|_| ())
+    }
+
+    /// Begins the turn without waiting for one that is ending. The result is the number of the
+    /// journaled message: this turn's events come after it.
+    fn start_turn(
+        self: &Arc<Self>,
+        sid: &str,
+        prompt: &Value,
+        images: &[Attachment],
+    ) -> Result<i64, ApiError> {
         let _start = lock(&self.start_mu);
         if self.state().closed {
             return Err(conflict("Session manager is shutting down"));
@@ -433,7 +444,7 @@ impl Manager {
         text: &str,
         images: &[Attachment],
         ls: &Lease,
-    ) -> Result<(), ApiError> {
+    ) -> Result<i64, ApiError> {
         let player = self.player_for(sid, session, cwd)?;
         let mut pics = Vec::new();
         let mut user = event(
@@ -466,7 +477,7 @@ impl Manager {
         let sender = self.park()?;
         let heartbeat = self.park()?;
         self.remember_route(&session.project_id); // before this turn can change it
-        self.publish(sid, &user)?;
+        let sent = self.publish(sid, &user)?.seq;
         let turn = Arc::new(Turn {
             ctx: Context::new(),
             done: Latch::new(),
@@ -494,7 +505,7 @@ impl Manager {
         };
         // The parked thread is waiting, so sending cannot fail.
         let _ = coordinator.send(Box::new(move || job.run()));
-        Ok(())
+        Ok(sent)
     }
 
     /// Starts a thread that waits for its job.

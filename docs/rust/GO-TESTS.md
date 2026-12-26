@@ -105,6 +105,8 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestACommitDoesNotWaitForEver` |  | pass | `app::manager::review::tests::a_commit_does_not_wait_for_ever` |
 | `TestACommitDuringATurnIsRefusedAtOnce` |  | pass | `app::manager::review::tests::review_actions_need_an_idle_isolated_session` (without a time limit) |
 | `TestAMessageRightAfterTheEndOfATurnWaitsForIt`, `TestAnImageRightAfterTheEndOfATurnWaitsForIt` |  | pass | `app::turns::tests::a_message_right_after_the_end_of_a_turn_waits_for_it` |
+| `TestARunIgnoresTheEndOfTheTurnBeforeItsOwn` |  | pass | `app::manager::runs::tests::a_run_ignores_the_end_of_the_turn_before_its_own` |
+| `TestARunCancelledWhileItWaitsStartsNothing` |  | pass | `app::manager::runs::tests::a_run_cancelled_while_it_waits_starts_nothing` |
 | `TestReviewActionsNeverRunHooksTheAgentWrote` |  | pass | `app::manager::review::tests::review_actions_never_run_hooks_the_agent_wrote` |
 | `TestReviewHoldsResolveALinkedDataFolder` |  | pass | `app::manager::review::tests::review_holds_resolve_a_linked_data_folder` |
 | `TestReviewPromptStaysUnderThePromptLimit` |  | pass | `app::manager::runs::prompts::tests::review_prompt_stays_under_the_prompt_limit` (extra: `prompts_read_like_go`) |

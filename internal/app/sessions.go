@@ -228,56 +228,63 @@ func (m *Manager) settle(sid string) {
 // Store.SaveAttachments). Agents that cannot look at images refuse the turn.
 func (m *Manager) StartWithImages(sid string, prompt any, images []Attachment) error {
 	m.settle(sid)
+	_, err := m.startTurn(sid, prompt, images)
+	return err
+}
+
+// startTurn begins the turn without waiting for one that is ending. It returns the number of the
+// journaled message: this turn's events come after it.
+func (m *Manager) startTurn(sid string, prompt any, images []Attachment) (int64, error) {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
 	m.mu.Lock()
 	closed := m.closed
 	m.mu.Unlock()
 	if closed {
-		return conflictErr("Session manager is shutting down")
+		return 0, conflictErr("Session manager is shutting down")
 	}
 	text, ok := prompt.(string)
 	if !ok || pyStrip(text) == "" || len(text) > maxPromptBytes {
-		return requestErr("prompt must contain 1 to 262144 UTF-8 bytes")
+		return 0, requestErr("prompt must contain 1 to 262144 UTF-8 bytes")
 	}
 	session, err := m.store.Session(sid)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if closedStatus(session.Status) {
-		return conflictErr("This session was " + session.Status + "; start a new session")
+		return 0, conflictErr("This session was " + session.Status + "; start a new session")
 	}
 	m.mu.Lock()
 	t := m.turns[sid]
 	m.mu.Unlock()
 	if t != nil && t.running() {
-		return conflictErr("A turn is already running in this session")
+		return 0, conflictErr("A turn is already running in this session")
 	}
 	folder, err := m.folderOf(session)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	cwd, err := resolveStrict(folder)
 	if err != nil {
-		return requestErr("Project folder is missing or inaccessible")
+		return 0, requestErr("Project folder is missing or inaccessible")
 	}
 	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
-		return requestErr("Project path is no longer a folder")
+		return 0, requestErr("Project path is no longer a folder")
 	}
 	if err := m.checkOverlap(cwd); err != nil {
-		return err
+		return 0, err
 	}
 	lock, err := openRuntimeLock(cwd)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	owner := "session-" + sid + "-" + m.launch
 	acquired, err := lock.Acquire(sid, owner, "local app turn", writerLeaseSeconds, false)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if !acquired {
-		return conflictErr("The project writer lock is held by another agent")
+		return 0, conflictErr("The project writer lock is held by another agent")
 	}
 	started := false
 	defer func() {
@@ -287,13 +294,13 @@ func (m *Manager) StartWithImages(sid string, prompt any, images []Attachment) e
 	}()
 	player, err := m.playerFor(sid, session, cwd)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var pics []players.Image
 	userEvent := map[string]any{"type": "message.user", "text": text}
 	if len(images) > 0 {
 		if is, ok := player.(players.ImageSender); !ok || !is.AcceptsImages() {
-			return requestErr("This agent cannot look at images. Use Codex, Claude Code or an OpenRouter model with vision.")
+			return 0, requestErr("This agent cannot look at images. Use Codex, Claude Code or an OpenRouter model with vision.")
 		}
 		var meta []any
 		for _, a := range images {
@@ -303,8 +310,9 @@ func (m *Manager) StartWithImages(sid string, prompt any, images []Attachment) e
 		userEvent["images"] = meta // names only; the pictures stay in the data folder
 	}
 	m.rememberRoute(session.ProjectID) // before this turn can change it
-	if _, err := m.Publish(sid, userEvent); err != nil {
-		return err
+	sent, err := m.Publish(sid, userEvent)
+	if err != nil {
+		return 0, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t = &turn{cancel: cancel, done: make(chan struct{}), returned: make(chan struct{}), announced: make(chan struct{})}
@@ -316,7 +324,7 @@ func (m *Manager) StartWithImages(sid string, prompt any, images []Attachment) e
 	m.mu.Unlock()
 	started = true
 	go m.run(ctx, sid, text, pics, player, ls, t)
-	return nil
+	return sent.Seq, nil
 }
 
 func (m *Manager) checkOverlap(cwd string) error {

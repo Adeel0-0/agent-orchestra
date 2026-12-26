@@ -2,7 +2,9 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -109,5 +111,67 @@ func TestACommitDuringATurnIsRefusedAtOnce(t *testing.T) {
 	}
 	if took := time.Since(began); took > settleLimit/2 {
 		t.Fatalf("refused only after %v", took)
+	}
+}
+
+// A turn sent by hand can end between a run's first look and the start of its own turn. Its
+// answer and its end are not the run's.
+func TestARunIgnoresTheEndOfTheTurnBeforeItsOwn(t *testing.T) {
+	f := newReviewFixture(t)
+	session := f.isolated()
+	player := newControlledPlayer()
+	player.proceed.Set()
+	f.manager.factory = func(Session, string) (players.Player, error) { return player, nil }
+	type outcome struct {
+		res turnResult
+		err error
+	}
+	done := make(chan outcome, 1)
+	f.manager.startMu.Lock() // the run can look, but not start
+	go func() {
+		res, err := f.manager.runTurn(context.Background(), session.ID, "from the run", false)
+		done <- outcome{res, err}
+	}()
+	eventually(t, "the run follows the session", func() bool {
+		f.manager.mu.Lock()
+		defer f.manager.mu.Unlock()
+		return len(f.manager.subs[session.ID]) > 0
+	})
+	for _, event := range []map[string]any{
+		{"type": "message.user", "text": "by hand"},
+		{"type": players.TextDelta, "text": "not the run's answer"},
+		{"type": players.TurnCompleted, "stop_reason": "error"},
+	} {
+		if _, err := f.manager.Publish(session.ID, event); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := f.store.EndTurn(session.ID, "idle", true); err != nil {
+		t.Error(err)
+	}
+	f.manager.startMu.Unlock()
+	got := <-done
+	if got.err != nil || got.res.stop != "end_turn" || got.res.text != "firstlast" {
+		t.Fatalf("got %+v, %v", got.res, got.err)
+	}
+}
+
+// A run cancelled while it waits for the turn before its own starts no agent.
+func TestARunCancelledWhileItWaitsStartsNothing(t *testing.T) {
+	f := newReviewFixture(t)
+	session, cleaned := announcedTurn(t, f)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, func() { cancel(); close(cleaned) })
+	if _, err := f.manager.runTurn(ctx, session.ID, "from the run", false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+	sent := 0
+	for _, kind := range f.eventTypes(session.ID) {
+		if kind == "message.user" {
+			sent++
+		}
+	}
+	if sent != 1 {
+		t.Fatalf("%d messages were sent, want only the first", sent)
 	}
 }

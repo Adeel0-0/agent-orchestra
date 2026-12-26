@@ -593,7 +593,7 @@ fn nested_repositories_are_found_in_the_raw_diff() {
 
 /// Starts a turn that changes a file, and returns once its end was announced. The agent is
 /// then still cleaning up, until the channel gets a message.
-fn announced_turn(f: &Review) -> (Session, mpsc::Sender<()>) {
+pub(in crate::app::manager) fn announced_turn(f: &Review) -> (Session, mpsc::Sender<()>) {
     let session = f.isolated();
     let file = worktree(&session).join("greeting.txt");
     f.on_send(&session.id, move || write_file(&file, "changed\n"));
