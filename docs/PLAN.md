@@ -67,7 +67,7 @@ So there are two kinds of player:
 | # | Decision | Choice | Why |
 |---|---|---|---|
 | D1 | Terminal or UI | Both from one command. `orchestra` opens the window, `orchestra chat` stays in the terminal | Same server behind both, so no duplicated logic |
-| D2 | Window technology | Local web UI served by the Python process, shown in a native window with `pywebview`; `--browser` opens it in Chrome instead | No Rust on this machine, so Tauri is out. Electron is 150 MB of the complexity you are avoiding |
+| D2 | Window technology | Local web UI served by the Python process, shown in a native window with `pywebview`; `--browser` opens it in Chrome instead | No Rust on this machine, so Tauri is out. Electron is 150 MB of the complexity you are avoiding. **Changed by the owner on 2026-12-27: Tauri 2**, in `desktop/`; Rust is installed now |
 | D3 | Backend language | Stay in Python 3.12 | The engine is already Python and tested |
 | D4 | Server | `starlette` + `uvicorn`, installed as an optional extra `orchestra[app]` | Needs WebSockets. The core package stays dependency-free |
 | D5 | Frontend | React + Vite + TypeScript, built once and shipped inside the package | Streaming chat, diffs and permission prompts get messy in plain JS. Node 24 is installed |

@@ -85,6 +85,14 @@ repository; `CHECKPOINT.md` records its decisions and the current step.
   `rand` 0.9 (`rand_chacha`, `rand_core`, `ppv-lite86`, `zerocopy`, `zerocopy-derive`)
   for `ws`, `socket2`, `mio` and `signal-hook-registry`. This is a disclosure, not a new
   approval: the list is `cargo tree -p axum -p tokio -e normal --target all`.
+  Approved on 2026-12-27 for the desktop window, as dependencies of `desktop/` only (a
+  workspace of its own with its own `Cargo.lock`): `tauri` `=2.13.1` with default features
+  off and `wry`, `x11`, `tray-icon` and `image-png`; `tauri-plugin-dialog` `=2.9.0` with
+  default features off and `xdg-portal`; `tauri-plugin-single-instance` `=2.5.5`; and
+  `tauri-build` `=2.8.1` with default features off, for its build script. They bring about
+  185 more crates on Windows, five of them MPL-2.0. Other Tauri plugins (updater,
+  notification, window state, ...) need the owner's OK. The page gets no Tauri
+  permissions or commands without a security review.
 - **Toolchain:** `rust-toolchain.toml` pins the Rust version. Don't change it without
   the owner's OK.
 - **Layout:** a workspace at the repository root, with `crates/orchestra` (the app)
