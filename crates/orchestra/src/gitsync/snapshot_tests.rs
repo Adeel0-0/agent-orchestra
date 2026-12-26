@@ -196,3 +196,30 @@ fn snapshot_sees_an_edit_made_right_after_staging() {
     );
     assert_eq!(held, "new");
 }
+
+/// No Go test: Go gives up here. While a git command replaces the index, Windows refuses to
+/// open it for a moment. The handoff would then be skipped.
+#[cfg(windows)]
+#[test]
+fn snapshot_waits_for_an_index_that_is_briefly_in_use() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let repo = new_test_repo();
+    write(&repo, "a.txt", "text");
+    git(&repo.0, &["add", "."]);
+    let index = repo.0.join(".git").join("index");
+    let (from, to) = (index.to_str().unwrap(), repo.0.join("copy"));
+    let held = fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&index)
+        .unwrap();
+    assert!(fs::read(&index).is_err(), "the index isn't in use");
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(75));
+        drop(held);
+    });
+    copy_with_time(from, to.to_str().unwrap()).unwrap();
+    release.join().unwrap();
+    assert_eq!(fs::read(&to).unwrap(), fs::read(&index).unwrap());
+}
