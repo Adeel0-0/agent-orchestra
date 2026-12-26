@@ -97,7 +97,9 @@ repository; `CHECKPOINT.md` records its decisions and the current step.
   denies `unsafe_code`; only the Windows modules of `orchestra-platform` allow it
   (owner, 2026-12-03), plus one Unix module, `process/unix/session.rs`, for a single
   `setsid` call in `pre_exec` so model-run commands get their own session as in Go
-  (owner, 2026-12-11, PR 3C-3). Allowing it anywhere else needs the owner's OK.
+  (owner, 2026-12-11, PR 3C-3), and `signals/apple.rs`, for a single `sigaction` call that
+  only asks macOS whether a signal is ignored (owner, 2026-12-26). Allowing it anywhere
+  else needs the owner's OK.
 - **Errors:** use typed errors. Don't call `unwrap()` or `expect()` on input, files or
   network data. Don't hold a lock across `.await` unless it is needed and explained.
 - **Secrets:** the same rules as Go. Keys live only in the OS keyring, never in the

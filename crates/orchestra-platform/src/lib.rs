@@ -17,6 +17,8 @@ pub mod net;
 pub mod nofollow;
 pub mod process;
 pub mod proctree;
+#[cfg(unix)]
+pub mod signals;
 pub mod terminal;
 mod text;
 

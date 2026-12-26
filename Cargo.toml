@@ -18,6 +18,7 @@ strip = "symbols"
 # keys/windows.rs, nofollow/windows.rs, interrupt/windows.rs (2026-12-08) and
 # links/windows.rs (2026-12-10, PR 3C-3) allow it. One Unix module does too:
 # process/unix/session.rs, for `setsid` in `pre_exec` only (owner, 2026-12-11, PR 3C-3).
+# So does signals/apple.rs, to ask macOS whether a signal is ignored (owner, 2026-12-26).
 # Every other crate and module denies it, and crates/orchestra forbids it outright.
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

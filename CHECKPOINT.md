@@ -1543,3 +1543,11 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Change:** `src/bin/orchestra-rs.rs` is `src/main.rs`, so Cargo names the program `orchestra`, like Go's. Its own warnings, the packages (`orchestra-<version>-<os>-<arch>`), CI and the documents follow. Entries above keep the old name.
 - **Telling the two apart:** Rust packages go to `dist-release/rust/`, Go's to `dist-release/`, because the files have the same names (found in the review). Both print `orchestra <version> (<os>/<arch>)`; give a Rust build for a trial a version such as `v0.1.0-rust.1`.
 - **Next:** the owner's trial with a real agent, then the switch: which program people get, and what happens to the Go code. Still open: `nohup` on macOS, the oldest systems for the packages (PORTING), and the Windows-only Go test without a Rust match (GO-TESTS).
+
+## 2026-12-26 Claude: `nohup` on macOS, and three owner decisions
+
+- **Status / writer:** done and reviewed (`security-reviewer`: nothing above low, three low points fixed); the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `8c27174` (#79 merged, all 27 checks green). Go reference unchanged: `5fec5df`.
+- **Owner decisions (2026-12-26):** one more `unsafe` call, to ask macOS whether a signal is ignored; the packages need macOS 11 and Linux 3.2; the Windows-only Go test of #78 needs no Rust match.
+- **Change:** `orchestra_platform::signals` (Linux reads `/proc/self/status` as before, macOS calls `sigaction` without changing anything). `nohup orchestra serve` now goes on after its terminal is closed there too.
+- **Checks:** the trial run of every Linux and macOS package now closes the "terminal" twice: a normal server must end, one started as by `nohup` must go on. It refuses a program that does either wrong. On a pull request that runs on a real Intel Mac; the Apple-chip package is tried when the workflow is started by hand.
+- **Next:** the owner's trial with a real agent, then the switch. The owner accepted the ten older rows in PORTING that were still open (2026-12-26), so none is waiting any more.

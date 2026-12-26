@@ -107,22 +107,61 @@ fi
 
 # The server: SQLite, and an answer with the token. The output holds the token, so it is
 # never shown.
-"$package" serve --data-dir data > served.txt 2> serve-errors.txt &
-server=$!
-for _ in $(seq 100); do
-  if [ "$(wc -l < served.txt)" -ge 3 ]; then break; fi
-  sleep 0.1
-done
-api=$(tr -d '\r' < served.txt | sed -n 's/^Orchestra API: //p')
-if [ -z "$api" ]; then
-  echo "serve didn't start:" >&2
-  cat serve-errors.txt >&2
-  exit 1
-fi
-tr -d '\r' < served.txt | sed -n 's/^\(Authorization: .*\)$/header = "\1"/p' > curl.txt
-answer=$(curl -sS --noproxy '*' --max-time 20 -K curl.txt "$api/api/projects")
-if [ "$answer" != '[]' ]; then
+serve() { # [ignoring-hangup]
+  : > served.txt
+  if [ "${1:-}" = ignoring-hangup ]; then # as nohup starts a program
+    (trap '' HUP && exec "$package" serve --data-dir data) > served.txt 2> serve-errors.txt &
+  else
+    "$package" serve --data-dir data > served.txt 2> serve-errors.txt &
+  fi
+  server=$!
+  for _ in $(seq 100); do
+    if [ "$(wc -l < served.txt)" -ge 3 ]; then break; fi
+    sleep 0.1
+  done
+  api=$(tr -d '\r' < served.txt | sed -n 's/^Orchestra API: //p')
+  if [ -z "$api" ]; then
+    echo "serve didn't start:" >&2
+    cat serve-errors.txt >&2
+    exit 1
+  fi
+  tr -d '\r' < served.txt | sed -n 's/^\(Authorization: .*\)$/header = "\1"/p' > curl.txt
+}
+answers() {
+  [ "$(curl -sS --noproxy '*' --max-time 20 -K curl.txt "$api/api/projects")" = '[]' ]
+}
+serve
+if ! answers; then
   echo "the server didn't answer as expected" >&2
   exit 1
 fi
-echo "$(basename "$package") runs: version, init, claim, status, release, serve"
+tried='version, init, claim, status, release, serve'
+
+# A closed terminal ends it, unless nohup started it.
+if [ "$os" != windows ]; then
+  kill -HUP "$server"
+  for _ in $(seq 150); do
+    kill -0 "$server" 2> /dev/null || break
+    sleep 0.1
+  done
+  if kill -0 "$server" 2> /dev/null; then
+    echo "serve went on after a hangup (expected if this script itself runs under nohup)" >&2
+    exit 1
+  fi
+  code=0
+  wait "$server" || code=$?
+  server=''
+  if [ "$code" != 0 ]; then
+    echo "serve ended with $code after a hangup, not 0" >&2
+    exit 1
+  fi
+  serve ignoring-hangup
+  kill -HUP "$server"
+  sleep 1
+  if ! answers; then
+    echo "a hangup ended a server started as by nohup" >&2
+    exit 1
+  fi
+  tried="$tried, nohup"
+fi
+echo "$(basename "$package") runs: $tried"
