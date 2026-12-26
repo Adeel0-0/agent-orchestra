@@ -54,6 +54,22 @@ fn request(origin: &str, method: &str, path: &str, extra: &str, body: &str) -> S
     String::from_utf8_lossy(&answer).into_owned()
 }
 
+/// Rust only: a program with a window brings its own folder dialog.
+#[test]
+fn a_window_can_bring_a_folder_dialog() {
+    let dir = TestDir::new("launcher-picker");
+    let mut cfg = config(&dir, Some(Web::embedded()));
+    cfg.folder_picker = Some(Arc::new(|| Ok("/picked/folder".to_owned())));
+    let running = start_runtime(cfg).unwrap();
+    let auth = format!(
+        "Authorization: Bearer {}\r\n",
+        exchange(&running.bootstrap_url().unwrap())
+    );
+    let answer = request(&running.origin(), "GET", "/api/capabilities", &auth, "");
+    assert!(answer.contains("\"native_folder_picker\":true"), "{answer}");
+    running.stop().unwrap();
+}
+
 /// Trades the code in a bootstrap address for the launch token, as the page does.
 fn exchange(url: &str) -> String {
     let (origin, nonce) = url.split_once("/#bootstrap=").unwrap();

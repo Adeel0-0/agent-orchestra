@@ -5,7 +5,7 @@ port and the workspace opens in your default browser. The built UI is embedded i
 the Go binary; after changing `web/`, rebuild it with `cd web; npm ci; npm run build`
 (output goes to `internal/webui/dist`) and rebuild the binary. There is no native
 window yet (the Python version had one through pywebview); `--browser` is accepted
-and changes nothing.
+and changes nothing. A prototype of a real window is in [`desktop/`](../desktop/README.md).
 
 Use **Open folder** to select a project and enter its full local path (there is no
 native folder dialog yet). Choose an installed agent and, for
@@ -14,7 +14,10 @@ left rail keeps projects and durable sessions, the center streams text/tool card
 and inline approvals, and the right pane shows tracked diffs against the session's
 starting commit. Untracked filenames are listed but their contents are not loaded.
 **Allow edit / Allow command** grants one action; **Deny** rejects it. **Stop**
-cancels a turn. Selecting another agent or model starts a fresh session on send.
+cancels a turn. Messages written while the agent works wait above the message box and
+are sent one by one when a turn ends well; after **Stop** or a failed turn they wait for
+**Send now**. They are kept in this window only, for the open session: closing or
+reloading it loses them. Selecting another agent or model starts a fresh session on send.
 
 Settings provide appearance, default agent and default permissions. API keys are
 never entered into this window: use `orchestra openrouter-key` privately in a
@@ -23,12 +26,14 @@ live acceptance. The first-run health check reports available CLIs and setup hin
 
 | Shortcut | Action |
 | --- | --- |
+| Ctrl+O | Open folder |
 | Ctrl+N | New session |
 | Ctrl+K | Switch project |
 | Ctrl+Shift+P | Focus agent selection |
 | Ctrl+, | Settings |
 | Escape | Close a dialog, or stop a running turn |
 | Enter / Shift+Enter | Send / newline |
+| Up / Down in an empty message box | Earlier messages of this session |
 
 macOS command-key equivalents are accepted by the frontend, but macOS/Linux native
 acceptance remains pending. Themes follow the OS by default and can be set to

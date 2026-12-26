@@ -18,9 +18,14 @@ const LAUNCH_FAILED_EXIT: i32 = 2;
 
 /// What the server needs from the rest of the program (Go: `appDependencies`). The
 /// OpenRouter key itself is never handed to the server, only whether there is one.
-fn dependencies(p: &Parsed, web: Option<Web>) -> LaunchConfig {
+///
+/// It also registers OpenRouter, which [`super::run`] has done already but a program with
+/// its own window (`desktop/`) hasn't.
+#[must_use]
+pub fn dependencies(data_dir: &str, web: Option<Web>) -> LaunchConfig {
+    openrouter::register();
     LaunchConfig {
-        data_dir: p.str("data-dir").to_owned(),
+        data_dir: data_dir.to_owned(),
         factory: Some(Arc::new(|session, cwd| {
             registry::player_for_session(session, cwd).map_err(Into::into)
         })),
@@ -34,6 +39,7 @@ fn dependencies(p: &Parsed, web: Option<Web>) -> LaunchConfig {
             Ok(Some(maps.map(Value::Object).collect()))
         })),
         key_present: Some(Arc::new(|| openrouter::health().logged_in == Some(true))),
+        folder_picker: None,
         web,
         log: Some(Arc::new(|line| {
             let _ = writeln!(std::io::stderr(), "{line}");
@@ -44,13 +50,17 @@ fn dependencies(p: &Parsed, web: Option<Web>) -> LaunchConfig {
 
 pub(super) fn cmd_serve(p: &Parsed, io: &mut Io<'_>) -> i32 {
     stop_on_end(io);
-    let served = launcher::serve(dependencies(p, None), &io.stop, io.out);
+    let served = launcher::serve(dependencies(p.str("data-dir"), None), &io.stop, io.out);
     exit(served, io)
 }
 
 pub(super) fn cmd_ui(p: &Parsed, io: &mut Io<'_>) -> i32 {
     stop_on_end(io);
-    let served = launcher::run_ui(dependencies(p, Some(Web::embedded())), &io.stop, io.out);
+    let served = launcher::run_ui(
+        dependencies(p.str("data-dir"), Some(Web::embedded())),
+        &io.stop,
+        io.out,
+    );
     exit(served, io)
 }
 
@@ -61,5 +71,17 @@ fn exit(served: Result<(), LaunchError>, io: &mut Io<'_>) -> i32 {
             let _ = writeln!(io.err, "[FAILED] {err}");
             LAUNCH_FAILED_EXIT
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Rust only: every agent is there for a program that doesn't go through `cli::run`.
+    #[test]
+    fn dependencies_bring_every_agent() {
+        let _ = dependencies("", None);
+        assert!(registry::ids().contains(&"openrouter".to_owned()));
     }
 }

@@ -13,8 +13,8 @@ use orchestra_platform::os_message;
 
 use super::server::{Running, reserve_listener, start};
 use super::{
-    App, AppConfig, BOOTSTRAP_TTL, Factory, KeyPresent, Log, ModelCatalog, NewAppError,
-    PlayerHealthCheck, RandomError, UiAssetsMissing, Web,
+    App, AppConfig, BOOTSTRAP_TTL, Factory, FolderPicker, KeyPresent, Log, ModelCatalog,
+    NewAppError, PlayerHealthCheck, RandomError, UiAssetsMissing, Web,
 };
 use crate::core::bus::StopSignal;
 use crate::store::{Store, StoreError};
@@ -27,8 +27,8 @@ const WAIT_STEP: Duration = Duration::from_secs(3600);
 pub type OpenBrowser = Box<dyn Fn(&str) -> io::Result<()>>;
 
 /// What the server needs from the rest of the program (Go: `LaunchConfig`, with the parts
-/// of `Config` that the launcher doesn't fill in itself). There is no native window, so
-/// there is never a folder picker, and the launch token is always a new one.
+/// of `Config` that the launcher doesn't fill in itself). The launch token is always a new
+/// one.
 #[derive(Default)]
 pub struct LaunchConfig {
     /// The data folder; "" is `~/.orchestra`.
@@ -41,6 +41,9 @@ pub struct LaunchConfig {
     pub models: Option<ModelCatalog>,
     /// Checks the keyring for a saved key.
     pub key_present: Option<KeyPresent>,
+    /// The system's folder dialog, for a program with a window (`desktop/`); in the
+    /// browser there is none.
+    pub folder_picker: Option<FolderPicker>,
     /// The UI, for [`run_ui`]; [`serve`] never uses it.
     pub web: Option<Web>,
     /// Where failures are logged.
@@ -128,7 +131,7 @@ pub fn start_runtime(cfg: LaunchConfig) -> Result<Running, LaunchError> {
         player_health: cfg.player_health,
         models: cfg.models,
         key_present: cfg.key_present,
-        folder_picker: None,
+        folder_picker: cfg.folder_picker,
         web: cfg.web,
         log: cfg.log,
         factory: cfg.factory,
@@ -249,8 +252,13 @@ fn browser_command() -> io::Result<(PathBuf, &'static [&'static str])> {
     Ok((program, &[]))
 }
 
-/// Hands `url` to the default browser without waiting for it (Go: `openBrowser`).
-fn open_browser(url: &str) -> io::Result<()> {
+/// Hands `url` to the default browser without waiting for it (Go: `openBrowser`). The
+/// caller checks where an address that isn't its own leads.
+///
+/// # Errors
+///
+/// The browser couldn't be started.
+pub fn open_browser(url: &str) -> io::Result<()> {
     let (program, args) = browser_command()?;
     let mut child = Command::new(program)
         .args(args)

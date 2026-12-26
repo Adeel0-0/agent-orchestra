@@ -256,3 +256,30 @@ fn git_diff_drains_large_output_and_reports_explicit_cap() {
     let failing = git_read(&cwd, GIT_OUTPUT_LIMIT, &["diff", "no-such-base", "--"]).unwrap();
     assert!(failing.is_none(), "failing git command returned output");
 }
+
+/// Rust only (PORTING.md): the page asks for the status while a commit may run. Git would
+/// take the index lock then, only to save what it learned about unchanged files, and the
+/// commit would fail.
+#[test]
+fn asking_for_the_status_leaves_the_index_alone() {
+    if !have_git("asking_for_the_status_leaves_the_index_alone") {
+        return;
+    }
+    let dir = TestDir::new("gitrun-status");
+    fs::create_dir_all(dir.path()).unwrap();
+    let root = dir.path().to_str().unwrap();
+    let file = dir.path().join("a.txt");
+    fs::write(&file, "same\n").unwrap();
+    for args in [&["init", "-q"][..], &["add", "a.txt"]] {
+        git_run(root, GIT_TIMEOUT, args).unwrap();
+    }
+    // The same text with another time: git has to look again, and would save that.
+    let earlier = std::time::SystemTime::now() - Duration::from_secs(3600);
+    let handle = fs::File::options().write(true).open(&file).unwrap();
+    handle.set_modified(earlier).unwrap();
+    drop(handle);
+    let index = dir.path().join(".git").join("index");
+    let before = fs::read(&index).unwrap();
+    git_run(root, GIT_TIMEOUT, &["status", "--porcelain=v1"]).unwrap();
+    assert!(fs::read(&index).unwrap() == before, "git rewrote the index");
+}

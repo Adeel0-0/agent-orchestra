@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Orchestra",
+  "version": "0.0.0",
+  "identifier": "cloud.adeel.orchestra",
+  "build": { "frontendDist": "./assets" },
+  "app": { "windows": [], "security": { "csp": "default-src 'none'", "capabilities": [] } },
+  "bundle": { "active": false, "icon": ["icons/icon.ico", "icons/icon.png"] }
+}

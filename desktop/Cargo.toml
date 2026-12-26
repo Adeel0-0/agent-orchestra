@@ -1,0 +1,42 @@
+# A prototype of the desktop window (docs/UI-FEATURES.md, D1). It is a workspace of its
+# own, so its crates stay out of the main Cargo.lock.
+[workspace]
+
+[package]
+name = "orchestra-desktop"
+description = "Agent Orchestra in a window of its own (prototype)"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+default-run = "Orchestra"
+
+# What people start: it has no console, and starts the app with a hidden one.
+[[bin]]
+name = "Orchestra"
+path = "src/bin/launcher.rs"
+
+[[bin]]
+name = "orchestra-desktop"
+path = "src/main.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[dependencies]
+orchestra = { path = "../crates/orchestra" }
+orchestra-platform = { path = "../crates/orchestra-platform" }
+# Approved by the owner on 2026-12-27, for this package only, with these features.
+tauri = { version = "=2.13.1", default-features = false, features = ["wry", "x11", "tray-icon", "image-png"] }
+tauri-plugin-dialog = { version = "=2.9.0", default-features = false, features = ["xdg-portal"] }
+tauri-plugin-single-instance = "=2.5.5"
+
+[build-dependencies]
+tauri-build = { version = "=2.8.1", default-features = false }
+
+[profile.dev]
+debug = false
