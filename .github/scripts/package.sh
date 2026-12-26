@@ -4,7 +4,8 @@
 # C compiler (for SQLite and ring), so rust-packages.yml runs this on six machines.
 # Usage, from anywhere in the repository:
 #   .github/scripts/package.sh <version, such as v1.2.3> <Rust target> [--build-only]
-# The package goes to dist-release/. Nothing is published.
+# The package goes to dist-release/rust/, apart from Go's packages of the same name. Nothing is
+# published.
 #
 # Like Go's packages, each one is a single file that needs nothing installed: Linux is linked
 # with musl instead of the system's C library, whose version would matter, and Windows holds
@@ -47,8 +48,8 @@ joined=$(printf '%s\037' "${flags[@]}") # Cargo's separator, as a folder's name 
 ORCHESTRA_VERSION=$version CARGO_ENCODED_RUSTFLAGS=${joined%?} \
   cargo build --locked --release -p orchestra --bin orchestra --target "$target"
 
-mkdir -p dist-release
-package=$PWD/dist-release/orchestra-$version-$os-$arch$exe
+mkdir -p dist-release/rust
+package=$PWD/dist-release/rust/orchestra-$version-$os-$arch$exe
 cp "$built" "$package"
 echo "built $(basename "$package"): $(wc -c < "$package" | tr -d ' ') bytes"
 
