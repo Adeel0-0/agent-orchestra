@@ -70,6 +70,13 @@ func startInBackground(t *testing.T, d *Daemon) (done <-chan error, stop func())
 			t.Error("first daemon did not stop")
 		}
 	}
+	t.Cleanup(func() { // runs after stop
+		if t.Failed() { // say what the daemon did instead
+			for _, e := range d.Bus.ReadEvents(0, 1000) {
+				t.Logf("event %s from %s: %v", e.EventType, e.SourceAgent, e.Payload)
+			}
+		}
+	})
 	t.Cleanup(stop)
 	return ch, stop
 }

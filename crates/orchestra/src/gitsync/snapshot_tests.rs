@@ -196,3 +196,34 @@ fn snapshot_sees_an_edit_made_right_after_staging() {
     );
     assert_eq!(held, "new");
 }
+
+/// Go: `TestCopyWaitsForAnIndexThatGitIsReplacing`, where Go has to try again. While git replaces the
+/// index, it holds the file with the right to delete it. Windows then refuses everyone who
+/// doesn't share that right, as Go's `os.ReadFile` doesn't.
+#[cfg(windows)]
+#[test]
+fn snapshot_reads_an_index_that_git_is_replacing() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const DELETE: u32 = 0x0001_0000;
+    const SHARE_READ_WRITE: u32 = 1 | 2;
+    const SHARE_ALL: u32 = SHARE_READ_WRITE | 4;
+
+    let repo = new_test_repo();
+    write(&repo, "a.txt", "text");
+    git(&repo.0, &["add", "."]);
+    let index = repo.0.join(".git").join("index");
+    let _replacing = fs::File::options()
+        .access_mode(DELETE)
+        .share_mode(SHARE_ALL)
+        .open(&index)
+        .unwrap();
+    let like_go = fs::File::options()
+        .read(true)
+        .share_mode(SHARE_READ_WRITE)
+        .open(&index);
+    assert_eq!(like_go.unwrap_err().raw_os_error(), Some(32));
+
+    let copy = repo.0.join("copy");
+    copy_with_time(index.to_str().unwrap(), copy.to_str().unwrap()).unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), fs::read(&index).unwrap());
+}

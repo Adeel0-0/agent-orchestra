@@ -1551,3 +1551,14 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Change:** `orchestra_platform::signals` (Linux reads `/proc/self/status` as before, macOS calls `sigaction` without changing anything). `nohup orchestra serve` now goes on after its terminal is closed there too.
 - **Checks:** the trial run of every Linux and macOS package now closes the "terminal" twice: a normal server must end, one started as by `nohup` must go on. It refuses a program that does either wrong. On a pull request that runs on a real Intel Mac; the Apple-chip package is tried when the workflow is started by hand.
 - **Next:** the owner's trial with a real agent, then the switch. The owner accepted the ten older rows in PORTING that were still open (2026-12-26), so none is waiting any more.
+
+## 2026-12-26 Claude: Go skips a handoff while git replaces its index (Windows)
+
+- **Status / writer:** done and reviewed (`security-reviewer`: nothing above low); the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `b87624b` (#80 merged, all 27 checks green). Go reference unchanged: `5fec5df`.
+- **Why:** Go's `TestHandoffIsNotPublishedToAnAddressChangedWhileTheDaemonRuns` failed once on Windows (#80) without saying what the daemon did.
+- **Found:** `release` and the daemon read git's index with one try. While another git (the daemon's own `git status`) replaces it, Windows now and then refuses Go, and the handoff is skipped. No work is lost, but it isn't published. **Rust isn't affected:** 0 of 481700 reads refused, against 161 of 143961 in Go.
+- **Change:** Go tries again, up to five times (owner, 2026-12-26: an exception to "ordinary bugs in Rust only", because people use Go today and its test kept failing). Rust is unchanged; a Rust test keeps it that way, a row in PORTING explains it, and Go's test helpers print the reason and the daemon's events when a handoff test fails. A retry in Rust was tried and taken out again: it wasn't needed.
+- **Confirmed:** in #81's CI the same Go test failed again, and the new message named this reason. #80's run didn't record its own.
+- **Go reference:** Rust needs no change for this. When #81 is merged, its commit on `main` becomes the reference.
+- **Open, separate:** Go's `internal/runner` tests crashed again with 0xc0000005 on Windows (#81, first run), with #78's fix in place. Go's own runtime memory was damaged. #78's explanation was incomplete, and the cause isn't known.
+- **Next:** the owner's trial with a real agent, then the switch.
