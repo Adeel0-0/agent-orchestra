@@ -1585,3 +1585,11 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Reviews (`security-reviewer`, code):** 3 high, 7 medium, 8 low (two of them found twice). Fixed: the dialog plugin replaces `window.confirm`, so "Confirm processes stopped" would have gone ahead without asking in the window (now a dialog of the page); a held message could be sent after Stop or after switching sessions; Go refuses a message while it cleans up after a turn, so the page tries again; lost text when sending fails; Escape while an input method composes; images dropped on the window; downloads are refused; and the smaller points. Left: on Linux and macOS a signal must stop the agents before the window is used there (`desktop/README.md`).
 - **After the review:** the page's unit and browser tests on both servers, `desktop/` checks and the real window ran again. The long Go, Rust and comparison suites ran before the review fixes, which changed only `web/`, `desktop/` and documents.
 - **Next:** installer, system notifications, window size, a CI job for `desktop/`; each new plugin needs approval.
+
+## 2026-12-27 Claude: a commit no longer collides with the page's status request (Rust)
+
+- **Status / writer:** done; writer Claude (Auto-fix on PR #82). `main` (#81) is merged in.
+- **Bug:** the browser tests on Rust failed once in CI: `GET /review` runs `git status`, which took the index lock to save file times, and a commit at that moment failed at staging. Go has the same.
+- **Fix:** `gitrun` passes `--no-optional-locks`, as `gitread` always did. Rust only (owner's rule for ordinary bugs); a new PORTING row. Until the switch, Go's browser job can still fail this way.
+- **Checks:** the new test fails without the fix; 286 app tests, clippy, and the browser tests on Rust three times.
+- **In progress (nothing in the repository yet):** the owner asked for a full redesign with several agents, and global design skills. It gets its own branch after PR #82.

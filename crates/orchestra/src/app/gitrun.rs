@@ -164,7 +164,8 @@ pub(crate) fn git_run_with(
         "submodule.recurse=false",
     ];
     argv.extend(config.iter().map(String::as_str));
-    argv.extend(["--no-pager", "-C", cwd]);
+    // `status` must not take the index lock: a commit may need it (PORTING.md).
+    argv.extend(["--no-optional-locks", "--no-pager", "-C", cwd]);
     argv.extend_from_slice(args);
     let Some(git) = find::resolve("git") else {
         if expired() {
