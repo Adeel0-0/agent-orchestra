@@ -600,6 +600,7 @@ test("session search, slash commands and desktop notification setting", async ({
   await reading.click();
   await expect(page.locator(".message.user")).toHaveCount(1);
   const foot = page.getByRole("region", { name: "Next for you" });
+  // Soon, although all was quiet a moment ago. More time here would hide a watch that sleeps.
   await expect(foot).toContainText("Background task needs approval");
   // The pointer still rests on the sessions: nothing may move below it. The line at the foot
   // says it meanwhile, and the list follows when the pointer has left.

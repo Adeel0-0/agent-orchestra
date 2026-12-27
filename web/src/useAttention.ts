@@ -53,6 +53,7 @@ export function useAttention({
   );
   const latest = useRef({ lists, current, refreshCurrent });
   latest.current = { lists, current, refreshCurrent };
+  const plan = useRef(() => {});
 
   useEffect(() => {
     let stopped = false,
@@ -99,12 +100,17 @@ export function useAttention({
           }),
       );
       looking = false;
-      if (!stopped)
+      plan.current();
+    }
+    plan.current = () => {
+      clearTimeout(timer);
+      // A look that is under way plans the next one itself.
+      if (!stopped && !looking)
         timer = window.setTimeout(
           look,
           isActive(latest.current.lists) ? BUSY_MS : QUIET_MS,
         );
-    }
+    };
     const soon = () => {
       if (!document.hidden) void look();
     };
@@ -118,6 +124,10 @@ export function useAttention({
       document.removeEventListener("visibilitychange", soon);
     };
   }, [api, ids]);
+
+  // Work that starts just after a quiet look must not wait for the end of the long pause.
+  const active = isActive(lists);
+  useEffect(() => plan.current(), [active]);
 
   // Kept for when the user opens another project: this one is then one of the others.
   useEffect(() => {
