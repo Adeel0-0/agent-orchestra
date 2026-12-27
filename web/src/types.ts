@@ -25,6 +25,8 @@ export type ReviewState = {
   dirty: number | null;
   has_remote: boolean;
   gh_available: boolean;
+  /** Why the session's copy can't be reviewed, if it can't. */
+  problem?: string | null;
 };
 /** What the user has to agree to before a review action goes ahead. */
 export type ReviewQuestion = { text: string; confirm: string };

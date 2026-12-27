@@ -2,19 +2,55 @@ import { type ReactNode, useMemo, useState } from "react";
 import { FileDiff, ChevronRight, RefreshCw, X } from "lucide-react";
 import { splitDiff } from "./timeline";
 import type { DiffResult } from "./types";
+/** Loading, failed, finished and really empty are different things. */
+function emptyText(
+  diff: DiffResult | null,
+  error: string,
+  status: string | null,
+): { title: string; text?: string; retry?: boolean } {
+  if (status === null)
+    return {
+      title: "No session open",
+      text: "Changes appear here when an agent works in this project.",
+    };
+  if (status === "merged")
+    return { title: "Merged", text: "The separate copy was removed." };
+  if (status === "discarded")
+    return { title: "Discarded", text: "The separate copy was deleted." };
+  if (!diff)
+    return error
+      ? { title: "Couldn’t read the changes", text: error, retry: true }
+      : { title: "Reading changes…" };
+  if (diff.base_commit === null)
+    return {
+      title: "Nothing to compare with",
+      text: "This folder had no Git commit when the session began.",
+    };
+  return { title: "No changes since this session began" };
+}
+
 export function DiffPane({
   diff,
+  error,
+  status,
+  isolated,
   refresh,
   close,
   children,
 }: {
   diff: DiffResult | null;
+  /** Why the last request failed, if it did. */
+  error: string;
+  /** The session's status, or null without a session. */
+  status: string | null;
+  isolated: boolean;
   refresh: () => void;
   close: () => void;
   children?: ReactNode;
 }) {
   const files = useMemo(() => splitDiff(diff?.diff ?? ""), [diff?.diff]);
   const [chosen, setChosen] = useState("");
+  const empty = emptyText(diff, error, status);
   const selected = files.find((file) => file.path === chosen) ?? files[0];
   return (
     <aside className="changes" aria-label="Changes">
@@ -40,15 +76,24 @@ export function DiffPane({
         </button>
       </div>
       {children}
+      {diff && error && (
+        <p className="pane-note stale" role="alert">
+          These changes may be out of date. {error}{" "}
+          <button className="link-button" onClick={refresh}>
+            Try again
+          </button>
+        </p>
+      )}
       {files.length === 0 && !diff?.untracked.length ? (
         <div className="changes-empty">
           <FileDiff size={28} />
-          <strong>No changes yet</strong>
-          <p>
-            {diff?.base_commit === null
-              ? "This folder has no saved Git base."
-              : "Changed files will appear after the agent edits your project."}
-          </p>
+          <strong>{empty.title}</strong>
+          {empty.text && <p>{empty.text}</p>}
+          {empty.retry && (
+            <button className="button" onClick={refresh}>
+              Try again
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -99,7 +144,9 @@ export function DiffPane({
         </p>
       )}
       <footer className="changes-footer">
-        Changes against the session’s starting commit
+        {isolated
+          ? "Changes in this session’s own copy"
+          : "All changes in the project folder since this session began, also those of other sessions and your own"}
       </footer>
     </aside>
   );
