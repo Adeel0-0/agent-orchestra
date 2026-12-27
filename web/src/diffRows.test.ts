@@ -50,6 +50,20 @@ describe("the lines of a diff", () => {
       { kind: "removed", line: 1, text: "one" },
     ]);
   });
+  it("tells a link and a program from an ordinary new file", () => {
+    const first = (mode: string) =>
+      rows(
+        `diff --git a/n b/n\nnew file mode ${mode}\n--- /dev/null\n+++ b/n\n@@ -0,0 +1 @@\n+x\n`,
+      )[0];
+    expect(first("120000")).toEqual({
+      kind: "note",
+      text: "New symbolic link",
+    });
+    expect(first("100755")).toEqual({
+      kind: "note",
+      text: "New file, can be run as a program",
+    });
+  });
   it("takes lines that look like headers for what they are", () => {
     expect(
       rows(`${HEAD}@@ -1,2 +1,2 @@\n--- a comment\n+++ b\n same\n`),

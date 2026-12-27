@@ -173,8 +173,15 @@ export function RequestPeek({
   const row = timeline(events).find(
     (entry) => entry.kind === "permission" && !entry.answered,
   );
-  const ready = Boolean(row);
+  const ready = Boolean(row),
+    opened = useRef(false);
   useEffect(() => {
+    const first = !opened.current,
+      at = document.activeElement;
+    opened.current = true;
+    // An answered request leaves before the panel closes. The user may be back at work by
+    // then, and keeps the focus.
+    if (!ready && !first && at && at !== document.body) return;
     // The request itself, once it is there; before that the panel, so Escape works.
     (
       box.current?.querySelector<HTMLElement>(".approval") ?? box.current

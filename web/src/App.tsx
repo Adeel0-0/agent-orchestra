@@ -1157,6 +1157,14 @@ export function App({ api }: { api: Api }) {
     : connection === "reconnecting"
       ? "Reconnecting. Your agent continues working."
       : hint;
+  /** What is chosen in the drawer opens over the page, not behind the drawer. */
+  const leaveDrawer = () => {
+    if (rail.over) rail.close();
+  };
+  const fromRail = (open: () => void) => () => {
+    leaveDrawer();
+    open();
+  };
   return (
     <Spoken.Provider value={spoken}>
       <div
@@ -1183,11 +1191,11 @@ export function App({ api }: { api: Api }) {
             rail.chosen();
           }}
           openNeed={visit}
-          newSession={newSession}
-          newRun={newRun}
-          findProject={() => setDialog("projects")}
+          newSession={fromRail(newSession)}
+          newRun={fromRail(newRun)}
+          findProject={fromRail(() => setDialog("projects"))}
           refreshAgents={() => void refreshHealth()}
-          openSettings={() => setDialog("settings")}
+          openSettings={fromRail(() => setDialog("settings"))}
         >
           <SessionList
             sessions={listed}
@@ -1210,9 +1218,12 @@ export function App({ api }: { api: Api }) {
               setSearchText("");
               rail.chosen();
             }}
-            openRun={setRunView}
-            newSession={newSession}
-            newRun={newRun}
+            openRun={(id) => {
+              leaveDrawer();
+              setRunView(id);
+            }}
+            newSession={fromRail(newSession)}
+            newRun={fromRail(newRun)}
           />
         </Rail>
         {rail.over && <div className="rail-veil" onClick={rail.close} />}

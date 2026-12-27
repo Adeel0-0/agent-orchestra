@@ -1,5 +1,5 @@
 import type { Entry } from "./timeline";
-import { describeTool } from "./tools";
+import { describeTool, visible } from "./tools";
 import type { StreamEvent } from "./types";
 
 /** Steps, and what the agent said after them. */
@@ -128,7 +128,8 @@ export function doing(turn: Turn): { verb: string; target?: string } {
     const { kind, label, target } = describeTool(tool.name ?? "", tool.input);
     return {
       verb: VERBS[kind],
-      target: kind === "other" ? label : target || undefined,
+      // A model wrote this, so nothing in it may hide or turn what really runs.
+      target: visible(kind === "other" ? label : target) || undefined,
     };
   }
   if (last?.rest.at(-1)?.kind === "message") return { verb: "Writing" };
@@ -137,6 +138,9 @@ export function doing(turn: Turn): { verb: string; target?: string } {
   return { verb: "Working" };
 }
 
+/** How a step can end by itself. Any other end came with the end of its turn. */
+const OWN_END = ["running", "done", "failed", "error", "denied"];
+
 /** "5 steps, 1 failed": a group that is folded must not hide that something went wrong. */
 export function stepWords(steps: readonly Entry[]): string {
   const tools = steps.filter((step) => step.kind === "tool"),
@@ -144,11 +148,13 @@ export function stepWords(steps: readonly Entry[]): string {
       tools.filter((step) => status.includes(step.status ?? "")).length;
   const failed = count("failed", "error"),
     denied = count("denied"),
-    total = tools.length;
+    total = tools.length,
+    cut = total - count(...OWN_END);
   return [
     `${total} step${total === 1 ? "" : "s"}`,
     failed && `${failed} failed`,
     denied && `${denied} denied by you`,
+    cut && `${cut} cut short`,
   ]
     .filter(Boolean)
     .join(", ");

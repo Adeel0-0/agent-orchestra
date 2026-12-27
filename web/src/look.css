@@ -469,7 +469,7 @@
     background: none;
     font-size: var(--text);
   }
-  /* The project heading has the path, and the header names the agent. */
+  /* The list has the path under the project's name, and the header names the agent. */
   .brand,
   .project-location {
     display: none;
@@ -545,6 +545,15 @@
   }
   .project-item svg {
     display: none;
+  }
+  /* Two projects can have the same name, so the folder is there in full. */
+  .project-path {
+    margin: 0;
+    padding: 0 var(--s8) var(--s3);
+    overflow-wrap: anywhere;
+    color: var(--ink3);
+    font-size: var(--small);
+    line-height: 16px;
   }
   .need,
   .session-item {
@@ -2267,6 +2276,12 @@
     .session-item.selected {
       outline: var(--thick) solid Highlight;
       outline-offset: calc(-1 * var(--thick));
+    }
+    /* The rule above a request says by its colour alone that A and D work. */
+    section.approval:focus-within,
+    .peek:focus-within:not(:has(.approval)) {
+      outline: var(--thick) solid Highlight;
+      outline-offset: var(--s2);
     }
     svg {
       color: inherit !important;

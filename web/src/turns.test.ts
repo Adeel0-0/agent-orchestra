@@ -154,6 +154,15 @@ describe("what the agent does right now", () => {
       target: "constructor",
     });
   });
+  it("shows characters that could hide or turn what runs", () => {
+    expect(now(started("echo \u202egnp.exe"))).toEqual({
+      verb: "Running",
+      target: "echo \\u{202e}gnp.exe",
+    });
+    expect(now(started("a", "odd\u200bname", {})).target).toBe(
+      "odd\\u{200b}name",
+    );
+  });
   it("says writing, thinking or working when no tool runs", () => {
     expect(now(["text.delta", { text: "Hi" }])).toEqual({ verb: "Writing" });
     expect(now(["reasoning.delta", { text: "Hm" }])).toEqual({
@@ -179,6 +188,20 @@ describe("steps and times", () => {
     expect(stepWords(turn.parts[0].steps)).toBe("2 steps, 1 failed");
     expect(spent(turn.parts[0].steps)).toBe(4);
     expect(stepWords(turn.parts[0].steps.slice(2))).toBe("1 step");
+  });
+  it("says when a step was cut short, by the user or otherwise", () => {
+    for (const stop_reason of ["cancelled", "interrupted", "max_turns"]) {
+      const [turn] = run(
+        story(
+          ["message.user", { text: "go" }],
+          started("a"),
+          finished("a"),
+          started("b"),
+          ["turn.completed", { stop_reason }],
+        ),
+      );
+      expect(stepWords(turn.parts[0].steps)).toBe("2 steps, 1 cut short");
+    }
   });
   it("has no time for steps that still run", () => {
     const [turn] = run(story(["message.user", { text: "go" }], started("a")));

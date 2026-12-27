@@ -308,6 +308,12 @@ jobs:
         env:
           ORCHESTRA_E2E_FIXTURE: ${{ github.workspace }}\target\debug\examples\ui_fixture.exe
         run: npx playwright test
+      - name: The same tests in the new look (Settings, "New look (preview)")
+        working-directory: web
+        env:
+          ORCHESTRA_E2E_FIXTURE: ${{ github.workspace }}\target\debug\examples\ui_fixture.exe
+          ORCHESTRA_E2E_LOOK: new
+        run: npx playwright test
       - name: Keep screenshots and failure details
         if: failure()
         uses: actions/upload-artifact@v4

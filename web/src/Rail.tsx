@@ -152,6 +152,9 @@ export function Rail({
                 <span>{item.name}</span>
                 <ChevronDown size={13} />
               </button>
+              {isNew && item.id === projectId && (
+                <p className="project-path">{item.path}</p>
+              )}
               {item.id === projectId && children}
             </div>
           ))

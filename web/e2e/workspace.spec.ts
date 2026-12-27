@@ -664,6 +664,29 @@ test("session search, slash commands and desktop notification setting", async ({
   ).toBeFocused();
   // One press answers one request; a hurried second one goes nowhere.
   await page.waitForTimeout(350);
+  // The worst moment for the reply: the request has just left the panel, and React hasn't
+  // run the panel's effects yet. They must not take the focus from the message box.
+  await page.evaluate(() => {
+    const real = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await real(...args);
+      if (!String(args[0]).includes("/permissions/")) return response;
+      window.fetch = real;
+      const body = await response.json();
+      const waits = () => document.querySelector(".peek .approval");
+      if (waits())
+        await new Promise<void>((done) => {
+          const watch = new MutationObserver(() => {
+            if (waits()) return;
+            watch.disconnect();
+            done();
+          });
+          watch.observe(document.body, { childList: true, subtree: true });
+        });
+      Object.defineProperty(response, "json", { value: async () => body });
+      return response;
+    };
+  });
   await page.keyboard.press("a");
   await expect(request).toHaveCount(0);
   await page.keyboard.press("a");

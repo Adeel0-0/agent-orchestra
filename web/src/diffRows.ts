@@ -14,10 +14,17 @@ const PLUMBING = /^(diff --git |index |--- |\+\+\+ |similarity index )/;
 /** Beyond this, comparing every removed with every added line costs more than it shows. */
 const MOST_PAIRS = 2500;
 
+/** What a new file is by its mode, when it isn't an ordinary one. */
+const NEW_FILE: Record<string, string> = {
+  "new file mode 100755": "New file, can be run as a program",
+  "new file mode 120000": "New symbolic link",
+  "new file mode 160000": "New submodule",
+};
+
 const note = (line: string): DiffRow => ({
   kind: "note",
   text: line.startsWith("new file mode")
-    ? "New file"
+    ? (NEW_FILE[line.trim()] ?? "New file")
     : line.startsWith("deleted file mode")
       ? "Deleted"
       : line.replace(/^\\ /, ""),
