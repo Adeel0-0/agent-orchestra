@@ -1,0 +1,44 @@
+name: Probe (temporary)
+on:
+  push:
+    branches: [claude/migration-efficiency-speed-4e3a5d-bymnz8]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: go122-a, go: "1.22.12" }
+          - { part: go122-b, go: "1.22.12" }
+          - { part: go122-c, go: "1.22.12" }
+          - { part: go122-nopreempt-a, go: "1.22.12", debug: "asyncpreemptoff=1" }
+          - { part: go122-nopreempt-b, go: "1.22.12", debug: "asyncpreemptoff=1" }
+          - { part: newest-a, go: stable }
+          - { part: newest-b, go: stable }
+          - { part: loops, go: "1.22.12" }
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      GODEBUG: ${{ matrix.debug }}
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+      - run: go version && go test -c -o probe.exe ./internal/runner
+      - if: matrix.part != 'loops'
+        run: >
+          .github/scripts/probe.sh 600 4 ${{ matrix.part }}
+          -test.run 'TestShell|TestArgs|TestParsed|TestRunScript|TestPayload|TestStart|TestRunPasses|TestRunEnds|TestKill'
+          -test.count 2
+      - if: matrix.part == 'loops'
+        run: |
+          for kind in walk job exec; do
+            ORCHESTRA_PROBE=$kind .github/scripts/probe.sh 190 3 $kind -test.run TestZZProbe
+          done
