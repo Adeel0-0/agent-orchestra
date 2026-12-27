@@ -75,6 +75,24 @@ describe("session activity", () => {
       "running",
     );
   });
+  it("waits until the last of several requests is answered", () => {
+    const turn = [
+      { type: "message.user" },
+      { type: "permission.requested", request_id: "one" },
+      { type: "permission.requested", request_id: "two" },
+      { type: "permission.answered", request_id: "two" },
+      { type: "permission.answered", request_id: "one" },
+      { type: "permission.requested", request_id: "three" },
+      { type: "message.user" },
+      { type: "permission.requested", request_id: "four" },
+      { type: "permission.answered", request_id: "four" },
+    ].map((event, i) => ({ seq: i + 1, ...event }));
+    const after = (count: number) => activity(turn.slice(0, count), "idle");
+    expect(after(4)).toBe("waiting_permission");
+    expect(after(5)).toBe("running");
+    // What the last turn left open doesn't count in this one.
+    expect(after(9)).toBe("running");
+  });
   it("stays idle when a quick turn ends before its answer is recorded", () => {
     const turn = ["message.user", "permission.requested", "turn.completed"];
     expect(activity(events(...turn, "permission.answered"), "running")).toBe(

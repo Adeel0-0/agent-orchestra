@@ -196,17 +196,25 @@ export function splitDiff(diff: string): FileDiff[] {
 export function activity(events: StreamEvent[], fallback: string): string {
   let state = fallback,
     failed = false;
+  // The requests that this turn still needs an answer to. The next turn has its own.
+  const open = new Set<string>();
   for (const e of events) {
     if (e.type === "message.user") {
       state = "running";
       failed = false;
+      open.clear();
     }
     // The server calls such a turn failed too, even when it then ends normally.
     if (e.type === "error") failed = true;
     // The answer is recorded after the agent gets it, so a quick turn may have ended before.
-    if (e.type === "permission.answered" && state === "waiting_permission")
-      state = "running";
-    if (e.type === "permission.requested") state = "waiting_permission";
+    if (e.type === "permission.answered") {
+      open.delete(String(e.request_id));
+      if (state === "waiting_permission" && !open.size) state = "running";
+    }
+    if (e.type === "permission.requested") {
+      open.add(String(e.request_id));
+      state = "waiting_permission";
+    }
     if (e.type === "turn.completed")
       state =
         e.stop_reason !== "end_turn"

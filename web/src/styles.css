@@ -116,6 +116,8 @@ kbd {
   min-height: 500px;
   display: grid;
   grid-template-columns: 272px minmax(0, 1fr) 360px;
+  /* As high as the window, however long a list is: each part scrolls by itself. */
+  grid-template-rows: minmax(0, 1fr);
   background: var(--canvas);
   overflow: hidden;
 }

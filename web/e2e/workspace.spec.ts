@@ -617,6 +617,7 @@ test("session search, slash commands and desktop notification setting", async ({
   await reading.click();
   await expect(page.locator(".message.user")).toHaveCount(1);
   const foot = page.getByRole("region", { name: "Next for you" });
+  // Soon, although all was quiet a moment ago. More time here would hide a watch that sleeps.
   await expect(foot).toContainText("Background task needs approval");
   // The pointer still rests on the sessions: nothing may move below it. The line at the foot
   // says it meanwhile, and the list follows when the pointer has left.
@@ -626,6 +627,12 @@ test("session search, slash commands and desktop notification setting", async ({
   await expect(listed).toHaveCount(0);
   await page.mouse.move(700, 300);
   await expect(listed).toBeVisible();
+  // In a low window the lists scroll, and the line at the foot stays in view.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 1360, height: 560 });
+  const line = (await foot.boundingBox())!;
+  expect(line.y + line.height).toBeLessThanOrEqual(560);
+  await page.setViewportSize(size);
   const answers: string[] = [];
   page.on("request", (request) => {
     if (/\/permissions\//.test(request.url())) answers.push(request.url());
