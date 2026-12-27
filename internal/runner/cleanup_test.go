@@ -115,10 +115,13 @@ func TestKillConfirmsANormalStopAndALeftover(t *testing.T) {
 	}
 }
 
-// A panic while stopping must not turn into a clean result on the next call.
+// A panic while stopping must not turn into a clean result on the next call. It is an ordinary
+// panic on purpose: with a nil pointer, Windows stores the processor's state on the goroutine's
+// small stack, and on processors with AMX that overwrites other memory (golang/go#81238). The
+// test program then crashed now and then, long after this test.
 func TestKillThatPanicsIsNeverClean(t *testing.T) {
 	p := startUnstoppable(t, StreamOptions{})
-	p.group = nil
+	p.confirm = func(*processGroup, time.Duration) error { panic("stop failed") }
 	func() {
 		defer func() {
 			if recover() == nil {
