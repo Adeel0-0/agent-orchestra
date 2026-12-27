@@ -15,6 +15,8 @@ export type ApprovalText = {
   allow: string;
   /** Said only when it is true. */
   scope: string | null;
+  /** One known action: a single key may answer it. */
+  quick: boolean;
   /** What was asked, in one line, for after the answer. */
   record: string;
 };
@@ -102,11 +104,7 @@ export function describeApproval(
       ? `edit ${files.length === 1 ? "a file" : files.length ? `${files.length} files` : "files"}`
       : `use ${visible(tool) || "a tool"}`;
   const title = `${agent} wants to ${what}`,
-    single =
-      Boolean(expected) &&
-      !unknown.length &&
-      !network &&
-      !given(own("grant_root"));
+    single = Boolean(expected) && !unknown.length && !given(own("grant_root"));
   return {
     title,
     command,
@@ -122,7 +120,8 @@ export function describeApproval(
         : isEdit
           ? "Allow edit"
           : "Allow",
-    scope: single ? "This action only" : null,
+    scope: single && !network ? "This action only" : null,
+    quick: single && (isCommand ? command !== null : files.length > 0),
     record: `${command ?? (files.join(", ") || title)}${root ? `, and edits anywhere in ${root} until this session ends` : ""}${network ? ", with network access" : ""}`,
   };
 }

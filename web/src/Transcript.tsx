@@ -5,7 +5,6 @@ import {
   ChevronRight,
   Terminal,
   FilePenLine,
-  ShieldCheck,
   AlertTriangle,
   ArrowDown,
   LoaderCircle,
@@ -17,7 +16,7 @@ import {
 } from "lucide-react";
 import type { Api } from "./api";
 import type { StreamEvent } from "./types";
-import { describeApproval } from "./approval";
+import { Approval } from "./ApprovalCard";
 import { timeline, type Entry } from "./timeline";
 import { describeTool, visible } from "./tools";
 const ICONS = {
@@ -36,148 +35,6 @@ const STATUS: Record<string, string> = {
   error: "Failed",
 };
 const content = (input: unknown) => JSON.stringify(input, null, 2) ?? "";
-function Approval({
-  row,
-  player,
-  agent,
-  api,
-  sid,
-  onError,
-}: {
-  row: Entry;
-  /** Who asks: the id, and the name to show. */
-  player: string;
-  agent: string;
-  api: Api;
-  sid: string;
-  onError: (message: string) => void;
-}) {
-  const [pending, setPending] = useState(false),
-    [answered, setAnswered] = useState<boolean | null>(null);
-  async function answer(allow: boolean) {
-    setPending(true);
-    try {
-      await api.request(
-        `/api/sessions/${sid}/permissions/${encodeURIComponent(row.id!)}`,
-        "POST",
-        { allow },
-      );
-      setAnswered(allow);
-    } catch (error) {
-      onError(
-        `Couldn’t send your answer. ${error instanceof Error ? error.message : String(error)}`,
-      );
-    } finally {
-      setPending(false);
-    }
-  }
-  const done = row.answered || answered !== null,
-    allowed = row.allow ?? answered;
-  const ask = describeApproval(player, agent, row.name ?? "", row.input);
-  const raw = (
-    <details className="approval-raw">
-      <summary>Show raw request</summary>
-      <pre>{visible(content(row.input))}</pre>
-    </details>
-  );
-  if (done)
-    return (
-      <section className="approval answered" aria-label="Action approval">
-        <p>
-          <ShieldCheck size={15} />
-          <span>
-            {allowed === true
-              ? "You allowed: "
-              : allowed === false
-                ? "You denied: "
-                : "Not answered, the turn ended: "}
-            <code>{ask.record}</code>
-          </span>
-        </p>
-        {raw}
-      </section>
-    );
-  return (
-    <section className="approval" aria-label="Action approval">
-      <div className="approval-heading">
-        <ShieldCheck size={18} />
-        <strong>{ask.title}</strong>
-      </div>
-      {ask.command !== null && (
-        <Lines text={ask.command} className="command" label="Command" />
-      )}
-      {ask.files.map((file) => (
-        <p key={file} className="approval-file">
-          <code>{file}</code>
-        </p>
-      ))}
-      {ask.before !== null && (
-        <Lines text={ask.before} className="change removed" label="Before" />
-      )}
-      {ask.after !== null && (
-        <Lines text={ask.after} className="change added" label="After" />
-      )}
-      {ask.warnings.map((warning) => (
-        <p key={warning} className="approval-warning">
-          <AlertTriangle size={14} />
-          <strong>{warning}</strong>
-        </p>
-      ))}
-      {ask.facts.map(([name, value]) => (
-        <p key={name}>
-          {name} <code>{value}</code>
-        </p>
-      ))}
-      {row.text && (
-        <p>
-          {agent} says: {visible(row.text)}
-        </p>
-      )}
-      <div className="approval-actions">
-        <button
-          className="button primary"
-          disabled={pending}
-          onClick={() => answer(true)}
-        >
-          {ask.allow}
-        </button>
-        <button
-          className="button"
-          disabled={pending}
-          onClick={() => answer(false)}
-        >
-          Deny
-        </button>
-        {ask.scope && <span>{ask.scope}</span>}
-      </div>
-      {raw}
-    </section>
-  );
-}
-/** Text to approve. A long one says how long it is, so that no part goes unnoticed. */
-function Lines({
-  text,
-  className,
-  label,
-}: {
-  text: string;
-  className?: string;
-  label: string;
-}) {
-  const count = text.split("\n").length;
-  return (
-    <>
-      {count > 1 && (
-        <p className="approval-count">
-          {label}, {count} lines
-        </p>
-      )}
-      <pre className={className} aria-label={label}>
-        {text || " "}
-      </pre>
-    </>
-  );
-}
 function Tool({ row }: { row: Entry }) {
   const tool = describeTool(row.name ?? "", row.input),
     Icon = ICONS[tool.kind];
@@ -255,7 +112,9 @@ export function Transcript({
   api,
   sid,
   onError,
+  onAnswered,
   active,
+  restore,
 }: {
   events: StreamEvent[];
   player: string;
@@ -265,17 +124,27 @@ export function Transcript({
   api: Api;
   sid: string;
   onError: (s: string) => void;
+  onAnswered?: (allow: boolean, record: string, byKey: boolean) => void;
   active: boolean;
+  /** Where the user was reading, when they come back; null follows the end. */
+  restore: number | null;
 }) {
   const rows = useMemo(() => timeline(events), [events]);
   const scroller = useRef<HTMLDivElement>(null),
     near = useRef(true);
   const [showJump, setShowJump] = useState(false);
+  const back = useRef(restore);
   useEffect(() => {
     near.current = true;
     setShowJump(false);
   }, [sid]);
   useEffect(() => {
+    if (back.current !== null && events.length && scroller.current) {
+      near.current = false;
+      scroller.current.scrollTop = back.current;
+      back.current = null;
+      return;
+    }
     if (near.current && scroller.current)
       scroller.current.scrollTop = scroller.current.scrollHeight;
     else setShowJump(true);
@@ -340,6 +209,7 @@ export function Transcript({
                 api={api}
                 sid={sid}
                 onError={onError}
+                onAnswered={onAnswered}
               />
             ) : row.kind === "reasoning" ? (
               <details key={row.key} className="reasoning">

@@ -1,6 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { describeApproval } from "./approval";
 
+describe("the quick key", () => {
+  it("answers one known action, never a lasting or unknown one", () => {
+    const quick = (tool: string, input: unknown) =>
+      describeApproval("codex", "Codex", tool, input).quick;
+    expect(quick("run_command", { command: "npm test" })).toBe(true);
+    expect(quick("run_command", { command: "npm i", network: {} })).toBe(true);
+    expect(quick("edit_file", { paths: ["a.ts"] })).toBe(true);
+    expect(quick("edit_file", { paths: ["a.ts"], grant_root: "D:\\p" })).toBe(
+      false,
+    );
+    expect(quick("run_command", { command: "x", extra: 1 })).toBe(false);
+    expect(quick("run_command", { command: null })).toBe(false);
+    expect(quick("edit_file", { paths: [] })).toBe(false);
+    expect(quick("deploy", { env: "prod" })).toBe(false);
+  });
+});
+
 describe("describeApproval", () => {
   it("shows a command, where it runs, and that it covers one action", () => {
     const a = describeApproval("codex", "Codex", "run_command", {

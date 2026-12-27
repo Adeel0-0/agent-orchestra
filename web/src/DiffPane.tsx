@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { FileDiff, ChevronRight, RefreshCw, X } from "lucide-react";
 import { splitDiff } from "./timeline";
 import type { DiffResult } from "./types";
@@ -36,6 +36,7 @@ export function DiffPane({
   isolated,
   refresh,
   close,
+  restore,
   children,
 }: {
   diff: DiffResult | null;
@@ -46,12 +47,26 @@ export function DiffPane({
   isolated: boolean;
   refresh: () => void;
   close: () => void;
+  /** The file and place the user was reading, when they come back. */
+  restore: { file: string; diffTop: number } | null;
   children?: ReactNode;
 }) {
   const files = useMemo(() => splitDiff(diff?.diff ?? ""), [diff?.diff]);
   const [chosen, setChosen] = useState("");
-  const empty = emptyText(diff, error, status);
   const selected = files.find((file) => file.path === chosen) ?? files[0];
+  const lines = useRef<HTMLDivElement>(null),
+    restored = useRef<object | null>(null);
+  useEffect(() => {
+    if (!restore || restored.current === restore) return;
+    if (!files.some((file) => file.path === restore.file)) return;
+    if (selected?.path !== restore.file) {
+      setChosen(restore.file);
+      return;
+    }
+    restored.current = restore;
+    if (lines.current) lines.current.scrollTop = restore.diffTop;
+  }, [files, restore, selected?.path]);
+  const empty = emptyText(diff, error, status);
   return (
     <aside className="changes" aria-label="Changes">
       <div className="pane-heading">
@@ -119,7 +134,7 @@ export function DiffPane({
             ))}
           </div>
           {selected && (
-            <div className="diff-view">
+            <div className="diff-view" ref={lines} data-file={selected.path}>
               <div className="diff-file-title">{selected.path}</div>
               <pre aria-label={`Diff for ${selected.path}`}>
                 {selected.lines
