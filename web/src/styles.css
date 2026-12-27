@@ -10,7 +10,7 @@
   --surface: #fff;
   --panel: #f7f9fc;
   --ink: #223047;
-  --muted: #6a778b;
+  --muted: #566276;
   --line: #dde4ed;
   --action: #315ab4;
   --action-hover: #244a9d;
@@ -848,6 +848,77 @@ kbd {
   font-size: 12px;
   color: var(--muted);
 }
+/* What runs is never cut off: a second command could hide below the edge. */
+.approval pre.command {
+  max-height: none;
+}
+.approval .approval-count {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+.approval pre.change {
+  margin: 6px 0;
+}
+.approval pre.removed {
+  background: var(--error-bg);
+  color: var(--error);
+}
+.approval pre.added {
+  background: var(--good-bg);
+  color: var(--good);
+}
+.approval .approval-file {
+  margin: 4px 0;
+}
+.approval code {
+  overflow-wrap: anywhere;
+}
+.approval .approval-warning {
+  display: flex;
+  gap: 7px;
+  color: var(--ink);
+}
+.approval-warning svg {
+  color: var(--warn);
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.approval-raw {
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.approval-raw summary {
+  cursor: pointer;
+}
+.approval.answered > p {
+  display: flex;
+  gap: 8px;
+}
+.approval.answered svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.transcript-notice.good > svg {
+  color: var(--good);
+}
+.transcript-notice.notice.warning {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.permission-label.full {
+  color: var(--warn);
+}
+.review-problem {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+.changes-empty .button {
+  margin-top: 6px;
+}
 .approval.answered {
   border-color: var(--line);
   background: var(--panel);
@@ -860,9 +931,6 @@ kbd {
 .approval.answered p {
   font-size: 12px;
   margin: 5px 0 0;
-}
-.approval.answered pre {
-  display: none;
 }
 .reasoning {
   font-size: 13px;

@@ -125,6 +125,8 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
     .click();
   await page.getByLabel("Session agent").selectOption("codex");
   await page.getByLabel("Session permissions").selectOption("read-only");
+  // No promise that Codex would ask: it never does at this level.
+  await expect(page.getByRole("dialog")).toContainText("never asks");
   await page.getByRole("button", { name: "Create session" }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
   await page
@@ -175,6 +177,9 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
   await expect(
     page.getByText("No files changed.", { exact: true }),
   ).toBeVisible();
+  // The user's refusal is not the tool's failure.
+  await expect(page.locator(".tool-card")).toContainText("Denied by you");
+  await expect(page.getByText("You denied: greeting.py")).toBeVisible();
   // No text is too small to read.
   const smallest = await page.evaluate(() =>
     Math.min(
@@ -572,6 +577,131 @@ test("session search, slash commands and desktop notification setting", async ({
   expect(
     await page.evaluate(() => localStorage.getItem("orchestra-notify")),
   ).toBeNull();
+  await page.getByRole("button", { name: "Close settings" }).click();
+
+  // What real agents send: Codex names its files in another field, and can ask for more
+  // than one action.
+  let send!: (event: Record<string, unknown>) => void;
+  let seq = 1_000_000;
+  await page.routeWebSocket(/\/api\/sessions\/.*\/events/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((text) => ws.send(text));
+    send = (event) =>
+      ws.send(
+        JSON.stringify({ seq: seq++, timestamp: Date.now() / 1000, ...event }),
+      );
+  });
+  const older = sessionList.getByRole("button", {
+    name: "Another test on the selected model",
+  });
+  await older.click();
+  await expect(page.locator(".message.user")).toHaveCount(1);
+  send({ type: "message.user", text: "Split the module" });
+  send({
+    type: "tool.started",
+    id: "real",
+    name: "edit_file",
+    input: { paths: ["src/cart.ts", "src/total.ts"] },
+  });
+  const card = page.locator(".tool-card").last();
+  await expect(card).toContainText("Edit 2 files");
+  await expect(card).toContainText("src/cart.ts, src/total.ts");
+  const ask = page.getByRole("region", { name: "Action approval" }).last();
+  send({
+    type: "permission.requested",
+    request_id: "wide",
+    tool: "edit_file",
+    input: { paths: ["src/cart.ts"], grant_root: "D:\\code\\shop\\packages" },
+    reason: "Needed for the split",
+  });
+  await expect(
+    ask.getByRole("button", {
+      name: "Allow edits in packages until this session ends",
+    }),
+  ).toBeVisible();
+  await expect(ask).toContainText("write anywhere in D:\\code\\shop\\packages");
+  await expect(ask).not.toContainText("This action only");
+  await page.screenshot({ path: "test-results/approval-lasting.png" });
+  send({ type: "permission.answered", request_id: "wide", allow: true });
+  // The record keeps how far the answer reaches.
+  await expect(
+    page.getByText(
+      "You allowed: src/cart.ts, and edits anywhere in D:\\code\\shop\\packages until this session ends",
+    ),
+  ).toBeVisible();
+  // A tool with a name that breaks careless code must not blank the page.
+  send({ type: "tool.started", id: "odd", name: "constructor", input: {} });
+  await expect(page.locator(".tool-card").last()).toContainText("constructor");
+  send({
+    type: "permission.requested",
+    request_id: "net",
+    tool: "run_command",
+    input: {
+      command: "npm install stripe",
+      cwd: "D:\\code\\shop",
+      network: {},
+    },
+    reason: "The route needs it",
+  });
+  await expect(ask).toContainText("npm install stripe");
+  await expect(ask).toContainText("also asks for network access");
+  await expect(ask).not.toContainText("This action only");
+  await page.screenshot({ path: "test-results/approval-network.png" });
+
+  // Escape closes the run on top, and doesn't stop the agent that works behind it.
+  const stops: string[] = [];
+  await page.route("**/api/sessions/*/cancel", async (route) => {
+    stops.push(route.request().url());
+    await route.fulfill({ json: {} });
+  });
+  await expect(page.getByRole("button", { name: "Stop turn" })).toBeVisible();
+  await sessionList
+    .getByRole("button", { name: /^Race: / })
+    .first()
+    .click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.waitForTimeout(200);
+  expect(stops).toEqual([]);
+
+  // Failed is not empty, and a copy that can't be reviewed says why.
+  const changes = page.getByRole("complementary", {
+    name: "Changes",
+    exact: true,
+  });
+  await page.route("**/api/sessions/*/diff", (route) =>
+    route.fulfill({ status: 500, json: { error: "Git took too long" } }),
+  );
+  await page.route("**/api/sessions/*/review", (route) =>
+    route.fulfill({
+      json: {
+        isolated: true,
+        status: "idle",
+        verify_command: null,
+        branch: null,
+        target_branch: null,
+        ahead: null,
+        dirty: null,
+        has_remote: false,
+        gh_available: false,
+        problem: "The folder of this session is missing",
+      },
+    }),
+  );
+  await sessionList
+    .getByRole("button", { name: "Change the greeting to goodbye" })
+    .click();
+  await expect(changes).toContainText("Couldn’t read the changes");
+  await expect(changes).toContainText("Git took too long");
+  await expect(changes).not.toContainText("No changes");
+  await expect(changes).toContainText("The folder of this session is missing");
+  await expect(changes.getByRole("button", { name: "Merge" })).toHaveCount(0);
+  await expect(changes.getByRole("button", { name: "Discard" })).toBeVisible();
+  await page.screenshot({ path: "test-results/changes-failed.png" });
+  await page.unroute("**/api/sessions/*/diff");
+  await changes.getByRole("button", { name: "Try again" }).click();
+  await expect(changes).not.toContainText("Couldn’t read the changes");
   expect(browserErrors).toEqual([]);
   await page.close();
 });
@@ -581,7 +711,20 @@ test("paste an image into the message and see it in the transcript", async ({
 }) => {
   const browserErrors: string[] = [];
   page.on("pageerror", (error) => browserErrors.push(error.message));
+  // A failed start is not a first run: it says so, and can be tried again.
+  let starts = 0;
+  await page.route("**/api/settings", async (route) => {
+    if (starts++ === 0)
+      await route.fulfill({ status: 500, json: { error: "Disk is full" } });
+    else await route.continue();
+  });
   await page.goto(imageUrl);
+  await expect(
+    page.getByRole("heading", { name: "Couldn't load your workspace" }),
+  ).toBeVisible();
+  await expect(page.getByText("Disk is full")).toBeVisible();
+  await expect(page.getByText("Open a project to start")).toHaveCount(0);
+  await page.getByRole("button", { name: "Try again" }).click();
   await expect(
     page.getByText("Sample project", { exact: true }).first(),
   ).toBeVisible();
@@ -702,6 +845,9 @@ test("pull request: an address changed by an agent has to be confirmed", async (
   await expect(
     page.getByText("Opened pull request https://example.invalid/pull/1"),
   ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "https://example.invalid/pull/1" }),
+  ).toHaveAttribute("href", "https://example.invalid/pull/1");
   expect(pushed(mine)).toBe("");
   expect(pushed(other)).toContain("refs/heads/orchestra/");
   expect(browserErrors).toEqual([]);

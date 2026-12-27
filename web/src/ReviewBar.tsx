@@ -38,6 +38,7 @@ export function ReviewBar({
     [showOutput, setShowOutput] = useState(false);
   if (!review) return null;
   const closed = review.status === "merged" || review.status === "discarded";
+  const broken = !closed && Boolean(review.problem);
   const live = review.isolated && !closed;
   const dirty = review.dirty ?? 0,
     ahead = review.ahead ?? 0;
@@ -61,7 +62,13 @@ export function ReviewBar({
   };
   return (
     <section className="review-bar" aria-label="Review">
-      {live && (
+      {broken && (
+        <p className="review-problem" role="alert">
+          <strong>This session&apos;s copy can&apos;t be reviewed.</strong>{" "}
+          {review.problem}
+        </p>
+      )}
+      {live && !broken && (
         <div className="review-branch">
           <GitBranch size={14} />
           <span className="branch-name">{review.branch ?? "?"}</span>
@@ -84,7 +91,7 @@ export function ReviewBar({
         </p>
       )}
       <div className="review-actions">
-        {live && (
+        {live && !broken && (
           <>
             <button
               className="button"
@@ -130,14 +137,16 @@ export function ReviewBar({
             >
               <GitPullRequest size={14} /> Pull request
             </button>
-            <button
-              className="button danger"
-              disabled={disabled}
-              onClick={() => open("discard")}
-            >
-              <Trash2 size={14} /> Discard
-            </button>
           </>
+        )}
+        {live && (
+          <button
+            className="button danger"
+            disabled={disabled}
+            onClick={() => open("discard")}
+          >
+            <Trash2 size={14} /> Discard
+          </button>
         )}
         {review.verify_command && !closed && (
           <button

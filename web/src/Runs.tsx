@@ -4,10 +4,11 @@ import type { Api } from "./api";
 import type { Model, PlayerSpec, Run, RunMember } from "./types";
 
 type Agent = { id: string; name: string };
-type Slot = { player: string; model: string; fallback: string };
+type Slot = { player: string; model: string };
 
 const runStatus: Record<string, string> = {
   running: "Running",
+  keeping: "Merging",
   done: "Finished",
   kept: "Kept",
   failed: "Failed",
@@ -18,6 +19,7 @@ const runStatus: Record<string, string> = {
 export const runDot = (status: string) =>
   ({
     running: "running",
+    keeping: "running",
     done: "idle",
     kept: "idle",
     failed: "error",
@@ -30,13 +32,13 @@ export function runLabel(run: Run) {
   return `${run.kind === "race" ? "Race" : "Relay"}: ${first}`;
 }
 
+/** The server can also name a stand-in for an agent that hits its usage limit. It isn't
+ * offered here: the server can't recognise such a limit yet (`classify_error`), so the
+ * stand-in would never start. */
 function toSpec(slot: Slot): PlayerSpec {
   return {
     player: slot.player,
     model: slot.model.trim() || null,
-    ...(slot.fallback
-      ? { fallback: [{ player: slot.fallback, model: null }] }
-      : {}),
   };
 }
 
@@ -78,23 +80,6 @@ function SlotEditor({
         }
         onChange={(event) => onChange({ ...slot, model: event.target.value })}
       />
-      <select
-        aria-label={`${label} fallback`}
-        title="If this agent hits a usage limit, continue with another one in the same folder"
-        value={slot.fallback}
-        onChange={(event) =>
-          onChange({ ...slot, fallback: event.target.value })
-        }
-      >
-        <option value="">No fallback</option>
-        {agents
-          .filter((agent) => agent.id !== "openrouter")
-          .map((agent) => (
-            <option key={agent.id} value={agent.id}>
-              On usage limit: {agent.name}
-            </option>
-          ))}
-      </select>
       {onRemove && (
         <button
           type="button"
@@ -123,7 +108,7 @@ export function RunForm({
   submit: (body: Record<string, unknown>) => Promise<void>;
   cancel: () => void;
 }) {
-  const fresh = (player: string): Slot => ({ player, model: "", fallback: "" });
+  const fresh = (player: string): Slot => ({ player, model: "" });
   const [kind, setKind] = useState<"race" | "relay">("race"),
     [prompt, setPrompt] = useState(""),
     [entrants, setEntrants] = useState<Slot[]>([
@@ -292,7 +277,8 @@ export function RunView({
           last = next.status;
           changed();
         }
-        if (next.status === "running") timer = window.setTimeout(load, 1500);
+        if (["running", "keeping"].includes(next.status))
+          timer = window.setTimeout(load, 1500);
       } catch (e) {
         if (!stop) setError(e instanceof Error ? e.message : String(e));
       }

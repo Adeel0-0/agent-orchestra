@@ -116,3 +116,121 @@ describe("review and verify events", () => {
     });
   });
 });
+
+describe("true states", () => {
+  const start = [
+    { seq: 1, type: "message.user", text: "edit" },
+    {
+      seq: 2,
+      type: "tool.started",
+      id: "t",
+      name: "edit_file",
+      input: { path: "a.py" },
+    },
+    {
+      seq: 3,
+      type: "permission.requested",
+      request_id: "r",
+      tool: "edit_file",
+      input: { path: "a.py" },
+    },
+  ];
+  it("tells a refusal of the user from a failure of the tool", () => {
+    const denied = timeline([
+      ...start,
+      { seq: 4, type: "permission.answered", request_id: "r", allow: false },
+      { seq: 5, type: "tool.finished", id: "t", ok: false },
+    ]);
+    expect(denied.find((r) => r.kind === "tool")?.status).toBe("denied");
+    const failed = timeline([
+      ...start,
+      { seq: 4, type: "permission.answered", request_id: "r", allow: true },
+      { seq: 5, type: "tool.finished", id: "t", ok: false },
+    ]);
+    expect(failed.find((r) => r.kind === "tool")?.status).toBe("failed");
+  });
+  it("knows a refusal that is recorded after a quick tool has ended", () => {
+    const rows = timeline([
+      ...start,
+      { seq: 4, type: "tool.finished", id: "t", ok: false },
+      { seq: 5, type: "permission.answered", request_id: "r", allow: false },
+    ]);
+    expect(rows.find((r) => r.kind === "tool")?.status).toBe("denied");
+  });
+  it("doesn't blame the user for an earlier failure on the same file", () => {
+    const again = start.map((e) => ({
+      ...e,
+      seq: e.seq + 10,
+      ...(e.type === "tool.started" ? { id: "t2" } : {}),
+      ...(e.type === "permission.requested" ? { request_id: "r2" } : {}),
+    }));
+    const rows = timeline([
+      ...start,
+      { seq: 4, type: "permission.answered", request_id: "r", allow: true },
+      { seq: 5, type: "tool.finished", id: "t", ok: false },
+      ...again,
+      { seq: 14, type: "tool.finished", id: "t2", ok: false },
+      { seq: 15, type: "permission.answered", request_id: "r2", allow: false },
+    ]);
+    expect(rows.filter((r) => r.kind === "tool").map((r) => r.status)).toEqual([
+      "failed",
+      "denied",
+    ]);
+  });
+  it("keeps an unanswered request apart from a refused one", () => {
+    const rows = timeline([
+      ...start,
+      { seq: 4, type: "turn.completed", stop_reason: "cancelled" },
+    ]);
+    const row = rows.find((r) => r.kind === "permission");
+    expect(row?.answered).toBe(true);
+    expect(row?.allow).toBeUndefined();
+  });
+  it("marks good news, warnings and plain notes differently", () => {
+    const tones = timeline([
+      { seq: 1, type: "review.committed", message: "Committed 1a: x" },
+      { seq: 2, type: "notice", message: "Note" },
+      { seq: 3, type: "notice", message: "Changed", git_settings: ["x"] },
+      {
+        seq: 4,
+        type: "review.pr",
+        message: "Opened pull request https://example.invalid/pull/1",
+        url: "https://example.invalid/pull/1",
+      },
+      { seq: 5, type: "review.pr", message: "Opened", url: "javascript:x" },
+    ]);
+    expect(tones.map((r) => r.tone)).toEqual([
+      "good",
+      "info",
+      "warning",
+      "good",
+      "good",
+    ]);
+    expect(tones[3].url).toBe("https://example.invalid/pull/1");
+    expect(tones[4].url).toBeUndefined();
+  });
+  it("calls a turn failed when it reported an error and then ended", () => {
+    expect(
+      activity(
+        [
+          { seq: 1, type: "message.user" },
+          { seq: 2, type: "error", message: "limit" },
+          { seq: 3, type: "turn.completed", stop_reason: "end_turn" },
+        ],
+        "idle",
+      ),
+    ).toBe("error");
+    expect(
+      activity(
+        [
+          { seq: 1, type: "message.user" },
+          { seq: 2, type: "error", message: "limit" },
+          { seq: 3, type: "turn.completed", stop_reason: "end_turn" },
+          { seq: 4, type: "message.user" },
+          { seq: 5, type: "turn.completed", stop_reason: "end_turn" },
+        ],
+        "idle",
+      ),
+    ).toBe("idle");
+  });
+});

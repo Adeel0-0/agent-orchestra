@@ -1,3 +1,4 @@
+import { describeTool } from "./tools";
 import type { StreamEvent, VerifyState } from "./types";
 export type Entry = {
   key: string;
@@ -18,7 +19,12 @@ export type Entry = {
   output?: string;
   status?: string;
   answered?: boolean;
+  /** Undefined when the turn ended before an answer. */
   allow?: boolean;
+  /** The user refused this tool, so its end is not a failure. */
+  denied?: boolean;
+  tone?: "good" | "info" | "warning";
+  url?: string;
   data?: StreamEvent;
 };
 export function mergeEvents(
@@ -34,7 +40,8 @@ export function mergeEvents(
 export function timeline(events: StreamEvent[]): Entry[] {
   const rows: Entry[] = [],
     tools = new Map<string, Entry>(),
-    approvals = new Map<string, Entry>();
+    approvals = new Map<string, Entry>(),
+    asked = new Map<Entry, Entry>();
   for (const e of events) {
     const key = String(e.seq),
       last = rows.at(-1);
@@ -74,7 +81,7 @@ export function timeline(events: StreamEvent[]): Entry[] {
       if (row) row.output += String(e.chunk ?? "");
     } else if (e.type === "tool.finished") {
       const row = tools.get(String(e.id));
-      if (row) row.status = e.ok ? "done" : "failed";
+      if (row) row.status = e.ok ? "done" : row.denied ? "denied" : "failed";
     } else if (e.type === "permission.requested") {
       const row: Entry = {
         key,
@@ -86,12 +93,28 @@ export function timeline(events: StreamEvent[]): Entry[] {
         answered: false,
       };
       approvals.set(String(e.request_id), row);
+      // The request doesn't name its tool call: it is the last one like it still running.
+      const { target } = describeTool(row.name!, row.input);
+      const tool = [...tools.values()]
+        .reverse()
+        .find(
+          (other) =>
+            other.status === "running" &&
+            describeTool(other.name!, other.input).target === target,
+        );
+      if (tool) asked.set(row, tool);
       rows.push(row);
     } else if (e.type === "permission.answered") {
       const row = approvals.get(String(e.request_id));
       if (row) {
         row.answered = true;
         row.allow = Boolean(e.allow);
+        const tool = asked.get(row);
+        if (!row.allow && tool) {
+          tool.denied = true;
+          // The answer is recorded after the agent has it, so a quick tool ended before.
+          if (tool.status === "failed") tool.status = "denied";
+        }
       }
     } else if (e.type === "turn.completed") {
       for (const row of tools.values())
@@ -106,19 +129,38 @@ export function timeline(events: StreamEvent[]): Entry[] {
           row.text = "Request ended with this turn.";
         }
     } else if (e.type === "error" || e.type === "notice")
-      rows.push({ key, kind: e.type, text: String(e.message ?? "") });
+      rows.push({
+        key,
+        kind: e.type,
+        text: String(e.message ?? ""),
+        tone:
+          e.type === "error" || Array.isArray(e.git_settings)
+            ? "warning"
+            : "info",
+      });
     else if (e.type === "usage") rows.push({ key, kind: "usage", data: e });
     else if (e.type.startsWith("review.") || e.type === "verify.started")
-      rows.push({ key, kind: "notice", text: String(e.message ?? "") });
+      rows.push({
+        key,
+        kind: "notice",
+        text: String(e.message ?? ""),
+        tone: e.type === "verify.started" ? "info" : "good",
+        url: webAddress(e.url),
+      });
     else if (e.type === "verify.result")
       rows.push({
         key,
         kind: e.ok === true ? "notice" : "error",
         text: String(e.message ?? ""),
+        tone: e.ok === true ? "good" : "warning",
       });
   }
   return rows;
 }
+/** Only addresses a browser may open; others would start something else. */
+const webAddress = (url: unknown) =>
+  typeof url === "string" && /^https?:\/\//i.test(url) ? url : undefined;
+
 export type FileDiff = {
   path: string;
   lines: string[];
@@ -143,15 +185,26 @@ export function splitDiff(diff: string): FileDiff[] {
   return files;
 }
 export function activity(events: StreamEvent[], fallback: string): string {
-  let state = fallback;
+  let state = fallback,
+    failed = false;
   for (const e of events) {
-    if (e.type === "message.user") state = "running";
+    if (e.type === "message.user") {
+      state = "running";
+      failed = false;
+    }
+    // The server calls such a turn failed too, even when it then ends normally.
+    if (e.type === "error") failed = true;
     // The answer is recorded after the agent gets it, so a quick turn may have ended before.
     if (e.type === "permission.answered" && state === "waiting_permission")
       state = "running";
     if (e.type === "permission.requested") state = "waiting_permission";
     if (e.type === "turn.completed")
-      state = e.stop_reason === "end_turn" ? "idle" : String(e.stop_reason);
+      state =
+        e.stop_reason !== "end_turn"
+          ? String(e.stop_reason)
+          : failed
+            ? "error"
+            : "idle";
   }
   return state;
 }
