@@ -115,16 +115,18 @@ export function Approval({
           <strong>{warning}</strong>
         </p>
       ))}
-      {ask.facts.map(([name, value]) => (
-        <p key={name}>
-          {name} <code>{value}</code>
-        </p>
-      ))}
-      {row.text && (
-        <p>
-          {agent} says: {visible(row.text)}
-        </p>
-      )}
+      <div className="approval-facts">
+        {ask.facts.map(([name, value]) => (
+          <p key={name} className="approval-fact">
+            <span>{name}</span> <code>{value}</code>
+          </p>
+        ))}
+        {row.text && (
+          <p className="approval-fact">
+            <span>{agent} says:</span> <span>{visible(row.text)}</span>
+          </p>
+        )}
+      </div>
       <div className="approval-actions">
         <button
           className="button primary"

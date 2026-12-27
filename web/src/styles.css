@@ -2271,3 +2271,14 @@ kbd {
   color: inherit;
   opacity: 0.75;
 }
+
+/* Groups that only the new look (look.css) draws; here their parts stand by themselves. */
+.turn,
+.part,
+.log,
+.log-rows,
+.say,
+.approval-facts,
+.composer-buttons {
+  display: contents;
+}
