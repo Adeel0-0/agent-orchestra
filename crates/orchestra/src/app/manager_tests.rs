@@ -70,8 +70,12 @@ impl Gate {
 #[path = "manager/recovery_tests.rs"]
 mod recovery;
 
+#[path = "manager/permission_tests.rs"]
+mod permission;
+
 type CustomSend =
     Box<dyn Fn(&Context, &str, players::Emit<'_>) -> Result<(), SendError> + Send + Sync>;
+type OnAnswer = Arc<dyn Fn(&str) -> Result<(), PermissionError> + Send + Sync>;
 
 /// Go's `controlledPlayer`: a real in-process producer whose lifetime is independent of
 /// any subscriber.
@@ -84,6 +88,8 @@ pub(crate) struct ControlledPlayer {
     send: Mutex<Option<CustomSend>>,
     /// Go's `onCleanup`: runs at the start of a cleanup.
     on_cleanup: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    /// Takes the answers (by request id) instead of letting the turn go on.
+    on_answer: Mutex<Option<OnAnswer>>,
     /// Go's `seeingPlayer`: accepts images and records them.
     pub(crate) seeing: bool,
     pub(crate) got: Mutex<Vec<Image>>,
@@ -107,6 +113,7 @@ impl ControlledPlayer {
             inner: Mutex::new(Inner::default()),
             send: Mutex::new(None),
             on_cleanup: Mutex::new(None),
+            on_answer: Mutex::new(None),
             seeing: false,
             got: Mutex::new(Vec::new()),
         })
@@ -210,9 +217,14 @@ impl Player for ControlledPlayer {
         Ok(())
     }
 
-    fn answer_permission(&self, _rid: &str, allow: bool) -> Result<(), PermissionError> {
+    fn answer_permission(&self, rid: &str, allow: bool) -> Result<(), PermissionError> {
         let word = if allow { "allowed" } else { "denied" };
         lock(&self.inner).history.push(word.to_owned());
+        // Cloned: answers to several requests may run at the same time.
+        let hook = lock(&self.on_answer).clone();
+        if let Some(hook) = hook {
+            return hook(rid);
+        }
         self.proceed.set();
         Ok(())
     }
