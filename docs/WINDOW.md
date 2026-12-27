@@ -13,7 +13,10 @@ OpenRouter, a tools-capable model. Start a session or type your first prompt. Th
 left rail keeps projects and durable sessions, the center streams text/tool cards
 and inline approvals, and the right pane shows tracked diffs against the session's
 starting commit. Untracked filenames are listed but their contents are not loaded.
-**Allow edit / Allow command** grants one action; **Deny** rejects it. **Stop**
+**Allow edit / Allow command** grants one action; a request that reaches further says so on
+its button. **Deny** rejects it. How often an agent asks depends on the agent and the access
+level, and Codex, Claude Code and Antigravity never ask at "Read only"; each new session says
+how its agent behaves. **Stop**
 cancels a turn. Messages written while the agent works wait above the message box and
 are sent one by one when a turn ends well; after **Stop** or a failed turn they wait for
 **Send now**. They are kept in this window only, for the open session: closing or

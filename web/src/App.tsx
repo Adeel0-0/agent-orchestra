@@ -45,6 +45,7 @@ import { COMMANDS, parseCommand, type Command } from "./commands";
 import { isFresh, notificationFor } from "./notify";
 import { imageProblem, readBase64, type PendingImage } from "./images";
 import { atEdge, recall, shortcut } from "./composer";
+import { ACCESS_LEVELS, accessName, accessText } from "./access";
 import { ModelPicker } from "./ModelPicker";
 import { QueueList } from "./QueueList";
 import {
@@ -151,6 +152,8 @@ export function App({ api }: { api: Api }) {
   const [health, setHealth] = useState<Health[]>([]),
     [healthLoading, setHealthLoading] = useState(true),
     [loading, setLoading] = useState(true),
+    [startError, setStartError] = useState(""),
+    [startTry, setStartTry] = useState(0),
     [nativePicker, setNativePicker] = useState(false),
     [error, setError] = useState("");
   const [settings, setSettings] = useState<Settings>({
@@ -173,6 +176,7 @@ export function App({ api }: { api: Api }) {
     [isolated, setIsolated] = useState(false),
     [modalBusy, setModalBusy] = useState(false);
   const [diff, setDiff] = useState<DiffResult | null>(null),
+    [diffError, setDiffError] = useState(""),
     [review, setReview] = useState<ReviewState | null>(null),
     [showDiff, setShowDiff] = useState(innerWidth >= 1150),
     [showNav, setShowNav] = useState(innerWidth >= 760),
@@ -243,13 +247,13 @@ export function App({ api }: { api: Api }) {
         setNativePicker(capabilities.native_folder_picker);
         if (list.length) setProjectId(list[0].id);
       })
-      .catch((e) => live && setError(message(e)))
+      .catch((e) => live && setStartError(message(e)))
       .finally(() => live && setLoading(false));
     void refreshHealth();
     return () => {
       live = false;
     };
-  }, [api, refreshHealth]);
+  }, [api, refreshHealth, startTry]);
   useEffect(() => {
     setSessionId(null);
     setSessions([]);
@@ -466,16 +470,20 @@ export function App({ api }: { api: Api }) {
         const result = await api.request<DiffResult>(
           `/api/sessions/${sessionId}/diff`,
         );
-        if (viewScope.current === scope && scope.request === request)
+        if (viewScope.current === scope && scope.request === request) {
           setDiff(result);
+          setDiffError("");
+        }
       } catch (e) {
+        // Said in the Changes panel, beside what it is about.
         if (viewScope.current === scope && scope.request === request)
-          setError(message(e));
+          setDiffError(message(e));
       }
     }
   }, [api, projectId, sessionId]);
   useEffect(() => {
     setDiff(null);
+    setDiffError("");
     void refreshDiff();
   }, [refreshDiff]);
   const refreshReview = useCallback(async () => {
@@ -577,6 +585,8 @@ export function App({ api }: { api: Api }) {
     busy =
       starting ||
       ["running", "waiting_permission", "cancelling"].includes(currentStatus);
+  // A message without an open session starts one with the saved default.
+  const access = session?.permission ?? settings.permission;
   const changedBackend = Boolean(
     session &&
       (agent !== session.player || model.trim() !== (session.model ?? "")),
@@ -868,7 +878,7 @@ export function App({ api }: { api: Api }) {
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       // Escape and Enter belong to the input method while it composes text.
-      if (dialog || event.isComposing) return;
+      if (dialog || runView || event.isComposing) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") {
         event.preventDefault();
         newSession();
@@ -1115,6 +1125,21 @@ export function App({ api }: { api: Api }) {
           <div className="loading-screen" role="status">
             Opening your workspace…
           </div>
+        ) : startError ? (
+          <section className="no-session" role="alert">
+            <h2>Couldn&apos;t load your workspace</h2>
+            <p>{startError}</p>
+            <button
+              className="button"
+              onClick={() => {
+                setStartError("");
+                setLoading(true);
+                setStartTry((count) => count + 1);
+              }}
+            >
+              Try again
+            </button>
+          </section>
         ) : !project ? (
           <section className="welcome">
             <div className="welcome-content">
@@ -1186,6 +1211,8 @@ export function App({ api }: { api: Api }) {
             {sessionId ? (
               <Transcript
                 key={sessionId}
+                player={session?.player ?? ""}
+                agent={session ? agentName(session.player) : "The agent"}
                 author={
                   session
                     ? [agentName(session.player), session.model]
@@ -1349,13 +1376,12 @@ export function App({ api }: { api: Api }) {
                     models={modelsOf(agent)}
                     disabled={busy}
                   />
-                  <span className="permission-label">
+                  <span
+                    className={`permission-label ${access}`}
+                    title={accessText(agent, access)}
+                  >
                     <ShieldCheck size={12} />
-                    {session?.permission === "read-only"
-                      ? "Read-only / ask"
-                      : session?.permission === "full"
-                        ? "Full access"
-                        : "Edit mode"}
+                    {accessName(access)}
                   </span>
                   {busy && (
                     <button
@@ -1383,7 +1409,7 @@ export function App({ api }: { api: Api }) {
               <div className="composer-footnote">
                 <span>
                   {changedBackend
-                    ? "A new session will start with this agent and model."
+                    ? "This starts a new session. It won’t see this conversation."
                     : connection === "reconnecting"
                       ? "Reconnecting. Your agent continues working."
                       : hint ||
@@ -1397,6 +1423,9 @@ export function App({ api }: { api: Api }) {
       </main>
       <DiffPane
         diff={diff}
+        error={diffError}
+        status={session?.status ?? null}
+        isolated={Boolean(session?.worktree)}
         refresh={() => {
           void refreshDiff();
           void refreshReview();
@@ -1543,16 +1572,15 @@ export function App({ api }: { api: Api }) {
                 value={permission}
                 onChange={(event) => setPermission(event.target.value)}
               >
-                <option value="read-only">
-                  Read-only / ask before changes
-                </option>
-                <option value="edit">Edit project files</option>
-                <option value="full">Full access</option>
+                {ACCESS_LEVELS.map((level) => (
+                  <option key={level} value={level}>
+                    {accessName(level)}
+                  </option>
+                ))}
               </select>
             </label>
             <p className="field-help">
-              CLI agents use their own sandbox. OpenRouter asks for each command
-              in edit mode. Full access allows commands without a prompt.
+              {agentName(sessionAgent)}: {accessText(sessionAgent, permission)}
             </p>
             <label className="check-field">
               <input
@@ -1699,11 +1727,18 @@ export function App({ api }: { api: Api }) {
                 }
               }}
             >
-              <option value="read-only">Read-only / ask</option>
-              <option value="edit">Edit project files</option>
-              <option value="full">Full access</option>
+              {ACCESS_LEVELS.map((level) => (
+                <option key={level} value={level}>
+                  {accessName(level)}
+                </option>
+              ))}
             </select>
           </label>
+          <p className="field-help">
+            {agentName(settings.default_player)}:{" "}
+            {accessText(settings.default_player, settings.permission)} Other
+            agents differ; each new session says how.
+          </p>
           <div className="settings-section">
             <h3>OpenRouter access</h3>
             <p>
