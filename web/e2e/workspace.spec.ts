@@ -404,6 +404,9 @@ test("session search, slash commands and desktop notification setting", async ({
   await expect(
     page.getByText("Sample project", { exact: true }).first(),
   ).toBeVisible();
+  // The newest session opens by itself, also while all projects are being watched.
+  await expect(page.locator(".session-item.selected")).toHaveCount(1);
+  await expect(page.locator(".message.user").first()).toBeVisible();
 
   // Search finds a session by its assistant reply, not only by title.
   await page.getByLabel("Search sessions").fill("offline acceptance");
@@ -579,6 +582,92 @@ test("session search, slash commands and desktop notification setting", async ({
   ).toBeNull();
   await page.getByRole("button", { name: "Close settings" }).click();
 
+  // Another session asks while the user reads and writes here.
+  await page
+    .getByRole("button", { name: "New session", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Session agent").selectOption("codex");
+  await page.getByRole("checkbox", { name: /Isolated copy/ }).check();
+  await page.getByRole("button", { name: "Create session" }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  await box.fill("Background task");
+  await box.press("Enter");
+  await expect(allow).toBeVisible();
+  const reading = sessionList.getByRole("button", {
+    name: "Another test on the selected model",
+  });
+  await reading.click();
+  await expect(page.locator(".message.user")).toHaveCount(1);
+  const foot = page.getByRole("region", { name: "Next for you" });
+  await expect(foot).toContainText("Background task needs approval");
+  // The pointer still rests on the sessions: nothing may move below it. The line at the foot
+  // says it meanwhile, and the list follows when the pointer has left.
+  const listed = page
+    .getByRole("region", { name: "Needs you" })
+    .getByRole("button", { name: "Go to Background task needs approval" });
+  await expect(listed).toHaveCount(0);
+  await page.mouse.move(700, 300);
+  await expect(listed).toBeVisible();
+  const answers: string[] = [];
+  page.on("request", (request) => {
+    if (/\/permissions\//.test(request.url())) answers.push(request.url());
+  });
+  await box.fill("my draft ");
+  await page.keyboard.press("F8");
+  const request = page.getByRole("region", {
+    name: "Request from Background task",
+  });
+  await expect(request).toContainText("greeting.py");
+  await expect(
+    request.getByRole("region", { name: "Action approval" }),
+  ).toBeFocused();
+  // Still the same session behind it, with its changes in view.
+  await expect(page.locator(".message.user")).toHaveCount(1);
+  await expect(
+    page.getByRole("complementary", { name: "Changes", exact: true }),
+  ).toBeVisible();
+  // The line at the foot doesn't repeat the request that is open.
+  await expect(foot).not.toContainText("Background task needs approval");
+  await page.screenshot({ path: "test-results/request.png" });
+  // Escape puts it off.
+  await page.keyboard.press("Escape");
+  await expect(request).toHaveCount(0);
+  await expect(box).toBeFocused();
+  await page.keyboard.press("F8");
+  await expect(
+    request.getByRole("region", { name: "Action approval" }),
+  ).toBeFocused();
+  // One press answers one request; a hurried second one goes nowhere.
+  await page.waitForTimeout(350);
+  await page.keyboard.press("a");
+  await expect(request).toHaveCount(0);
+  await page.keyboard.press("a");
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue("my draft ");
+  await expect(foot).toContainText("Allowed greeting.py · Background task");
+  expect(answers).toHaveLength(1);
+  // It ends while the user is elsewhere: F8 goes there, Alt+Left comes back.
+  await expect(foot).toContainText("Background task finished");
+  // The text belongs to the session it was written in: here it could go to another agent.
+  await box.fill("my draft for this one");
+  await page.keyboard.press("F8");
+  await expect(page.getByText("The file now prints")).toBeVisible();
+  await expect(box).toHaveValue("");
+  await expect(foot).not.toContainText("Background task finished");
+  await expect(
+    foot.getByRole("button", {
+      name: "Back to Another test on the selected model",
+    }),
+  ).toBeVisible();
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(
+    page.getByText("No files changed.", { exact: true }),
+  ).toBeVisible();
+  await expect(foot.getByRole("button", { name: /^Back to/ })).toHaveCount(0);
+  await expect(box).toHaveValue("my draft for this one");
+  await box.fill("");
+
   // What real agents send: Codex names its files in another field, and can ask for more
   // than one action.
   let send!: (event: Record<string, unknown>) => void;
@@ -594,6 +683,7 @@ test("session search, slash commands and desktop notification setting", async ({
   const older = sessionList.getByRole("button", {
     name: "Another test on the selected model",
   });
+  await sessionList.getByRole("button", { name: "Queue test one" }).click();
   await older.click();
   await expect(page.locator(".message.user")).toHaveCount(1);
   send({ type: "message.user", text: "Split the module" });
@@ -718,6 +808,53 @@ test("paste an image into the message and see it in the transcript", async ({
       await route.fulfill({ status: 500, json: { error: "Disk is full" } });
     else await route.continue();
   });
+  // A second project, where a session waits for an answer that would last.
+  await page.route("**/api/projects", async (route) => {
+    const list = await (await route.fetch()).json();
+    await route.fulfill({
+      json: [...list, { id: "far", path: "/far", name: "api-server" }],
+    });
+  });
+  const far = {
+    id: "far-session",
+    project_id: "far",
+    player: "codex",
+    model: null,
+    permission: "edit",
+    title: "Rate limit login",
+    status: "waiting_permission",
+    backend_session_id: null,
+    worktree: null,
+    created: 1,
+    updated: 2,
+  };
+  await page.route("**/api/projects/far/sessions", (route) =>
+    route.fulfill({ json: [far] }),
+  );
+  await page.route("**/api/projects/far/runs", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.routeWebSocket(/far-session\/events/, (ws) => {
+    ws.send(JSON.stringify({ seq: 1, type: "message.user", text: "limit" }));
+    ws.send(
+      JSON.stringify({
+        seq: 2,
+        type: "permission.requested",
+        request_id: "lasting",
+        tool: "edit_file",
+        input: { paths: ["login.ts"], grant_root: "D:\\api\\src" },
+        reason: "",
+      }),
+    );
+  });
+  const granted: { url: string; body: unknown }[] = [];
+  await page.route("**/api/sessions/far-session/permissions/*", (route) => {
+    granted.push({
+      url: new URL(route.request().url()).pathname,
+      body: route.request().postDataJSON(),
+    });
+    return route.fulfill({ json: {} });
+  });
   await page.goto(imageUrl);
   await expect(
     page.getByRole("heading", { name: "Couldn't load your workspace" }),
@@ -772,6 +909,33 @@ test("paste an image into the message and see it in the transcript", async ({
   await box.fill("What is in this screenshot?");
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(page.getByText("I can see 1 image(s).")).toBeVisible();
+  // It is listed with its project, and a single key can't grant it.
+  await expect(page.getByRole("region", { name: "Needs you" })).toContainText(
+    "api-server",
+  );
+  await page.keyboard.press("F8");
+  const lasting = page.getByRole("region", {
+    name: "Request from Rate limit login",
+  });
+  await expect(
+    lasting.getByRole("region", { name: "Action approval" }),
+  ).toBeFocused();
+  await page.waitForTimeout(350);
+  await page.keyboard.press("a");
+  await page.waitForTimeout(150);
+  expect(granted).toEqual([]);
+  await lasting
+    .getByRole("button", {
+      name: "Allow edits in src until this session ends",
+    })
+    .click();
+  await expect(lasting).toHaveCount(0);
+  expect(granted).toEqual([
+    {
+      url: "/api/sessions/far-session/permissions/lasting",
+      body: { allow: true },
+    },
+  ]);
   const shown = page.getByRole("img", { name: "Image you attached" });
   await expect(shown).toBeVisible();
   // The picture really loaded from the server (not a broken image).

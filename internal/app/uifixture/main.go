@@ -169,7 +169,8 @@ func (p *fakePlayer) AnswerPermission(requestID string, allow bool) error {
 }
 
 func (p *fakePlayer) Send(ctx context.Context, _ string, emit func(players.Event)) error {
-	edit := map[string]any{"path": "greeting.py", "old": "hello", "new": "goodbye"}
+	// As the real Codex: the files, without the edit itself.
+	edit := map[string]any{"paths": []any{"greeting.py"}}
 	emit(players.NewEvent(players.SessionStarted, map[string]any{"backend_session_id": p.sessionID, "model": "fixture-small"}))
 	emit(players.NewEvent(players.TextDelta, map[string]any{"text": "This is an **offline acceptance test**. I will update `greeting.py` after your approval."}))
 	emit(players.NewEvent(players.ToolStarted, map[string]any{"id": "edit-1", "name": "edit_file", "input": edit}))

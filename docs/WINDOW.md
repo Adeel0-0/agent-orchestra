@@ -27,10 +27,19 @@ never entered into this window: use `orchestra openrouter-key` privately in a
 terminal. Credit/model access still needs
 live acceptance. The first-run health check reports available CLIs and setup hints.
 
+**Needs you** in the sidebar and the line under the conversation list what waits in every
+project: requests first, then blocked, failed and finished work. The page asks the server for
+it every 3 seconds while an agent works, else every 20, and when the window gets the focus.
+Nothing in the sidebar moves while the pointer or the keyboard is in it. Text and images that
+weren't sent stay with their session, in this window only.
+
 | Shortcut | Action |
 | --- | --- |
 | Ctrl+O | Open folder |
 | Ctrl+N | New session |
+| F8 | The next thing that needs you, in any project. A request opens over the chat |
+| A / D | Allow / deny the request that has the focus. A lasting or unknown one has no key |
+| Alt+Left | Back to where you were, after F8 went to another session |
 | Ctrl+K | Switch project |
 | Ctrl+Shift+P | Focus agent selection |
 | Ctrl+, | Settings |
