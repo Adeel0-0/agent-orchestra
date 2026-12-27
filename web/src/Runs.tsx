@@ -27,11 +27,6 @@ export const runDot = (status: string) =>
     interrupted: "interrupted",
   })[status] ?? "idle";
 
-export function runLabel(run: Run) {
-  const first = run.state.prompt.split("\n")[0].slice(0, 48);
-  return `${run.kind === "race" ? "Race" : "Relay"}: ${first}`;
-}
-
 /** The server can also name a stand-in for an agent that hits its usage limit. It isn't
  * offered here: the server can't recognise such a limit yet (`classify_error`), so the
  * stand-in would never start. */
@@ -257,7 +252,7 @@ export function RunView({
   api: Api;
   runId: string;
   agentName: (id: string) => string;
-  openSession: (sid: string) => void;
+  openSession: (sid: string, projectId: string) => void;
   changed: () => void;
 }) {
   const [run, setRun] = useState<Run | null>(null),
@@ -343,7 +338,7 @@ export function RunView({
           )}
           <button
             className="link-button"
-            onClick={() => openSession(m.session_id)}
+            onClick={() => openSession(m.session_id, run.project_id)}
           >
             Open session
           </button>

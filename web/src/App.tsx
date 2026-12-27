@@ -1,5 +1,7 @@
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -40,7 +42,10 @@ import { activity, latestVerify } from "./timeline";
 import { Transcript } from "./Transcript";
 import { DiffPane } from "./DiffPane";
 import { ReviewBar } from "./ReviewBar";
-import { RunForm, RunView, runDot, runLabel } from "./Runs";
+import { RunForm, RunView, runDot } from "./Runs";
+import { nextNeed, runTitle, stableOrder, type Need } from "./attention";
+import { Foot, NeedsList, needWords, RequestPeek } from "./Needs";
+import { useAttention } from "./useAttention";
 import { COMMANDS, parseCommand, type Command } from "./commands";
 import { isFresh, notificationFor } from "./notify";
 import { imageProblem, readBase64, type PendingImage } from "./images";
@@ -91,6 +96,21 @@ const statusName = (status: string) =>
   })[status] ?? status;
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
+/** What a screen reader should say. A dialog hides everything outside it, so an open one
+ * repeats it. */
+const Spoken = createContext("");
+const Speaker = () => (
+  <p className="unseen" aria-live="polite">
+    {useContext(Spoken)}
+  </p>
+);
+
+/** A second press of the answer key within this time belongs to the answer before. */
+const SECOND_PRESS_MS = 700,
+  NOTE_MS = 9000;
+const same = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
 function Dialog({
   title,
   children,
@@ -137,12 +157,24 @@ function Dialog({
         </p>
       )}
       {children}
+      <Speaker />
     </dialog>
   );
 }
 
 const dropImages = (images: PendingImage[]) =>
   images.forEach((image) => URL.revokeObjectURL(image.url));
+
+/** Where the user was before a jump to another session. */
+type Place = {
+  projectId: string;
+  sessionId: string;
+  title: string;
+  top: number;
+  file: string;
+  diffTop: number;
+  focus: Element | null;
+};
 
 export function App({ api }: { api: Api }) {
   const [projects, setProjects] = useState<Project[]>([]),
@@ -154,6 +186,8 @@ export function App({ api }: { api: Api }) {
     [loading, setLoading] = useState(true),
     [startError, setStartError] = useState(""),
     [startTry, setStartTry] = useState(0),
+    // Whose sessions are in `sessions`: none while a project is being opened.
+    [loadedFor, setLoadedFor] = useState<string | null>(null),
     [nativePicker, setNativePicker] = useState(false),
     [error, setError] = useState("");
   const [settings, setSettings] = useState<Settings>({
@@ -257,6 +291,7 @@ export function App({ api }: { api: Api }) {
   useEffect(() => {
     setSessionId(null);
     setSessions([]);
+    setLoadedFor(null);
     setDiff(null);
     if (!projectId) return;
     const abort = new AbortController();
@@ -277,7 +312,13 @@ export function App({ api }: { api: Api }) {
         )
           return;
         setSessions(list);
-        if (list.length) setSessionId(list[0].id);
+        setLoadedFor(projectId);
+        const goal = list.find((item) => item.id === wanted.current) ?? list[0];
+        wanted.current = null;
+        if (goal) {
+          setSessionId(goal.id);
+          takeDraft(goal.id);
+        }
       })
       .catch((e) => {
         if (!abort.signal.aborted) setError(message(e));
@@ -323,11 +364,24 @@ export function App({ api }: { api: Api }) {
       return list.filter((_, i) => i !== index);
     });
   }
-  function clearImages() {
-    setPendingImages((list) => {
-      dropImages(list);
-      return [];
-    });
+  // What is written and not sent stays with its session: in another one it could go to the
+  // wrong agent.
+  const drafts = useRef(
+    new Map<string, { text: string; images: PendingImage[] }>(),
+  );
+  function putDraftAway() {
+    if (sessionId && (prompt || pendingImages.length))
+      drafts.current.set(sessionId, { text: prompt, images: pendingImages });
+    setPrompt("");
+    setPendingImages([]);
+    setRecalled(null);
+  }
+  function takeDraft(id: string) {
+    const draft = drafts.current.get(id);
+    if (!draft) return;
+    drafts.current.delete(id);
+    setPrompt((now) => now || draft.text);
+    setPendingImages((now) => (now.length ? now : draft.images));
   }
   const [queues, setQueues] = useState<Queues>({}),
     [heldSessions, setHeldSessions] = useState<ReadonlySet<string>>(new Set()),
@@ -336,6 +390,19 @@ export function App({ api }: { api: Api }) {
   const queueId = useRef(0),
     sendingNow = useRef(false),
     heldNow = useRef<ReadonlySet<string>>(new Set());
+  const [peek, setPeek] = useState<Need | null>(null),
+    [home, setHome] = useState<Place | null>(null),
+    [restore, setRestore] = useState<Place | null>(null),
+    [answered, setAnswered] = useState<ReadonlyMap<string, number>>(new Map()),
+    [note, setNote] = useState(""),
+    [spoken, setSpoken] = useState(""),
+    [pointerInRail, setPointerInRail] = useState(false),
+    [focusInRail, setFocusInRail] = useState(false);
+  const wanted = useRef<string | null>(null),
+    lastNeed = useRef<string | null>(null),
+    cameFrom = useRef<Element | null>(null),
+    answerKey = useRef<{ key: string; at: number } | null>(null),
+    order = useRef<string[]>([]);
   const [hint, setHint] = useState(""),
     [notify, setNotify] = useState(storedNotify),
     [searchText, setSearchText] = useState(""),
@@ -345,12 +412,31 @@ export function App({ api }: { api: Api }) {
     setHint("");
     setRecalled(null);
   }, [sessionId]);
-  // Pasted images belong to the conversation they were pasted into: picking another
-  // session or project drops them. A session created by sending keeps them.
-  useEffect(() => clearImages(), [projectId]);
   function pickSession(id: string) {
-    if (id !== sessionId) clearImages();
+    setHome(null);
+    setRestore(null);
+    setPeek(null);
+    if (id === sessionId) return;
+    putDraftAway();
     setSessionId(id);
+    takeDraft(id);
+  }
+  function openProject(id: string) {
+    if (id === projectId) return;
+    setHome(null);
+    setRestore(null);
+    setPeek(null);
+    putDraftAway();
+    setProjectId(id);
+  }
+  /** Opens a session of any project, and leaves the keyboard in the message box. */
+  function goTo(project: string, id: string) {
+    if (project === projectId) pickSession(id);
+    else {
+      wanted.current = id;
+      openProject(project);
+    }
+    composer.current?.focus();
   }
   // Session search: titles, prompts and replies, after a short pause in typing.
   useEffect(() => {
@@ -415,7 +501,8 @@ export function App({ api }: { api: Api }) {
     }
     try {
       const list = await api.request<Run[]>(`/api/projects/${projectId}/runs`);
-      if (projectScope.current.key === projectId) setRuns(list);
+      if (projectScope.current.key === projectId)
+        setRuns((shown) => (same(shown, list) ? shown : list));
     } catch {
       // The run list is secondary; sessions still work without it.
     }
@@ -444,23 +531,30 @@ export function App({ api }: { api: Api }) {
       setModalBusy(false);
     }
   }
-  const refreshSessions = useCallback(async () => {
-    if (projectId) {
-      const scope = projectScope.current;
-      if (scope.key !== projectId) return;
-      const request = ++scope.request;
-      try {
-        const list = await api.request<Session[]>(
-          `/api/projects/${projectId}/sessions`,
-        );
-        if (projectScope.current === scope && scope.request === request)
-          setSessions(list);
-      } catch (e) {
-        if (projectScope.current === scope && scope.request === request)
-          setError(message(e));
+  const refreshSessions = useCallback(
+    async (quiet = false) => {
+      if (projectId) {
+        const scope = projectScope.current;
+        if (scope.key !== projectId) return;
+        const request = ++scope.request;
+        try {
+          const list = await api.request<Session[]>(
+            `/api/projects/${projectId}/sessions`,
+          );
+          if (projectScope.current === scope && scope.request === request)
+            setSessions((shown) => (same(shown, list) ? shown : list));
+        } catch (e) {
+          if (
+            !quiet &&
+            projectScope.current === scope &&
+            scope.request === request
+          )
+            setError(message(e));
+        }
       }
-    }
-  }, [api, projectId]);
+    },
+    [api, projectId],
+  );
   const refreshDiff = useCallback(async () => {
     if (sessionId) {
       const scope = viewScope.current;
@@ -600,7 +694,7 @@ export function App({ api }: { api: Api }) {
         path: path.trim(),
       });
       setProjects(await api.request<Project[]>("/api/projects"));
-      setProjectId(added.id);
+      openProject(added.id);
       setDialog(null);
       setFolder("");
       setShowNav(innerWidth >= 760);
@@ -875,8 +969,128 @@ export function App({ api }: { api: Api }) {
       setError(message(e));
     }
   }
+  const projectName = (id: string) =>
+    projects.find((item) => item.id === id)?.name ?? "";
+  const current = useMemo(
+    () =>
+      projectId && loadedFor === projectId
+        ? { projectId, sessions, runs }
+        : null,
+    [projectId, loadedFor, sessions, runs],
+  );
+  const attention = useAttention({
+    api,
+    projects,
+    current,
+    refreshCurrent: () => Promise.all([refreshSessions(true), refreshRuns()]),
+    open: { session: sessionId, run: runView },
+    onNew: (need) => {
+      if (need.sessionId === sessionId) return; // the open session tells its own
+      setSpoken(
+        `${needWords(need)}.${need.kind === "approval" && !dialog && !runView ? " Press F8 to open the request." : ""}`,
+      );
+      if (
+        notify &&
+        document.hidden &&
+        typeof Notification !== "undefined" &&
+        Notification.permission === "granted"
+      )
+        // Only the title: what an agent wants to do doesn't belong on a lock screen.
+        new Notification(needWords(need), { tag: `${need.key}-${need.since}` });
+    },
+    // An answer takes a moment to reach the list; until then it isn't asked again.
+  }).filter(
+    (need) => need.kind !== "approval" || answered.get(need.key) !== need.since,
+  );
+  function visit(need: Need) {
+    lastNeed.current = need.key;
+    if (innerWidth < 760) setShowNav(false);
+    if (need.runId) {
+      closePeek();
+      setRunView(need.runId);
+    } else if (need.sessionId === sessionId) {
+      closePeek();
+      document
+        .querySelector<HTMLElement>(
+          ".transcript .approval:not(.answered), .recovery-banner button",
+        )
+        ?.focus();
+    } else if (need.kind === "approval") {
+      if (!peek) cameFrom.current = document.activeElement;
+      setPeek(need);
+    } else {
+      const lines = document.querySelector<HTMLElement>(".diff-view");
+      const place: Place | null =
+        home ??
+        (projectId && session
+          ? {
+              projectId,
+              sessionId: session.id,
+              title: session.title,
+              top: document.querySelector(".transcript")?.scrollTop ?? 0,
+              file: lines?.dataset.file ?? "",
+              diffTop: lines?.scrollTop ?? 0,
+              focus: document.activeElement,
+            }
+          : null);
+      goTo(need.projectId, need.sessionId!);
+      setHome(place);
+    }
+  }
+  function goBack() {
+    if (!home) return;
+    goTo(home.projectId, home.sessionId);
+    setRestore(home);
+    if (home.focus instanceof HTMLElement && home.focus.isConnected)
+      home.focus.focus({ preventScroll: true });
+  }
+  /** Closes the request on screen. A late answer names its own, and leaves another alone. */
+  const peekNow = useRef<Need | null>(null);
+  peekNow.current = peek;
+  function closePeek(key = peekNow.current?.key) {
+    if (!peekNow.current || peekNow.current.key !== key) return;
+    setPeek(null);
+    if (cameFrom.current instanceof HTMLElement && cameFrom.current.isConnected)
+      cameFrom.current.focus({ preventScroll: true });
+  }
+  /** Every request waits for its own F8: after an answer the user is back where they were. */
+  function afterAnswer(
+    key: string,
+    title: string,
+    allow: boolean,
+    record: string,
+    byKey: boolean,
+  ) {
+    answerKey.current = byKey
+      ? { key: allow ? "a" : "d", at: Date.now() }
+      : null;
+    const since = attention.find((need) => need.key === key)?.since;
+    if (since !== undefined) setAnswered((all) => new Map(all).set(key, since));
+    setNote(`${allow ? "Allowed" : "Denied"} ${record} · ${title}`);
+  }
+  useEffect(() => {
+    if (!note) return;
+    const timer = setTimeout(() => setNote(""), NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [note]);
+  const railInUse = pointerInRail || focusInRail;
+  const ids = sessions.map((item) => item.id);
+  order.current = railInUse ? stableOrder(order.current, ids) : ids;
+  const listed = order.current
+    .map((id) => sessions.find((item) => item.id === id))
+    .filter((item) => item !== undefined);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
+      const last = answerKey.current;
+      if (
+        last?.key === event.key.toLowerCase() &&
+        Date.now() - last.at < SECOND_PRESS_MS &&
+        !(event.ctrlKey || event.metaKey || event.altKey)
+      ) {
+        event.preventDefault();
+        return;
+      }
+      answerKey.current = null;
       // Escape and Enter belong to the input method while it composes text.
       if (dialog || runView || event.isComposing) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") {
@@ -903,6 +1117,22 @@ export function App({ api }: { api: Api }) {
         event.preventDefault();
         void openFolder();
       }
+      if (event.key === "F8") {
+        event.preventDefault();
+        const next = nextNeed(attention, peek?.key ?? lastNeed.current);
+        if (next) visit(next);
+        return;
+      }
+      if (event.altKey && event.key === "ArrowLeft" && home) {
+        event.preventDefault();
+        goBack();
+        return;
+      }
+      if (event.key === "Escape" && peek) {
+        event.preventDefault();
+        closePeek();
+        return;
+      }
       if (event.key === "Escape" && busy) {
         event.preventDefault();
         void stop();
@@ -913,630 +1143,881 @@ export function App({ api }: { api: Api }) {
   });
   const available = health.filter((item) => item.ready).length;
   return (
-    <div className="workspace" data-nav={showNav} data-diff={diffOpen}>
-      <aside className="sidebar" aria-label="Projects and sessions">
-        <div className="brand">
-          <span className="brand-mark">
-            <AudioLines size={21} />
-          </span>
-          <strong>Orchestra</strong>
-          <span className="local-label">Local</span>
-        </div>
-        <button
-          className="button open-folder"
-          onClick={() => void openFolder()}
-          disabled={modalBusy}
+    <Spoken.Provider value={spoken}>
+      <div className="workspace" data-nav={showNav} data-diff={diffOpen}>
+        <aside
+          className="sidebar"
+          aria-label="Projects and sessions"
+          onPointerEnter={() => setPointerInRail(true)}
+          onPointerLeave={() => setPointerInRail(false)}
+          onFocus={(event) => {
+            if (event.target.matches(":focus-visible")) setFocusInRail(true);
+          }}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget))
+              setFocusInRail(false);
+          }}
         >
-          <FolderOpen size={16} />
-          Open folder<kbd aria-hidden="true">{shortcut("O")}</kbd>
-        </button>
-        <div className="rail-title">
-          <h2>Projects</h2>
+          <div className="brand">
+            <span className="brand-mark">
+              <AudioLines size={21} />
+            </span>
+            <strong>Orchestra</strong>
+            <span className="local-label">Local</span>
+          </div>
           <button
-            className="icon-button"
-            aria-label="Find project"
-            title={`Find project (${shortcut("K")})`}
-            onClick={() => setDialog("projects")}
+            className="button open-folder"
+            onClick={() => void openFolder()}
+            disabled={modalBusy}
           >
-            <Search size={14} />
+            <FolderOpen size={16} />
+            Open folder<kbd aria-hidden="true">{shortcut("O")}</kbd>
           </button>
-        </div>
-        <nav className="project-list">
-          {projects.length === 0 ? (
-            <p className="rail-empty">Your projects stay on this machine.</p>
-          ) : (
-            projects.map((item) => (
-              <div className="project-group" key={item.id}>
-                <button
-                  className={`project-item ${item.id === projectId ? "selected" : ""}`}
-                  onClick={() => {
-                    setProjectId(item.id);
-                    setShowNav(innerWidth >= 760);
-                  }}
-                  title={item.path}
-                >
-                  <FolderOpen size={15} />
-                  <span>{item.name}</span>
-                  <ChevronDown size={13} />
-                </button>
-                {item.id === projectId && (
-                  <div className="session-list">
-                    {sessions.length > 0 && (
-                      <input
-                        className="session-search"
-                        aria-label="Search sessions"
-                        placeholder="Search sessions"
-                        value={searchText}
-                        onChange={(event) => setSearchText(event.target.value)}
-                      />
-                    )}
-                    {searchHits &&
-                      (searchHits.length === 0 ? (
-                        <p className="rail-empty">
-                          {searchPartial
-                            ? "No match in the sessions searched so far. Try more specific words."
-                            : "No sessions match."}
-                        </p>
-                      ) : (
-                        searchHits.map((hit) => (
+          <NeedsList
+            needs={attention}
+            held={railInUse}
+            projectName={projectName}
+            open={visit}
+          />
+          <div className="rail-title">
+            <h2>Projects</h2>
+            <button
+              className="icon-button"
+              aria-label="Find project"
+              title={`Find project (${shortcut("K")})`}
+              onClick={() => setDialog("projects")}
+            >
+              <Search size={14} />
+            </button>
+          </div>
+          <nav className="project-list">
+            {projects.length === 0 ? (
+              <p className="rail-empty">Your projects stay on this machine.</p>
+            ) : (
+              projects.map((item) => (
+                <div className="project-group" key={item.id}>
+                  <button
+                    className={`project-item ${item.id === projectId ? "selected" : ""}`}
+                    onClick={() => {
+                      openProject(item.id);
+                      setShowNav(innerWidth >= 760);
+                    }}
+                    title={item.path}
+                  >
+                    <FolderOpen size={15} />
+                    <span>{item.name}</span>
+                    <ChevronDown size={13} />
+                  </button>
+                  {item.id === projectId && (
+                    <div className="session-list">
+                      {sessions.length > 0 && (
+                        <input
+                          className="session-search"
+                          aria-label="Search sessions"
+                          placeholder="Search sessions"
+                          value={searchText}
+                          onChange={(event) =>
+                            setSearchText(event.target.value)
+                          }
+                        />
+                      )}
+                      {searchHits &&
+                        (searchHits.length === 0 ? (
+                          <p className="rail-empty">
+                            {searchPartial
+                              ? "No match in the sessions searched so far. Try more specific words."
+                              : "No sessions match."}
+                          </p>
+                        ) : (
+                          searchHits.map((hit) => (
+                            <button
+                              key={hit.session_id}
+                              className={`session-item search-hit ${hit.session_id === sessionId ? "selected" : ""}`}
+                              onClick={() => {
+                                pickSession(hit.session_id);
+                                setSearchText("");
+                                setShowNav(innerWidth >= 760);
+                              }}
+                            >
+                              <span>{hit.title}</span>
+                              {hit.where !== "title" && (
+                                <small>
+                                  {hit.where === "prompt" ? "You: " : "Agent: "}
+                                  {hit.snippet}
+                                </small>
+                              )}
+                            </button>
+                          ))
+                        ))}
+                      {!searchHits &&
+                        listed.map((item) => (
                           <button
-                            key={hit.session_id}
-                            className={`session-item search-hit ${hit.session_id === sessionId ? "selected" : ""}`}
+                            key={item.id}
+                            className={`session-item ${item.id === sessionId ? "selected" : ""}`}
                             onClick={() => {
-                              pickSession(hit.session_id);
-                              setSearchText("");
+                              pickSession(item.id);
                               setShowNav(innerWidth >= 760);
                             }}
+                            title={`${item.title} — ${agentName(item.player)}`}
                           >
-                            <span>{hit.title}</span>
-                            {hit.where !== "title" && (
-                              <small>
-                                {hit.where === "prompt" ? "You: " : "Agent: "}
-                                {hit.snippet}
-                              </small>
-                            )}
+                            <span className={`status-dot ${item.status}`} />
+                            <span>{item.title}</span>
                           </button>
-                        ))
-                      ))}
-                    {!searchHits &&
-                      sessions.map((item) => (
+                        ))}
+                      <button
+                        className="new-session-inline"
+                        onClick={newSession}
+                      >
+                        <Plus size={14} />
+                        New session
+                      </button>
+                      {runs.length > 0 && <p className="run-heading">Runs</p>}
+                      {runs.map((run) => (
                         <button
-                          key={item.id}
-                          className={`session-item ${item.id === sessionId ? "selected" : ""}`}
-                          onClick={() => {
-                            pickSession(item.id);
-                            setShowNav(innerWidth >= 760);
-                          }}
-                          title={`${item.title} — ${agentName(item.player)}`}
+                          key={run.id}
+                          className={`session-item ${run.id === runView ? "selected" : ""}`}
+                          onClick={() => setRunView(run.id)}
+                          title={run.state.prompt}
                         >
-                          <span className={`status-dot ${item.status}`} />
-                          <span>{item.title}</span>
+                          <span
+                            className={`status-dot ${runDot(run.status)}`}
+                          />
+                          <span>{runTitle(run)}</span>
                         </button>
                       ))}
-                    <button className="new-session-inline" onClick={newSession}>
-                      <Plus size={14} />
-                      New session
-                    </button>
-                    {runs.length > 0 && <p className="run-heading">Runs</p>}
-                    {runs.map((run) => (
                       <button
-                        key={run.id}
-                        className={`session-item ${run.id === runView ? "selected" : ""}`}
-                        onClick={() => setRunView(run.id)}
-                        title={run.state.prompt}
+                        className="new-session-inline"
+                        onClick={() => {
+                          setError("");
+                          setDialog("run");
+                        }}
                       >
-                        <span className={`status-dot ${runDot(run.status)}`} />
-                        <span>{runLabel(run)}</span>
+                        <Plus size={14} />
+                        New run
                       </button>
-                    ))}
-                    <button
-                      className="new-session-inline"
-                      onClick={() => {
-                        setError("");
-                        setDialog("run");
-                      }}
-                    >
-                      <Plus size={14} />
-                      New run
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))
-          )}
-        </nav>
-        <div className="rail-bottom">
-          <div className="agent-summary">
-            <span className={`status-dot ${available ? "ready" : "unknown"}`} />
-            {healthLoading
-              ? "Checking agents…"
-              : `${available} agent${available === 1 ? "" : "s"} ready`}
-            <button
-              className="icon-button"
-              aria-label="Refresh agents"
-              onClick={() => void refreshHealth()}
-            >
-              <RefreshCw size={13} />
-            </button>
-          </div>
-          <button
-            className="settings-link"
-            aria-label="Settings"
-            onClick={() => setDialog("settings")}
-          >
-            <SettingsIcon size={16} />
-            Settings<span>{shortcut(",")}</span>
-          </button>
-        </div>
-      </aside>
-      <main className="conversation">
-        <header className="workspace-header">
-          <button
-            className="icon-button"
-            aria-label="Toggle projects"
-            onClick={() => setShowNav((value) => !value)}
-          >
-            <PanelLeft size={17} />
-          </button>
-          <div className="header-context">
-            <span>{project?.name ?? "Your workspace"}</span>
-            <ChevronDown size={12} />
-            <strong>{session?.title ?? "New conversation"}</strong>
-          </div>
-          <div className="header-right">
-            {session && (
-              <span className={`session-state ${currentStatus}`}>
-                <span className={`status-dot ${currentStatus}`} />
-                {statusName(currentStatus)}
-              </span>
-            )}
-            <button
-              className="icon-button"
-              aria-label="New session"
-              title={`New session (${shortcut("N")})`}
-              onClick={newSession}
-            >
-              <Plus size={18} />
-            </button>
-            {project && (
-              <button
-                className={`icon-button ${showDiff ? "pressed" : ""}`}
-                aria-label="Toggle changes"
-                onClick={() => setShowDiff((value) => !value)}
-              >
-                <PanelRight size={17} />
-              </button>
-            )}
-          </div>
-        </header>
-        {error && (
-          <div className="global-error" role="alert">
-            <span>{error}</span>
-            <button
-              className="icon-button"
-              aria-label="Dismiss error"
-              onClick={() => setError("")}
-            >
-              <X size={14} />
-            </button>
-          </div>
-        )}
-        {loading ? (
-          <div className="loading-screen" role="status">
-            Opening your workspace…
-          </div>
-        ) : startError ? (
-          <section className="no-session" role="alert">
-            <h2>Couldn&apos;t load your workspace</h2>
-            <p>{startError}</p>
-            <button
-              className="button"
-              onClick={() => {
-                setStartError("");
-                setLoading(true);
-                setStartTry((count) => count + 1);
-              }}
-            >
-              Try again
-            </button>
-          </section>
-        ) : !project ? (
-          <section className="welcome">
-            <div className="welcome-content">
-              <div className="welcome-symbol">
-                <AudioLines size={36} />
-              </div>
-              <h1>Open a project to start</h1>
-              <p>
-                A place for your code, your agents,
-                <br />
-                and the next thing you want to build.
-              </p>
-              <button
-                className="button primary"
-                onClick={() => void openFolder()}
-                disabled={modalBusy}
-              >
-                <FolderOpen size={17} />
-                Open folder
-              </button>
-              <div className="agent-health">
-                <div className="section-heading">
-                  <h2>Your agents</h2>
-                  <span>
-                    {healthLoading
-                      ? "Checking availability…"
-                      : "On this machine"}
-                  </span>
-                </div>
-                {health.map((item) => (
-                  <div className="health-row" key={item.id}>
-                    <span className={`agent-avatar ${item.id}`}>
-                      {agentName(item.id)[0]}
-                    </span>
-                    <div>
-                      <strong>{agentName(item.id)}</strong>
-                      <span>
-                        {item.ready
-                          ? "Ready to work"
-                          : item.path
-                            ? "Sign in or configure access"
-                            : "Not set up"}
-                      </span>
-                      {!item.ready && item.fix && <code>{item.fix}</code>}
                     </div>
-                    {item.ready ? (
-                      <Check size={16} />
-                    ) : (
-                      <ArrowUpRight size={15} />
+                  )}
+                </div>
+              ))
+            )}
+          </nav>
+          <div className="rail-bottom">
+            <div className="agent-summary">
+              <span
+                className={`status-dot ${available ? "ready" : "unknown"}`}
+              />
+              {healthLoading
+                ? "Checking agents…"
+                : `${available} agent${available === 1 ? "" : "s"} ready`}
+              <button
+                className="icon-button"
+                aria-label="Refresh agents"
+                onClick={() => void refreshHealth()}
+              >
+                <RefreshCw size={13} />
+              </button>
+            </div>
+            <button
+              className="settings-link"
+              aria-label="Settings"
+              onClick={() => setDialog("settings")}
+            >
+              <SettingsIcon size={16} />
+              Settings<span>{shortcut(",")}</span>
+            </button>
+          </div>
+        </aside>
+        <main className="conversation">
+          <header className="workspace-header">
+            <button
+              className="icon-button"
+              aria-label="Toggle projects"
+              onClick={() => setShowNav((value) => !value)}
+            >
+              <PanelLeft size={17} />
+            </button>
+            <div className="header-context">
+              <span>{project?.name ?? "Your workspace"}</span>
+              <ChevronDown size={12} />
+              <strong>{session?.title ?? "New conversation"}</strong>
+            </div>
+            <div className="header-right">
+              {session && (
+                <span className={`session-state ${currentStatus}`}>
+                  <span className={`status-dot ${currentStatus}`} />
+                  {statusName(currentStatus)}
+                </span>
+              )}
+              <button
+                className="icon-button"
+                aria-label="New session"
+                title={`New session (${shortcut("N")})`}
+                onClick={newSession}
+              >
+                <Plus size={18} />
+              </button>
+              {project && (
+                <button
+                  className={`icon-button ${showDiff ? "pressed" : ""}`}
+                  aria-label="Toggle changes"
+                  onClick={() => setShowDiff((value) => !value)}
+                >
+                  <PanelRight size={17} />
+                </button>
+              )}
+            </div>
+          </header>
+          {error && (
+            <div className="global-error" role="alert">
+              <span>{error}</span>
+              <button
+                className="icon-button"
+                aria-label="Dismiss error"
+                onClick={() => setError("")}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+          {loading ? (
+            <div className="loading-screen" role="status">
+              Opening your workspace…
+            </div>
+          ) : startError ? (
+            <section className="no-session" role="alert">
+              <h2>Couldn&apos;t load your workspace</h2>
+              <p>{startError}</p>
+              <button
+                className="button"
+                onClick={() => {
+                  setStartError("");
+                  setLoading(true);
+                  setStartTry((count) => count + 1);
+                }}
+              >
+                Try again
+              </button>
+            </section>
+          ) : !project ? (
+            <section className="welcome">
+              <div className="welcome-content">
+                <div className="welcome-symbol">
+                  <AudioLines size={36} />
+                </div>
+                <h1>Open a project to start</h1>
+                <p>
+                  A place for your code, your agents,
+                  <br />
+                  and the next thing you want to build.
+                </p>
+                <button
+                  className="button primary"
+                  onClick={() => void openFolder()}
+                  disabled={modalBusy}
+                >
+                  <FolderOpen size={17} />
+                  Open folder
+                </button>
+                <div className="agent-health">
+                  <div className="section-heading">
+                    <h2>Your agents</h2>
+                    <span>
+                      {healthLoading
+                        ? "Checking availability…"
+                        : "On this machine"}
+                    </span>
+                  </div>
+                  {health.map((item) => (
+                    <div className="health-row" key={item.id}>
+                      <span className={`agent-avatar ${item.id}`}>
+                        {agentName(item.id)[0]}
+                      </span>
+                      <div>
+                        <strong>{agentName(item.id)}</strong>
+                        <span>
+                          {item.ready
+                            ? "Ready to work"
+                            : item.path
+                              ? "Sign in or configure access"
+                              : "Not set up"}
+                        </span>
+                        {!item.ready && item.fix && <code>{item.fix}</code>}
+                      </div>
+                      {item.ready ? (
+                        <Check size={16} />
+                      ) : (
+                        <ArrowUpRight size={15} />
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <p className="welcome-footer">
+                  <ShieldCheck size={13} />
+                  Your projects and conversations stay on your machine.
+                </p>
+              </div>
+            </section>
+          ) : (
+            <>
+              <div className="project-location" title={project.path}>
+                <FolderOpen size={12} />
+                {project.path}
+                <span>
+                  {session
+                    ? agentName(session.player)
+                    : "Choose an agent below"}
+                </span>
+              </div>
+              {sessionId ? (
+                <Transcript
+                  key={sessionId}
+                  player={session?.player ?? ""}
+                  agent={session ? agentName(session.player) : "The agent"}
+                  author={
+                    session
+                      ? [agentName(session.player), session.model]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : "Agent"
+                  }
+                  events={events}
+                  api={api}
+                  sid={sessionId}
+                  active={busy && currentStatus !== "waiting_permission"}
+                  restore={
+                    restore?.sessionId === sessionId ? restore.top : null
+                  }
+                  onAnswered={(allow, record, byKey) => {
+                    afterAnswer(
+                      `s:${sessionId}`,
+                      session?.title ?? "",
+                      allow,
+                      record,
+                      byKey,
+                    );
+                    composer.current?.focus({ preventScroll: true });
+                  }}
+                  onError={setError}
+                />
+              ) : (
+                <div className="no-session">
+                  <MessageSquare size={30} />
+                  <h2>Start a conversation</h2>
+                  <p>
+                    Ask a question below, or create a session with your
+                    preferred agent.
+                  </p>
+                  <button className="button" onClick={newSession}>
+                    <Plus size={15} />
+                    New session
+                  </button>
+                </div>
+              )}
+              {["interrupted", "cleanup_failed"].includes(
+                session?.status ?? "",
+              ) && (
+                <div className="recovery-banner">
+                  <strong>This session needs recovery.</strong>
+                  <span>
+                    Inspect and stop leftover processes before continuing.
+                  </span>
+                  <button
+                    className="button"
+                    onClick={() => setDialog("recover")}
+                  >
+                    Confirm processes stopped
+                  </button>
+                </div>
+              )}
+              <div className="composer-area">
+                {queue.length > 0 && (
+                  <QueueList
+                    queue={queue}
+                    state={
+                      sending || next
+                        ? "waiting"
+                        : connected
+                          ? "held"
+                          : "disconnected"
+                    }
+                    onRemove={(id) => {
+                      dropImages(queue.find((m) => m.id === id)?.images ?? []);
+                      setQueues((all) => takeQueued(all, sessionId!, id));
+                    }}
+                    onSend={() => void sendQueued(sessionId!, queue[0])}
+                  />
+                )}
+                <form
+                  className="composer"
+                  onSubmit={submit}
+                  onDragOver={(event) => {
+                    if (event.dataTransfer.types.includes("Files"))
+                      event.preventDefault();
+                  }}
+                  onDrop={(event) => {
+                    if (!event.dataTransfer.files.length) return;
+                    event.preventDefault();
+                    void addImages([...event.dataTransfer.files]);
+                  }}
+                >
+                  {pendingImages.length > 0 && (
+                    <div
+                      className="pending-images"
+                      aria-label="Attached images"
+                    >
+                      {pendingImages.map((img, index) => (
+                        <div key={img.url} className="pending-image">
+                          <img
+                            src={img.url}
+                            alt={`Attached image ${index + 1}`}
+                          />
+                          <button
+                            type="button"
+                            className="icon-button"
+                            aria-label={`Remove image ${index + 1}`}
+                            onClick={() => removeImage(index)}
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <textarea
+                    onPaste={(event) => {
+                      const files = [...event.clipboardData.files].filter((f) =>
+                        f.type.startsWith("image/"),
+                      );
+                      if (!files.length) return;
+                      event.preventDefault();
+                      void addImages(files);
+                    }}
+                    ref={composer}
+                    aria-label="Message"
+                    placeholder={
+                      busy
+                        ? "Write the next message. It waits for this turn…"
+                        : `Ask ${agentName(agent)} to work on ${project.name}…`
+                    }
+                    value={prompt}
+                    onChange={(event) => writePrompt(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (
+                        (event.key === "ArrowUp" ||
+                          event.key === "ArrowDown") &&
+                        !(event.shiftKey || event.ctrlKey || event.altKey) &&
+                        !(event.metaKey || event.nativeEvent.isComposing) &&
+                        (!prompt || recalled !== null)
+                      ) {
+                        const step = event.key === "ArrowUp" ? -1 : 1;
+                        const caret = event.currentTarget.selectionStart;
+                        if (!atEdge(prompt, caret, step)) return;
+                        const earlier = recall(sentPrompts, recalled, step);
+                        if (earlier) {
+                          event.preventDefault();
+                          setPrompt(earlier.text);
+                          setRecalled(earlier.index);
+                        }
+                      }
+                      if (
+                        event.key === "Enter" &&
+                        !event.shiftKey &&
+                        !event.nativeEvent.isComposing
+                      ) {
+                        event.preventDefault();
+                        void submit();
+                      }
+                    }}
+                    rows={3}
+                  />
+                  <div className="composer-controls">
+                    <label className="agent-picker">
+                      <span className={`mini-avatar ${agent}`} />
+                      <select
+                        aria-label="Agent"
+                        ref={agentSelect}
+                        value={agent}
+                        disabled={busy}
+                        onChange={(event) => {
+                          setAgent(event.target.value);
+                          setModel("");
+                        }}
+                      >
+                        {AGENTS.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <ModelPicker
+                      value={model}
+                      onChange={setModel}
+                      models={modelsOf(agent)}
+                      disabled={busy}
+                    />
+                    <span
+                      className={`permission-label ${access}`}
+                      title={accessText(agent, access)}
+                    >
+                      <ShieldCheck size={12} />
+                      {accessName(access)}
+                    </span>
+                    {busy && (
+                      <button
+                        type="button"
+                        className="stop-button"
+                        aria-label="Stop turn"
+                        onClick={() => void stop()}
+                      >
+                        <Square size={13} fill="currentColor" />
+                        Stop
+                      </button>
+                    )}
+                    {(!busy || prompt.trim()) && (
+                      <button
+                        className="send-button"
+                        aria-label={busy ? "Queue message" : "Send message"}
+                        title={busy ? "Send when this turn is done" : "Send"}
+                        disabled={!prompt.trim() || submitting}
+                      >
+                        <Send size={17} />
+                      </button>
                     )}
                   </div>
-                ))}
+                </form>
+                <div className="composer-footnote">
+                  <span>
+                    {changedBackend
+                      ? "This starts a new session. It won’t see this conversation."
+                      : connection === "reconnecting"
+                        ? "Reconnecting. Your agent continues working."
+                        : hint ||
+                          "Enter to send · Shift+Enter for a new line · /help for commands"}
+                  </span>
+                  <span>Local workspace</span>
+                </div>
               </div>
-              <p className="welcome-footer">
-                <ShieldCheck size={13} />
-                Your projects and conversations stay on your machine.
-              </p>
-            </div>
-          </section>
-        ) : (
-          <>
-            <div className="project-location" title={project.path}>
-              <FolderOpen size={12} />
-              {project.path}
-              <span>
-                {session ? agentName(session.player) : "Choose an agent below"}
-              </span>
-            </div>
-            {sessionId ? (
-              <Transcript
-                key={sessionId}
-                player={session?.player ?? ""}
-                agent={session ? agentName(session.player) : "The agent"}
-                author={
-                  session
-                    ? [agentName(session.player), session.model]
-                        .filter(Boolean)
-                        .join(" · ")
-                    : "Agent"
-                }
-                events={events}
-                api={api}
-                sid={sessionId}
-                active={busy && currentStatus !== "waiting_permission"}
-                onError={setError}
-              />
-            ) : (
-              <div className="no-session">
-                <MessageSquare size={30} />
-                <h2>Start a conversation</h2>
-                <p>
-                  Ask a question below, or create a session with your preferred
-                  agent.
-                </p>
-                <button className="button" onClick={newSession}>
-                  <Plus size={15} />
-                  New session
-                </button>
-              </div>
-            )}
-            {["interrupted", "cleanup_failed"].includes(
-              session?.status ?? "",
-            ) && (
-              <div className="recovery-banner">
-                <strong>This session needs recovery.</strong>
-                <span>
-                  Inspect and stop leftover processes before continuing.
-                </span>
-                <button className="button" onClick={() => setDialog("recover")}>
-                  Confirm processes stopped
-                </button>
-              </div>
-            )}
-            <div className="composer-area">
-              {queue.length > 0 && (
-                <QueueList
-                  queue={queue}
-                  state={
-                    sending || next
-                      ? "waiting"
-                      : connected
-                        ? "held"
-                        : "disconnected"
-                  }
-                  onRemove={(id) => {
-                    dropImages(queue.find((m) => m.id === id)?.images ?? []);
-                    setQueues((all) => takeQueued(all, sessionId!, id));
+            </>
+          )}
+          {project && !loading && !startError && (
+            <>
+              {peek && (
+                <RequestPeek
+                  key={peek.key}
+                  api={api}
+                  need={peek}
+                  player={peek.player ?? ""}
+                  agent={agentName(peek.player ?? "")}
+                  project={projectName(peek.projectId)}
+                  close={() => closePeek()}
+                  onError={setError}
+                  openSession={() => goTo(peek.projectId, peek.sessionId!)}
+                  onAnswered={(allow, record, byKey) => {
+                    afterAnswer(peek.key, peek.title, allow, record, byKey);
+                    closePeek(peek.key);
                   }}
-                  onSend={() => void sendQueued(sessionId!, queue[0])}
                 />
               )}
-              <form
-                className="composer"
-                onSubmit={submit}
-                onDragOver={(event) => {
-                  if (event.dataTransfer.types.includes("Files"))
-                    event.preventDefault();
-                }}
-                onDrop={(event) => {
-                  if (!event.dataTransfer.files.length) return;
-                  event.preventDefault();
-                  void addImages([...event.dataTransfer.files]);
-                }}
-              >
-                {pendingImages.length > 0 && (
-                  <div className="pending-images" aria-label="Attached images">
-                    {pendingImages.map((img, index) => (
-                      <div key={img.url} className="pending-image">
-                        <img
-                          src={img.url}
-                          alt={`Attached image ${index + 1}`}
-                        />
-                        <button
-                          type="button"
-                          className="icon-button"
-                          aria-label={`Remove image ${index + 1}`}
-                          onClick={() => removeImage(index)}
-                        >
-                          <X size={13} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <textarea
-                  onPaste={(event) => {
-                    const files = [...event.clipboardData.files].filter((f) =>
-                      f.type.startsWith("image/"),
-                    );
-                    if (!files.length) return;
-                    event.preventDefault();
-                    void addImages(files);
-                  }}
-                  ref={composer}
-                  aria-label="Message"
-                  placeholder={
-                    busy
-                      ? "Write the next message. It waits for this turn…"
-                      : `Ask ${agentName(agent)} to work on ${project.name}…`
-                  }
-                  value={prompt}
-                  onChange={(event) => writePrompt(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (
-                      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
-                      !(event.shiftKey || event.ctrlKey || event.altKey) &&
-                      !(event.metaKey || event.nativeEvent.isComposing) &&
-                      (!prompt || recalled !== null)
-                    ) {
-                      const step = event.key === "ArrowUp" ? -1 : 1;
-                      const caret = event.currentTarget.selectionStart;
-                      if (!atEdge(prompt, caret, step)) return;
-                      const earlier = recall(sentPrompts, recalled, step);
-                      if (earlier) {
-                        event.preventDefault();
-                        setPrompt(earlier.text);
-                        setRecalled(earlier.index);
-                      }
-                    }
-                    if (
-                      event.key === "Enter" &&
-                      !event.shiftKey &&
-                      !event.nativeEvent.isComposing
-                    ) {
-                      event.preventDefault();
-                      void submit();
-                    }
-                  }}
-                  rows={3}
-                />
-                <div className="composer-controls">
-                  <label className="agent-picker">
-                    <span className={`mini-avatar ${agent}`} />
-                    <select
-                      aria-label="Agent"
-                      ref={agentSelect}
-                      value={agent}
-                      disabled={busy}
-                      onChange={(event) => {
-                        setAgent(event.target.value);
-                        setModel("");
-                      }}
-                    >
-                      {AGENTS.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <ModelPicker
-                    value={model}
-                    onChange={setModel}
-                    models={modelsOf(agent)}
-                    disabled={busy}
-                  />
-                  <span
-                    className={`permission-label ${access}`}
-                    title={accessText(agent, access)}
-                  >
-                    <ShieldCheck size={12} />
-                    {accessName(access)}
-                  </span>
-                  {busy && (
-                    <button
-                      type="button"
-                      className="stop-button"
-                      aria-label="Stop turn"
-                      onClick={() => void stop()}
-                    >
-                      <Square size={13} fill="currentColor" />
-                      Stop
-                    </button>
-                  )}
-                  {(!busy || prompt.trim()) && (
-                    <button
-                      className="send-button"
-                      aria-label={busy ? "Queue message" : "Send message"}
-                      title={busy ? "Send when this turn is done" : "Send"}
-                      disabled={!prompt.trim() || submitting}
-                    >
-                      <Send size={17} />
-                    </button>
-                  )}
-                </div>
-              </form>
-              <div className="composer-footnote">
-                <span>
-                  {changedBackend
-                    ? "This starts a new session. It won’t see this conversation."
-                    : connection === "reconnecting"
-                      ? "Reconnecting. Your agent continues working."
-                      : hint ||
-                        "Enter to send · Shift+Enter for a new line · /help for commands"}
-                </span>
-                <span>Local workspace</span>
-              </div>
-            </div>
-          </>
-        )}
-      </main>
-      <DiffPane
-        diff={diff}
-        error={diffError}
-        status={session?.status ?? null}
-        isolated={Boolean(session?.worktree)}
-        refresh={() => {
-          void refreshDiff();
-          void refreshReview();
-        }}
-        close={() => setShowDiff(false)}
-      >
-        <ReviewBar
-          key={sessionId}
-          review={review}
-          verify={verify}
-          busy={busy}
-          act={act}
-        />
-      </DiffPane>
-      {dialog === "folder" && (
-        <Dialog
-          title="Open a project"
-          error={error}
-          close={() => setDialog(null)}
-        >
-          <p className="dialog-copy">
-            Enter the full path to a folder on this machine. Your files stay in
-            place.
-          </p>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              void addProject(folder);
-            }}
-          >
-            <label className="field">
-              Folder path
-              <input
-                autoFocus
-                value={folder}
-                onChange={(event) => setFolder(event.target.value)}
-                placeholder="D:\\projects\\my-project"
-                required
+              <Foot
+                needs={attention.filter((need) => need.key !== peek?.key)}
+                note={note}
+                open={visit}
+                home={home?.title ?? null}
+                back={goBack}
               />
-            </label>
+            </>
+          )}
+        </main>
+        <DiffPane
+          restore={restore?.sessionId === sessionId ? restore : null}
+          diff={diff}
+          error={diffError}
+          status={session?.status ?? null}
+          isolated={Boolean(session?.worktree)}
+          refresh={() => {
+            void refreshDiff();
+            void refreshReview();
+          }}
+          close={() => setShowDiff(false)}
+        >
+          <ReviewBar
+            key={sessionId}
+            review={review}
+            verify={verify}
+            busy={busy}
+            act={act}
+          />
+        </DiffPane>
+        {dialog === "folder" && (
+          <Dialog
+            title="Open a project"
+            error={error}
+            close={() => setDialog(null)}
+          >
+            <p className="dialog-copy">
+              Enter the full path to a folder on this machine. Your files stay
+              in place.
+            </p>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void addProject(folder);
+              }}
+            >
+              <label className="field">
+                Folder path
+                <input
+                  autoFocus
+                  value={folder}
+                  onChange={(event) => setFolder(event.target.value)}
+                  placeholder="D:\\projects\\my-project"
+                  required
+                />
+              </label>
+              <div className="dialog-actions">
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => setDialog(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="button primary"
+                  disabled={modalBusy || !folder.trim()}
+                >
+                  Open project
+                </button>
+              </div>
+            </form>
+          </Dialog>
+        )}
+        {dialog === "recover" && (
+          <Dialog
+            title="Are the leftover processes stopped?"
+            label="Close question"
+            close={() => setDialog(null)}
+          >
+            <p className="dialog-copy">
+              Confirm that you inspected and stopped any leftover agent or
+              command processes. This confirmation does not stop them for you.
+            </p>
             <div className="dialog-actions">
-              <button
-                type="button"
-                className="button"
-                onClick={() => setDialog(null)}
-              >
+              <button className="button" onClick={() => setDialog(null)}>
                 Cancel
               </button>
-              <button
-                className="button primary"
-                disabled={modalBusy || !folder.trim()}
-              >
-                Open project
+              <button className="button primary" onClick={() => void recover()}>
+                They are stopped
               </button>
             </div>
-          </form>
-        </Dialog>
-      )}
-      {dialog === "recover" && (
-        <Dialog
-          title="Are the leftover processes stopped?"
-          label="Close question"
-          close={() => setDialog(null)}
-        >
-          <p className="dialog-copy">
-            Confirm that you inspected and stopped any leftover agent or command
-            processes. This confirmation does not stop them for you.
-          </p>
-          <div className="dialog-actions">
-            <button className="button" onClick={() => setDialog(null)}>
-              Cancel
-            </button>
-            <button className="button primary" onClick={() => void recover()}>
-              They are stopped
-            </button>
-          </div>
-        </Dialog>
-      )}
-      {dialog === "session" && (
-        <Dialog title="New session" error={error} close={() => setDialog(null)}>
-          <p className="dialog-copy">
-            A fresh conversation in <strong>{project?.name}</strong>.
-          </p>
-          <form
-            onSubmit={async (event) => {
-              event.preventDefault();
-              setModalBusy(true);
-              try {
-                await createSession(
-                  sessionAgent,
-                  sessionModel,
-                  permission,
-                  isolated,
-                );
-                setDialog(null);
-                composer.current?.focus();
-              } catch (e) {
-                setError(message(e));
-              } finally {
-                setModalBusy(false);
-              }
-            }}
+          </Dialog>
+        )}
+        {dialog === "session" && (
+          <Dialog
+            title="New session"
+            error={error}
+            close={() => setDialog(null)}
+          >
+            <p className="dialog-copy">
+              A fresh conversation in <strong>{project?.name}</strong>.
+            </p>
+            <form
+              onSubmit={async (event) => {
+                event.preventDefault();
+                setModalBusy(true);
+                try {
+                  await createSession(
+                    sessionAgent,
+                    sessionModel,
+                    permission,
+                    isolated,
+                  );
+                  setDialog(null);
+                  composer.current?.focus();
+                } catch (e) {
+                  setError(message(e));
+                } finally {
+                  setModalBusy(false);
+                }
+              }}
+            >
+              <label className="field">
+                Agent
+                <select
+                  aria-label="Session agent"
+                  value={sessionAgent}
+                  onChange={(event) => {
+                    setSessionAgent(event.target.value);
+                    setSessionModel("");
+                  }}
+                >
+                  {AGENTS.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                Model
+                <input
+                  aria-label="Session model"
+                  list="session-models"
+                  value={sessionModel}
+                  onChange={(event) => setSessionModel(event.target.value)}
+                  placeholder={
+                    sessionAgent === "openrouter"
+                      ? "Choose a model"
+                      : "Use agent default"
+                  }
+                />
+                <datalist id="session-models">
+                  {modelsOf(sessionAgent).map((item) => (
+                    <option key={item.id} value={item.id} />
+                  ))}
+                </datalist>
+              </label>
+              <label className="field">
+                Permissions
+                <select
+                  aria-label="Session permissions"
+                  value={permission}
+                  onChange={(event) => setPermission(event.target.value)}
+                >
+                  {ACCESS_LEVELS.map((level) => (
+                    <option key={level} value={level}>
+                      {accessName(level)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="field-help">
+                {agentName(sessionAgent)}:{" "}
+                {accessText(sessionAgent, permission)}
+              </p>
+              <label className="check-field">
+                <input
+                  type="checkbox"
+                  checked={isolated}
+                  onChange={(event) => setIsolated(event.target.checked)}
+                />
+                <span>
+                  <strong>Isolated copy</strong>
+                  <small>
+                    Work on a new Git branch in a separate folder, then commit,
+                    merge or open a pull request. Needs a Git project.
+                  </small>
+                </span>
+              </label>
+              <div className="dialog-actions">
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => setDialog(null)}
+                >
+                  Cancel
+                </button>
+                <button className="button primary" disabled={modalBusy}>
+                  Create session
+                </button>
+              </div>
+            </form>
+          </Dialog>
+        )}
+        {dialog === "run" && (
+          <Dialog
+            title="New run"
+            error={error}
+            wide
+            close={() => setDialog(null)}
+          >
+            <RunForm
+              agents={AGENTS}
+              models={allModels}
+              busy={modalBusy}
+              submit={startRun}
+              cancel={() => setDialog(null)}
+            />
+          </Dialog>
+        )}
+        {runView && (
+          <Dialog
+            title={
+              runs.find((r) => r.id === runView)?.kind === "relay"
+                ? "Relay"
+                : "Race"
+            }
+            label="Close run"
+            wide
+            close={() => setRunView(null)}
+          >
+            <RunView
+              api={api}
+              runId={runView}
+              agentName={agentName}
+              openSession={(sid, project) => {
+                setRunView(null);
+                goTo(project, sid);
+                void refreshSessions();
+              }}
+              changed={() => {
+                void refreshRuns();
+                void refreshSessions();
+              }}
+            />
+          </Dialog>
+        )}
+        {dialog === "settings" && (
+          <Dialog
+            title="Settings"
+            error={error}
+            label="Close settings"
+            close={() => setDialog(null)}
           >
             <label className="field">
-              Agent
+              Appearance
               <select
-                aria-label="Session agent"
-                value={sessionAgent}
-                onChange={(event) => {
-                  setSessionAgent(event.target.value);
-                  setSessionModel("");
+                aria-label="Appearance"
+                value={theme}
+                onChange={(event) =>
+                  setTheme(event.target.value as typeof theme)
+                }
+              >
+                <option value="system">Follow system</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </label>
+            <label className="check-field">
+              <input
+                type="checkbox"
+                checked={notify}
+                onChange={(event) => void toggleNotify(event.target.checked)}
+              />
+              <span>
+                <strong>Desktop notifications</strong>
+                <small>
+                  When Orchestra is in the background, tell me when the open
+                  session needs an approval, finishes a turn or finishes
+                  verifying.
+                </small>
+              </span>
+            </label>
+            <label className="field">
+              Default agent
+              <select
+                value={settings.default_player}
+                onChange={async (event) => {
+                  try {
+                    setSettings(
+                      await api.request<Settings>("/api/settings", "PUT", {
+                        default_player: event.target.value,
+                      }),
+                    );
+                  } catch (e) {
+                    setError(message(e));
+                  }
                 }}
               >
                 {AGENTS.map((item) => (
@@ -1547,30 +2028,20 @@ export function App({ api }: { api: Api }) {
               </select>
             </label>
             <label className="field">
-              Model
-              <input
-                aria-label="Session model"
-                list="session-models"
-                value={sessionModel}
-                onChange={(event) => setSessionModel(event.target.value)}
-                placeholder={
-                  sessionAgent === "openrouter"
-                    ? "Choose a model"
-                    : "Use agent default"
-                }
-              />
-              <datalist id="session-models">
-                {modelsOf(sessionAgent).map((item) => (
-                  <option key={item.id} value={item.id} />
-                ))}
-              </datalist>
-            </label>
-            <label className="field">
-              Permissions
+              Default permissions
               <select
-                aria-label="Session permissions"
-                value={permission}
-                onChange={(event) => setPermission(event.target.value)}
+                value={settings.permission}
+                onChange={async (event) => {
+                  try {
+                    setSettings(
+                      await api.request<Settings>("/api/settings", "PUT", {
+                        permission: event.target.value,
+                      }),
+                    );
+                  } catch (e) {
+                    setError(message(e));
+                  }
+                }}
               >
                 {ACCESS_LEVELS.map((level) => (
                   <option key={level} value={level}>
@@ -1580,237 +2051,87 @@ export function App({ api }: { api: Api }) {
               </select>
             </label>
             <p className="field-help">
-              {agentName(sessionAgent)}: {accessText(sessionAgent, permission)}
+              {agentName(settings.default_player)}:{" "}
+              {accessText(settings.default_player, settings.permission)} Other
+              agents differ; each new session says how.
             </p>
-            <label className="check-field">
-              <input
-                type="checkbox"
-                checked={isolated}
-                onChange={(event) => setIsolated(event.target.checked)}
-              />
-              <span>
-                <strong>Isolated copy</strong>
-                <small>
-                  Work on a new Git branch in a separate folder, then commit,
-                  merge or open a pull request. Needs a Git project.
-                </small>
-              </span>
-            </label>
-            <div className="dialog-actions">
-              <button
-                type="button"
-                className="button"
-                onClick={() => setDialog(null)}
-              >
-                Cancel
-              </button>
-              <button className="button primary" disabled={modalBusy}>
-                Create session
-              </button>
+            <div className="settings-section">
+              <h3>OpenRouter access</h3>
+              <p>
+                {settings.openrouter_key_present
+                  ? "A key is saved in your OS credential manager."
+                  : "No key is configured. Enter it privately in a terminal:"}
+              </p>
+              {!settings.openrouter_key_present && (
+                <code>orchestra openrouter-key</code>
+              )}
+              <p className="field-help">
+                API credits are separate from agent subscriptions. Keys are
+                never entered in this window.
+              </p>
             </div>
-          </form>
-        </Dialog>
-      )}
-      {dialog === "run" && (
-        <Dialog
-          title="New run"
-          error={error}
-          wide
-          close={() => setDialog(null)}
-        >
-          <RunForm
-            agents={AGENTS}
-            models={allModels}
-            busy={modalBusy}
-            submit={startRun}
-            cancel={() => setDialog(null)}
-          />
-        </Dialog>
-      )}
-      {runView && (
-        <Dialog
-          title={
-            runs.find((r) => r.id === runView)?.kind === "relay"
-              ? "Relay"
-              : "Race"
-          }
-          label="Close run"
-          wide
-          close={() => setRunView(null)}
-        >
-          <RunView
-            api={api}
-            runId={runView}
-            agentName={agentName}
-            openSession={(sid) => {
-              setRunView(null);
-              pickSession(sid);
-              void refreshSessions();
-            }}
-            changed={() => {
-              void refreshRuns();
-              void refreshSessions();
-            }}
-          />
-        </Dialog>
-      )}
-      {dialog === "settings" && (
-        <Dialog
-          title="Settings"
-          error={error}
-          label="Close settings"
-          close={() => setDialog(null)}
-        >
-          <label className="field">
-            Appearance
-            <select
-              aria-label="Appearance"
-              value={theme}
-              onChange={(event) => setTheme(event.target.value as typeof theme)}
-            >
-              <option value="system">Follow system</option>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
-          </label>
-          <label className="check-field">
-            <input
-              type="checkbox"
-              checked={notify}
-              onChange={(event) => void toggleNotify(event.target.checked)}
-            />
-            <span>
-              <strong>Desktop notifications</strong>
-              <small>
-                When Orchestra is in the background, tell me when the open
-                session needs an approval, finishes a turn or finishes
-                verifying.
-              </small>
-            </span>
-          </label>
-          <label className="field">
-            Default agent
-            <select
-              value={settings.default_player}
-              onChange={async (event) => {
-                try {
-                  setSettings(
-                    await api.request<Settings>("/api/settings", "PUT", {
-                      default_player: event.target.value,
-                    }),
-                  );
-                } catch (e) {
-                  setError(message(e));
-                }
-              }}
-            >
-              {AGENTS.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            Default permissions
-            <select
-              value={settings.permission}
-              onChange={async (event) => {
-                try {
-                  setSettings(
-                    await api.request<Settings>("/api/settings", "PUT", {
-                      permission: event.target.value,
-                    }),
-                  );
-                } catch (e) {
-                  setError(message(e));
-                }
-              }}
-            >
-              {ACCESS_LEVELS.map((level) => (
-                <option key={level} value={level}>
-                  {accessName(level)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="field-help">
-            {agentName(settings.default_player)}:{" "}
-            {accessText(settings.default_player, settings.permission)} Other
-            agents differ; each new session says how.
-          </p>
-          <div className="settings-section">
-            <h3>OpenRouter access</h3>
-            <p>
-              {settings.openrouter_key_present
-                ? "A key is saved in your OS credential manager."
-                : "No key is configured. Enter it privately in a terminal:"}
-            </p>
-            {!settings.openrouter_key_present && (
-              <code>orchestra openrouter-key</code>
-            )}
-            <p className="field-help">
-              API credits are separate from agent subscriptions. Keys are never
-              entered in this window.
-            </p>
-          </div>
-          <div className="settings-shortcuts">
-            <span>
-              Open folder<kbd>{shortcut("O")}</kbd>
-            </span>
-            <span>
-              New session<kbd>{shortcut("N")}</kbd>
-            </span>
-            <span>
-              Switch project<kbd>{shortcut("K")}</kbd>
-            </span>
-            <span>
-              Choose agent<kbd>{shortcut("Shift+P")}</kbd>
-            </span>
-            <span>
-              Stop turn<kbd>Esc</kbd>
-            </span>
-          </div>
-        </Dialog>
-      )}
-      {dialog === "projects" && (
-        <Dialog title="Switch project" close={() => setDialog(null)}>
-          <label className="field">
-            Find a project
-            <input
-              ref={projectSearch}
-              autoFocus
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-              placeholder="Search by name or path"
-            />
-          </label>
-          <div className="project-search-results">
-            {projects
-              .filter((item) =>
-                `${item.name} ${item.path}`
-                  .toLowerCase()
-                  .includes(filter.toLowerCase()),
-              )
-              .map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    setProjectId(item.id);
-                    setDialog(null);
-                    setFilter("");
-                  }}
-                >
-                  <FolderOpen size={17} />
-                  <span>
-                    <strong>{item.name}</strong>
-                    <small>{item.path}</small>
-                  </span>
-                </button>
-              ))}
-          </div>
-        </Dialog>
-      )}
-    </div>
+            <div className="settings-shortcuts">
+              <span>
+                Open folder<kbd>{shortcut("O")}</kbd>
+              </span>
+              <span>
+                New session<kbd>{shortcut("N")}</kbd>
+              </span>
+              <span>
+                What needs you<kbd>F8</kbd>
+              </span>
+              <span>
+                Switch project<kbd>{shortcut("K")}</kbd>
+              </span>
+              <span>
+                Choose agent<kbd>{shortcut("Shift+P")}</kbd>
+              </span>
+              <span>
+                Stop turn<kbd>Esc</kbd>
+              </span>
+            </div>
+          </Dialog>
+        )}
+        {dialog === "projects" && (
+          <Dialog title="Switch project" close={() => setDialog(null)}>
+            <label className="field">
+              Find a project
+              <input
+                ref={projectSearch}
+                autoFocus
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                placeholder="Search by name or path"
+              />
+            </label>
+            <div className="project-search-results">
+              {projects
+                .filter((item) =>
+                  `${item.name} ${item.path}`
+                    .toLowerCase()
+                    .includes(filter.toLowerCase()),
+                )
+                .map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      openProject(item.id);
+                      setDialog(null);
+                      setFilter("");
+                    }}
+                  >
+                    <FolderOpen size={17} />
+                    <span>
+                      <strong>{item.name}</strong>
+                      <small>{item.path}</small>
+                    </span>
+                  </button>
+                ))}
+            </div>
+          </Dialog>
+        )}
+        <Speaker />
+      </div>
+    </Spoken.Provider>
   );
 }
