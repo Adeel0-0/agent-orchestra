@@ -1634,3 +1634,13 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Review (`security-reviewer`):** 4 high, 4 medium, 4 low. All high ones were ways for a model to make a request look smaller, or to blank the page with a tool called `constructor`; fixed with tests. Left: the servers drop Codex's edit details, so the page says it can't show the edit or whether it moves or deletes files (a server change, Go and Rust); with `ORCHESTRA_CODEX_TRANSPORT=exec` Codex never asks, which the page can't know.
 - **Checks:** 88 unit tests, 6 browser tests on Rust and on Go, `go vet`, the `webui` test. The Escape test fails on the old behaviour. No server code changed, so the Go, Rust and comparison suites were not run. Not tested: real agents, the desktop window.
 - **Next:** step 2. The design files are uncommitted in `D:\orchestra-design` (`mocks/d-combined`).
+
+## 2026-12-27 Claude: the 0xc0000005 crash in Go's process tests
+
+- **Status / writer:** done and reviewed (`security-reviewer`: no findings); the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `88b6c8e` (#83 and #84 merged). Go reference: `6a8982d` (#83).
+- **Cause:** a bug in Go itself (golang/go#81238). At a hardware exception, such as a nil pointer, Windows stores the processor's state on the goroutine's small stack. With AMX (Intel Xeon 8573C among GitHub's machines) that is more than Go sets aside, and other memory is overwritten. The program then crashes at once or much later. Go 1.27.5 notices it ("exception dispatched below goroutine stack bottom") but doesn't prevent it.
+- **Our trigger:** `TestKillThatPanicsIsNeverClean` ran into a nil pointer on purpose. It now uses an ordinary panic, through a hook for tests (`Process.confirm`, like `Runner.confirm`). No other test does this.
+- **Measured on 18 Windows machines:** on the three with that Intel processor, the old test crashed in 48 of 2194 runs and the new one in 0 of 2120. On 15 AMD machines neither crashed (9366 and 10001 runs). The temporary workflow is removed.
+- **Corrects #78 and #81:** #78 fixed real wrong process counts, but wasn't the cause of these crashes.
+- **For the shipped Go program:** at risk only if it recovers from a nil pointer bug of its own on such a processor. Nothing to do here; a Go release with the fix isn't known to us. Rust doesn't use Go's runtime.
+- **Next:** the owner's trial with a real agent; the switch.
