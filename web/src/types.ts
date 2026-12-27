@@ -14,6 +14,9 @@ export type Session = {
   status: string;
   backend_session_id: string | null;
   worktree: string | null;
+  /** Seconds, by the server's clock. */
+  created: number;
+  updated: number;
 };
 export type ReviewState = {
   isolated: boolean;

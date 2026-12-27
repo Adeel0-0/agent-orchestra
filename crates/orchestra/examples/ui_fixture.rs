@@ -273,11 +273,8 @@ impl Player for Asking {
     }
 
     fn send(&self, ctx: &Context, _prompt: &str, emit: Emit<'_>) -> Result<(), SendError> {
-        let edit = object([
-            ("path", text("greeting.py")),
-            ("old", text("hello")),
-            ("new", text("goodbye")),
-        ]);
+        // As the real Codex: the files, without the edit itself (`codexapp/turn.rs`).
+        let edit = object([("paths", Value::Array(vec![text("greeting.py")]))]);
         let say = |s: &str| event(players::TEXT_DELTA, [("text", text(s))]);
         emit(event(
             players::SESSION_STARTED,

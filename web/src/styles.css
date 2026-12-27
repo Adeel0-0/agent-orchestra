@@ -2095,3 +2095,179 @@ kbd {
   font-size: 13px;
   color: var(--muted);
 }
+
+/* What needs the user: the list, the line at the foot, and a request over the chat */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.needs {
+  padding: 0 0 14px;
+  flex-shrink: 0;
+  max-height: 40%;
+  overflow: auto;
+}
+.needs h2 {
+  margin: 0;
+  padding: 0 8px 6px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.need {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  text-align: left;
+}
+.need:hover {
+  background: var(--select);
+}
+.need > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.need > span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.need strong {
+  font-size: 13px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.need small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.need.approval > svg,
+.need.blocked > svg {
+  color: var(--warn);
+}
+.need.failed > svg {
+  color: var(--error);
+}
+.need.finished > svg {
+  color: var(--good);
+}
+.need.settled {
+  color: var(--muted);
+}
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  height: 38px;
+  padding: 0 18px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.foot-quiet,
+.foot-note {
+  color: var(--muted);
+}
+.foot-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.foot button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
+}
+.foot button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.foot button:hover {
+  background: var(--select);
+}
+.foot-need {
+  font-weight: 600;
+}
+.foot-need.approval {
+  background: var(--warn-bg);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.foot-need kbd {
+  color: inherit;
+}
+.foot-need.failed {
+  color: var(--error);
+}
+.peek {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 38px;
+  z-index: 25;
+  max-height: calc(100% - 95px);
+  overflow: auto;
+  padding: 14px 30px 4px;
+  background: var(--surface);
+  border-top: 2px solid var(--warn);
+  box-shadow: 0 -14px 40px #10213726;
+}
+.peek:focus,
+.approval:focus {
+  outline: none;
+}
+.approval:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+.peek-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+.peek-heading > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.peek-heading .link-button {
+  margin-left: auto;
+}
+.peek-wait {
+  font-size: 13px;
+  color: var(--muted);
+}
+.peek .approval {
+  margin: 10px 0;
+}
+/* However long the request is, the answer stays in reach. */
+.peek .approval-actions {
+  position: sticky;
+  bottom: 0;
+  padding: 8px 0;
+  background: var(--warn-bg);
+}
+.approval-actions kbd {
+  margin-left: 2px;
+  color: inherit;
+  opacity: 0.75;
+}
