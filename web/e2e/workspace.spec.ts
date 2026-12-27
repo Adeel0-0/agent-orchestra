@@ -639,8 +639,36 @@ test("session search, slash commands and desktop notification setting", async ({
   await expect(
     request.getByRole("region", { name: "Action approval" }),
   ).toBeFocused();
-  // One press answers one request; a hurried second one goes nowhere.
+  // One press answers one request; a hurried second one goes nowhere. The server's reply comes
+  // at the worst moment here: the event was first, and the panel has just let go of the request.
   await page.waitForTimeout(350);
+  await page.evaluate(() => {
+    const real = window.fetch;
+    window.fetch = async (...args) => {
+      const reply = await real(...args);
+      if (!/\/permissions\//.test(String(args[0]))) return reply;
+      window.fetch = real;
+      const body = await reply.text();
+      const panel = document.querySelector(".peek")!;
+      if (panel.querySelector(".approval"))
+        await new Promise<void>((yes) => {
+          const seen = new MutationObserver(() => {
+            if (panel.querySelector(".approval")) return;
+            seen.disconnect();
+            yes();
+          });
+          seen.observe(panel, { childList: true, subtree: true });
+        });
+      // The body was read beforehand, so that nothing delays it past this moment.
+      return {
+        ok: reply.ok,
+        status: reply.status,
+        headers: reply.headers,
+        text: async () => body,
+        json: async () => JSON.parse(body),
+      } as Response;
+    };
+  });
   await page.keyboard.press("a");
   await expect(request).toHaveCount(0);
   await page.keyboard.press("a");

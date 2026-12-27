@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, CircleAlert, X } from "lucide-react";
 import type { Api } from "./api";
 import { Approval } from "./ApprovalCard";
@@ -146,7 +146,9 @@ export function RequestPeek({
     (entry) => entry.kind === "permission" && !entry.answered,
   );
   const ready = Boolean(row);
-  useEffect(() => {
+  // At once, not a moment later: by then the answer may have closed the panel and given the
+  // focus back, and it would be lost with the panel.
+  useLayoutEffect(() => {
     // The request itself, once it is there; before that the panel, so Escape works.
     (
       box.current?.querySelector<HTMLElement>(".approval") ?? box.current
