@@ -9,36 +9,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { part: go122-a, go: "1.22.12" }
-          - { part: go122-b, go: "1.22.12" }
-          - { part: go122-c, go: "1.22.12" }
-          - { part: go122-nopreempt-a, go: "1.22.12", debug: "asyncpreemptoff=1" }
-          - { part: go122-nopreempt-b, go: "1.22.12", debug: "asyncpreemptoff=1" }
-          - { part: newest-a, go: stable }
-          - { part: newest-b, go: stable }
-          - { part: loops, go: "1.22.12" }
+        machine: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash
-    env:
-      GODEBUG: ${{ matrix.debug }}
-      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: ${{ matrix.go }}
-      - run: go version && go test -c -o probe.exe ./internal/runner
-      - if: matrix.part != 'loops'
-        run: >
-          .github/scripts/probe.sh 600 4 ${{ matrix.part }}
-          -test.run 'TestShell|TestArgs|TestParsed|TestRunScript|TestPayload|TestStart|TestRunPasses|TestRunEnds|TestKill'
-          -test.count 2
-      - if: matrix.part == 'loops'
-        run: |
-          for kind in walk job exec; do
-            ORCHESTRA_PROBE=$kind .github/scripts/probe.sh 190 3 $kind -test.run TestZZProbe
-          done
+          go-version-file: go.mod
+          cache: false
+      - run: |
+          echo "PROBE-CPU $(powershell -NoProfile -Command '(Get-CimInstance Win32_Processor).Name')"
+          go test -c -o probe.exe ./internal/runner
+          .github/scripts/probe.sh 75 4 old-test -test.run 'TestZZFault' -test.count 20
+          .github/scripts/probe.sh 75 4 new-test -test.run 'TestKillThatPanicsIsNeverClean' -test.count 20
+          .github/scripts/probe.sh 100 4 all-others -test.run 'Test[^Z]' -test.count 1

@@ -16,12 +16,12 @@ one() {
 }
 for w in $(seq "$par"); do one "$w" "$@" & done
 wait
-runs=$(cat logs-"$label"/count-* | paste -sd+ | bc)
+runs=$(cat logs-"$label"/count-* | awk '{n += $1} END {print n}')
 crashes=$(grep -lE '0xc0000005|fatal error|unexpected fault|^exit (5|139|3221225477)$' logs-"$label"/[0-9]* 2>/dev/null | wc -l)
 other=$(($(ls logs-"$label"/[0-9]* 2>/dev/null | wc -l) - crashes))
 echo "PROBE-RESULT $label: runs $runs, crashes $crashes, other failures $other"
-for f in $(grep -lE '0xc0000005|fatal error|unexpected fault' logs-"$label"/[0-9]* 2>/dev/null | head -3); do
-  echo "PROBE-TRACE $f"; grep -vE '^\s*$' "$f" | head -60; echo "PROBE-END"
+for f in $(grep -lE '0xc0000005|fatal error|unexpected fault' logs-"$label"/[0-9]* 2>/dev/null | head -1); do
+  echo "PROBE-TRACE $f"; grep -vE '^\s*$' "$f" | head -14; echo "PROBE-END"
 done
 for f in $(grep -LE '0xc0000005|fatal error|unexpected fault' logs-"$label"/[0-9]* 2>/dev/null | head -2); do
   echo "PROBE-OTHER $f"; tail -8 "$f"; echo "PROBE-END"

@@ -64,6 +64,8 @@ type Process struct {
 
 	stopTimeout time.Duration // limit for confirming that the tree stopped
 	reapTimeout time.Duration // limit for then reaping the main process and its pipes
+	// confirm replaces processGroup.confirmStopped in tests; nil otherwise.
+	confirm func(*processGroup, time.Duration) error
 }
 
 // Resolve returns the full path of an executable on PATH, or "" if not found.
@@ -362,7 +364,11 @@ func (p *Process) stop() error {
 		_ = p.group.kill() // confirmStopped decides whether this worked
 	}
 	p.reap() // an unreaped main process would keep its group alive
-	err := p.group.confirmStopped(p.stopTimeout)
+	confirm := (*processGroup).confirmStopped
+	if p.confirm != nil {
+		confirm = p.confirm
+	}
+	err := confirm(p.group, p.stopTimeout)
 	reapErr := proctree.WaitExit(p.reaped, p.reapTimeout)
 	p.group.close() // Windows: KILL_ON_JOB_CLOSE is one more attempt if that failed
 	return errors.Join(err, reapErr)
