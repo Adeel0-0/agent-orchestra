@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use orchestra_platform::find;
 
 use super::ApiError;
+use crate::runner::Pauses;
 
 /// Go's `gitTimeout`.
 const GIT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -148,6 +149,7 @@ fn run_capped(
 /// and whether the time ran out.
 fn wait(child: &mut Child, full: &AtomicBool, timeout: Duration) -> (bool, bool) {
     let deadline = Instant::now() + timeout;
+    let mut pauses = Pauses::up_to(POLL);
     loop {
         if full.load(Ordering::SeqCst) {
             let _ = child.kill();
@@ -160,7 +162,7 @@ fn wait(child: &mut Child, full: &AtomicBool, timeout: Duration) -> (bool, bool)
                 let _ = child.wait();
                 return (false, true);
             }
-            Ok(None) => std::thread::sleep(POLL),
+            Ok(None) => std::thread::sleep(pauses.next()),
             // Kill and reap it, so it neither runs on nor stays a zombie.
             Err(_) => {
                 let _ = child.kill();

@@ -30,8 +30,56 @@ use crate::gojson::Value;
 /// `pipeGrace`, the `WaitDelay` of every command).
 const PIPE_GRACE: Duration = Duration::from_secs(5);
 
-/// How often a running command is checked.
+/// How often a running command is checked, once it has run for a while (see [`Pauses`]).
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// The pauses between two looks at a running program: very short at first, as git is often done
+/// within 2 ms, then a quarter longer each time. So the end is noticed late by at most about a
+/// quarter of the time the program ran, and never by more than the longest pause.
+pub(crate) struct Pauses {
+    next: Duration,
+    longest: Duration,
+}
+
+impl Pauses {
+    const FIRST: Duration = Duration::from_micros(250);
+
+    pub(crate) fn up_to(longest: Duration) -> Self {
+        Self {
+            next: Self::FIRST.min(longest),
+            longest,
+        }
+    }
+
+    pub(crate) fn next(&mut self) -> Duration {
+        let pause = self.next;
+        self.next = (pause + pause / 4).min(self.longest);
+        pause
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pauses_grow_with_the_time_waited_up_to_the_longest() {
+        let mut pauses = Pauses::up_to(POLL_INTERVAL);
+        let mut waited = Duration::ZERO;
+        for _ in 0..100 {
+            let pause = pauses.next();
+            assert!(pause <= POLL_INTERVAL);
+            assert!(
+                pause <= Pauses::FIRST + waited / 4,
+                "{pause:?} after {waited:?}"
+            );
+            waited += pause;
+        }
+        assert_eq!(pauses.next(), POLL_INTERVAL);
+        let short = Duration::from_micros(100);
+        assert_eq!(Pauses::up_to(short).next(), short);
+    }
+}
 
 /// `start + limit`, or the latest time the clock can hold if that overflows, so a huge
 /// limit is a far deadline instead of a panic (Go's `time.Time.Add` doesn't panic either).

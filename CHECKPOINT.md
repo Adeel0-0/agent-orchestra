@@ -1661,3 +1661,11 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Checks:** the browser test now makes the reply come at that moment: it fails every time without the fix and passes with it, on Go and on Rust. On this Linux container the step `expect(listed).toHaveCount(0)` of the same test fails with or without the fix; it was skipped here and passes in CI on Windows.
 - **From the review, older and not checked:** after closing a dialog, the message box may not get the focus; and the panel may take it when its request is answered elsewhere while the user types.
 - **Seen once on #88, cause not proven (probably a slow disk):** Rust's `a_coordinator_that_fell_behind_misses_nothing` ran into its 20 s limit on Windows.
+
+## 2026-12-28 Claude: speed of Go and Rust compared, and Rust no longer waits for git
+
+- **Status / writer:** done, not reviewed yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `6467de5` (#90 merged). Go reference unchanged.
+- **Measured (step before the switch, `docs/rust/README.md`):** Rust starts faster, uses less than half the memory and replays a long session twice as fast. Linux only so far.
+- **Found and fixed:** Rust looked only every 5 or 10 ms whether a git command had finished, so `status` in a Git project took 43.5 ms (Go 10.1). It now looks often at first and then less and less (`runner::Pauses`, also in `app/gitread.rs` and `app/gitrun.rs`): 8.2 ms.
+- **Left as it is:** `tools/shell.rs`, `runner/stream.rs` and `proctree` still check every 10 ms; they wait for agents and longer commands.
+- **Next:** the same measurements on Windows; the owner's comparison on copies of real data; the rest of the trial (Ctrl+C, closing the terminal, denying an edit); the switch.

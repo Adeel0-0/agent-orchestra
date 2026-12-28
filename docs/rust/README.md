@@ -150,6 +150,27 @@ check that Rust can open Go's database.
 
 ### Full performance baseline (about 1 day, before the switch)
 
+**Done on Linux on 2026-12-28; Windows and macOS are still to do, as is the time to the first
+event of a turn.** Release builds (Go 1.27.5 `-s -w`; Rust musl package) took turns in the same
+cloud container, with made-up data: one session with 50,000 events. Median / p90:
+
+| | Go | Rust |
+|---|---|---|
+| Program size | 13.6 MB | 12.1 MB |
+| `version` | 3.9 / 4.2 ms | 1.4 / 1.6 ms |
+| `status` in a Git project (median) | 10.1 ms | 8.2 ms (43.5 before `runner::Pauses`) |
+| Changes of a session (median) | 4.4 ms | 5.1 ms (12.6 before) |
+| Server ready, little data | 7.7 / 8.7 ms | 5.1 / 5.8 ms |
+| Server ready, 50,000 events | 27.7 / 28.3 ms | 15.2 / 16.1 ms |
+| List of sessions | 0.7 / 0.9 ms | 0.7 / 0.9 ms |
+| Search in 50,000 events (no match) | 30.5 / 31.3 ms | 19.8 / 20.2 ms |
+| Replay: first event | 3.4 / 5.1 ms | 5.6 / 6.1 ms |
+| Replay of 50,000 events | 821 / 858 ms | 414 / 422 ms |
+| Memory after the start | 13.2 / 13.4 MB | 6.6 / 6.6 MB |
+| Highest memory with 50,000 events | 23.2 / 23.4 MB | 9.2 / 9.4 MB |
+
+The plan was:
+
 Measure these on the same PC and data, on each system: startup until the app is ready,
 time to the first event in a fake session, search and replay on a large event log, peak
 memory, and program size. Record the median and p90, the settings and the data used.
