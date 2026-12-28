@@ -1243,7 +1243,11 @@ export function App({ api }: { api: Api }) {
         event.preventDefault();
         // Escape has just closed what was on top. A second press in a hurry must not stop the
         // agent behind it. The old look has always done that.
-        if (isNew && Date.now() - closedAt.current < SECOND_PRESS_MS) return;
+        if (
+          isNew &&
+          (event.repeat || Date.now() - closedAt.current < SECOND_PRESS_MS)
+        )
+          return;
         void stop();
       }
     }
@@ -1818,8 +1822,8 @@ export function App({ api }: { api: Api }) {
               open={(key, home) => {
                 const id = key.slice(2);
                 if (key[0] === "r") {
-                  setTaskOpen(false);
-                  setRunView(id);
+                  openProject(home); // as for a session: its list shows where it is
+                  openRun(id);
                 } else goTo(home, id);
               }}
               openProject={(id) => openProject(id)}

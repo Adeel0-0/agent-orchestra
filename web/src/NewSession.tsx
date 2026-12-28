@@ -232,7 +232,15 @@ export function NewSession({
       <ErrorLine text={error} dismiss={dismiss} />
       <div className="page-scroll">
         <div className="page-grid">
-          <div className="kinds" role="radiogroup" aria-label="Kind of session">
+          <div
+            className="kinds"
+            role="radiogroup"
+            aria-label="Kind of session"
+            onKeyDown={(event) => {
+              // It would press Start, and set several agents to work.
+              if (event.key === "Enter") event.preventDefault();
+            }}
+          >
             {KINDS.map(([kind, name, about]) => (
               <label key={kind}>
                 <input

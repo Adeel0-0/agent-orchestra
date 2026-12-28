@@ -237,6 +237,30 @@ describe("what will happen, in words", () => {
     );
     expect(words(1)).toContain("There is one round.");
   });
+  it("says that a run may edit whatever the default is, and who can ask", () => {
+    const runs = (kind: "race" | "relay", player: string) =>
+      taskWords(
+        task({
+          kind,
+          access: "read-only",
+          entrants: [
+            { player: "claude", model: "" },
+            { player, model: "" },
+          ],
+          writer: { player, model: "" },
+        }),
+        where,
+      );
+    expect(runs("race", "antigravity")).toContain(
+      "They have “Edit” access, whatever your default is.",
+    );
+    expect(runs("relay", "codex")).toContain(
+      "Codex has “Edit” access, whatever your default is, and can stop to ask you.",
+    );
+    expect(runs("relay", "claude")).toContain(
+      "Claude Code has “Edit” access, whatever your default is. You decide",
+    );
+  });
 });
 
 describe("commands on the page of a new task", () => {

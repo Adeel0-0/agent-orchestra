@@ -59,6 +59,11 @@ const ways = {
       box = ways.box(page),
       place = ways.place(page);
     await ways.open(page);
+    // The title says where it will be. Another page's rules had hidden it once.
+    if (isNew)
+      await expect(
+        page.getByRole("heading", { name: /^New session in / }),
+      ).toBeVisible();
     await page.getByLabel("Session agent").selectOption(how.agent);
     if (how.access)
       await page.getByLabel("Session permissions").selectOption(how.access);
@@ -202,6 +207,9 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
     page.getByRole("heading", { name: "Open a project to start" }),
   ).toBeVisible();
   await expect(page).not.toHaveURL(/bootstrap=/);
+  await expect(
+    page.getByRole("button", { name: "Settings", exact: true }),
+  ).toBeVisible();
   // Nothing to compare yet: no empty panel, and the page scrolls at its edge.
   await expect(
     page.getByRole("complementary", { name: "Changes", exact: true }),
@@ -1254,6 +1262,12 @@ test("paste an image into the message and see it in the transcript", async ({
   await page.route("**/api/runs/far-run", (route) =>
     route.fulfill({ json: race }),
   );
+  const started: string[] = [];
+  await page.route("**/api/projects/*/runs", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    started.push(route.request().url());
+    return route.fulfill({ status: 409, json: { error: "Not in this test" } });
+  });
   let merge = () => Promise.resolve(),
     refuse = "";
   await page.route("**/api/runs/far-run/keep", async (route) => {
@@ -1312,6 +1326,31 @@ test("paste an image into the message and see it in the transcript", async ({
     .click();
   // The conversation behind the page may have read its own changes.
   await expect.poll(() => diffs.length).toBeGreaterThan(0);
+  if (LOOK === "new") {
+    // Found from another project: its own project opens with it.
+    await page
+      .getByRole("navigation")
+      .getByRole("button", { name: "Sample project", exact: true })
+      .click();
+    await expect(page.locator(".project-item.selected")).toHaveText(
+      "Sample project",
+    );
+    await box.focus();
+    await page.keyboard.press("Control+k");
+    await page
+      .getByRole("dialog")
+      .getByRole("combobox")
+      .fill("Limit the login");
+    await page.keyboard.press("Enter");
+    await expect(openRun(page)).toBeFocused();
+    await expect(page.locator(".project-item.selected")).toHaveText(
+      "api-server",
+    );
+    await page.keyboard.press("Escape");
+    await expect(openRun(page)).toHaveCount(0);
+    await expect(box).toBeFocused();
+    await page.waitForTimeout(100); // for the changes of the conversation behind it
+  }
   const before = diffs.length;
   await page.getByRole("button", { name: "Race: Limit the login" }).click();
   const run = openRun(page),
@@ -1339,6 +1378,13 @@ test("paste an image into the message and see it in the transcript", async ({
     await expect(ways.place(page)).toBeVisible();
     await expect(ways.box(page)).toBeFocused();
     await expect(run).toHaveCount(0);
+    // Enter on the kind chooses nothing more, and starts no agents.
+    await ways.box(page).fill("Not yet");
+    await page.getByRole("radio", { name: "Race" }).check();
+    await page.keyboard.press("Enter");
+    await expect(ways.place(page)).toBeVisible();
+    expect(started).toEqual([]);
+    await page.getByRole("textbox", { name: "Run task" }).fill("");
     await page.keyboard.press("Escape");
     await expect(ways.place(page)).toHaveCount(0);
     await expect(run).toBeFocused();

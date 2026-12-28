@@ -7,7 +7,7 @@
   /* The least a column of code needs before the page scrolls instead. */
   --lane-code: 240px;
 
-  .workspace[data-page]
+  .workspace[data-page="run"]
     .conversation
     > :is(
       .loading-screen,
@@ -16,12 +16,12 @@
       .recovery-banner,
       .composer-area
     ),
-  .workspace[data-page] .workspace-header > :not(.rail-toggle),
-  .workspace[data-page] .changes {
+  .workspace[data-page="run"] .workspace-header > :not(.rail-toggle),
+  .workspace[data-page="run"] .changes {
     visibility: hidden;
   }
   /* What went wrong, for example with an answer, is said over the page. */
-  .workspace[data-page] .conversation > .global-error {
+  .workspace[data-page="run"] .conversation > .global-error {
     position: absolute;
     z-index: 26;
     top: var(--bar);
@@ -30,7 +30,7 @@
     margin: 0;
     background: var(--page);
   }
-  .workspace[data-page] .peek {
+  .workspace[data-page="run"] .peek {
     right: 0;
     padding-right: var(--end);
   }
@@ -693,7 +693,7 @@
   /* The one mark, on this page: a request on top, else the open question, else the foot. What
      waits behind the page can't be seen, so it doesn't count. */
   .workspace:not(:has(.peek)) .run-ask > strong,
-  .workspace[data-page]:not(:has(.peek, .run-ask))
+  .workspace[data-page="run"]:not(:has(.peek, .run-ask))
     .foot-need:is(.approval, .blocked)
     > span {
     margin: 0 calc(-1 * var(--s4));
@@ -705,7 +705,7 @@
     animation: swipe 0.22s var(--out);
   }
   /* As exact as the rule in look.css, which doesn't know this question. */
-  .workspace[data-page][data-page][data-nav]:has(.run-ask)
+  .workspace[data-page="run"][data-page][data-nav]:has(.run-ask)
     .conversation
     .foot
     .foot-need:is(.approval, .blocked)
@@ -777,7 +777,7 @@
       background: CanvasText;
     }
     .workspace:not(:has(.peek)) .run-ask > strong,
-    .workspace[data-page]:not(:has(.peek, .run-ask))
+    .workspace[data-page="run"]:not(:has(.peek, .run-ask))
       .foot-need:is(.approval, .blocked)
       > span {
       forced-color-adjust: none;
