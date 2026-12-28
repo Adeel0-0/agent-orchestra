@@ -1,4 +1,4 @@
-/* The new look (preview): one ruled page. Rules instead of boxes; one yellow mark, which only
+/* The new look, the usual one: one ruled page. Rules instead of boxes; one yellow mark, which only
    ever means "you must decide"; and a line that stays open while someone works and is closed
    when they are done. Everything here needs data-look="new" on the page (look.ts); without it
    the page is as styles.css draws it. */

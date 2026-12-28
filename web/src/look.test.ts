@@ -20,22 +20,25 @@ function browser(kept: Record<string, string> = {}) {
 describe("the look of the page", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("is the old one until someone asks for the new one", () => {
+  it("is the new one until someone asks for the old one", () => {
     browser();
-    expect(storedLook()).toBe("old");
+    expect(storedLook()).toBe("new");
     browser({ "orchestra-look": "something else" });
-    expect(storedLook()).toBe("old");
+    expect(storedLook()).toBe("new");
+    // Kept while the new look was a preview.
     browser({ "orchestra-look": "new" });
     expect(storedLook()).toBe("new");
+    browser({ "orchestra-look": "old" });
+    expect(storedLook()).toBe("old");
   });
-  it("is kept only while it is the new one", () => {
+  it("is kept only while it is the old one", () => {
     const { kept, data } = browser();
-    chooseLook("new");
-    expect(kept).toEqual({ "orchestra-look": "new" });
-    expect(data).toEqual({ look: "new" });
     chooseLook("old");
-    expect(kept).toEqual({});
+    expect(kept).toEqual({ "orchestra-look": "old" });
     expect(data).toEqual({});
+    chooseLook("new");
+    expect(kept).toEqual({});
+    expect(data).toEqual({ look: "new" });
   });
   it("marks the page at once, and leaves no mark for the old look", () => {
     const { kept, data } = browser();
@@ -56,8 +59,10 @@ describe("the look of the page", () => {
       setItem: refuse,
       removeItem: refuse,
     });
-    expect(storedLook()).toBe("old");
-    chooseLook("new");
+    expect(storedLook()).toBe("new");
+    showLook(storedLook());
     expect(data).toEqual({ look: "new" });
+    chooseLook("old");
+    expect(data).toEqual({});
   });
 });

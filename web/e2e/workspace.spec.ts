@@ -22,8 +22,8 @@ let child: ChildProcessWithoutNullStreams,
   prUrl: string,
   project: string;
 const fixtureErrors: string[] = [];
-// All tests run in the look that ORCHESTRA_E2E_LOOK names: "old" (when it isn't set) or "new".
-const LOOK = process.env.ORCHESTRA_E2E_LOOK ?? "old";
+// All tests run in the look that ORCHESTRA_E2E_LOOK names: "new" (when it isn't set) or "old".
+const LOOK = process.env.ORCHESTRA_E2E_LOOK ?? "new";
 if (LOOK !== "old" && LOOK !== "new") throw new Error(`No such look: ${LOOK}`);
 /** What the looks do in different ways, and nothing else. The old one makes an empty session in
  * a dialog, whose first message goes through the message box; in the new one a page does both at
@@ -101,10 +101,10 @@ const ways = {
       : page.getByLabel("Appearance").selectOption({ label: name }),
 };
 test.beforeEach(async ({ page }) => {
-  // As the setting keeps it: only the new look is stored.
-  if (LOOK === "new")
+  // As the setting keeps it: only the old look is stored.
+  if (LOOK === "old")
     await page.addInitScript(() =>
-      localStorage.setItem("orchestra-look", "new"),
+      localStorage.setItem("orchestra-look", "old"),
     );
 });
 test.beforeAll(async () => {
@@ -393,7 +393,7 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
     session: Object.keys(sessionStorage),
   }));
   expect(storage.local).toEqual(
-    LOOK === "new"
+    LOOK === "old"
       ? ["orchestra-look", "orchestra-theme"]
       : ["orchestra-theme"],
   );
@@ -402,6 +402,11 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
   await expect(
     page.getByRole("heading", { name: "Reconnect to your workspace" }),
   ).toBeVisible();
+  // The first screen has the chosen theme too: a dark window must not start with a white one.
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-theme",
+    (await page.evaluate(() => localStorage.getItem("orchestra-theme")))!,
+  );
   expect(browserErrors).toEqual([]);
   await page.close();
   await Promise.all(servers.map((server) => server.close()));
@@ -1138,15 +1143,15 @@ test("paste an image into the message and see it in the transcript", async ({
     Object.assign(window, { kept });
   });
   const html = page.locator("html");
-  const setting = page.getByRole("checkbox", { name: /New look \(preview\)/ });
+  const setting = page.getByRole("checkbox", { name: /^Old look/ });
   const stored = () =>
     page.evaluate(() => localStorage.getItem("orchestra-look"));
   async function choose(look: "old" | "new") {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await setting.setChecked(look === "new");
+    await setting.setChecked(look === "old");
     if (look === "new") await expect(html).toHaveAttribute("data-look", "new");
     else await expect(html).not.toHaveAttribute("data-look");
-    expect(await stored()).toBe(look === "new" ? "new" : null);
+    expect(await stored()).toBe(look === "old" ? "old" : null);
     await page.getByRole("button", { name: "Close settings" }).click();
     await expect(box).toHaveValue("Not sent yet");
     await expect(
