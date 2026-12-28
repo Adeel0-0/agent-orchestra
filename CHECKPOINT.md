@@ -1700,6 +1700,23 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Next:** the owner tries the new look with real work and decides whether it becomes the default; then the old look can go. Open owner decisions: separate copies by default, commit together with merge, `remark-gfm` for tables. Known and small: a run's title is cut in the middle of a word after 48 characters; a race can't say what an agent's own tests gave (the server doesn't tell).
 - **Design:** `D:\orchestra-design` (`BUILD-3B.md`, both reports, `preview/app-*.png`), uncommitted there.
 
+## 2026-12-28 Claude: the new look is the usual one
+
+- **Status / writer:** done; writer Claude, released. Branch `claude/new-look-default` on `origin/main` `f85da0c` (#93 merged). The owner asked for it ("switch to new ui"). Another agent removes the Go backend at the same time; this change touches no server code, but `internal/webui/dist`, `ci.yml` and `docs/WINDOW.md`.
+- **Changed:** `look.ts`: the new look unless "old" is stored; Settings has "Old look" to go back. Browser tests run the new look unless `ORCHESTRA_E2E_LOOK=old`; CI runs both on Rust. The first screen ("Opening", "Reconnect") has the chosen theme before the first paint (a dark window began white) and the new look's layout. The page has an icon, so browsers no longer ask for `favicon.ico` (401).
+- **Known, older:** the page keeps theme, look and notifications in `localStorage`, which belongs to one port, and every start has another port. So they are forgotten at every start. The server should keep them, as it keeps the default agent (Rust, after the switch).
+- **Checks:** 188 unit tests; all 6 browser tests in both looks on Rust and on Go (one Go run failed at the commit with the known index lock, the next passed). **The desktop window for the first time with this look:** built from this branch, empty data folder, 125% scaling, WebView2 159: first run, a project, new session, search, settings, both looks, no errors. Not tried there: a real agent, the folder dialog, the tray. Not tested: a screen reader, macOS and Linux.
+- **Next:** after some use, remove the old look (`data-look`, `useNewLook`, the old parts of `styles.css`, the second CI step); keep the settings above on the server; installer, updates and system notifications for the window.
+
+## 2026-12-28 Claude: the theme and the look survive a restart
+
+- **Status / writer:** done; writer Claude, released. Branch `claude/remember-theme` on `origin/main` `ecec624` (#94 merged). The owner asked for the fix.
+- **Bug:** light or dark was forgotten at every start: `localStorage` belongs to one port, and every start has another.
+- **Fix (page only, no server code):** `web/src/kept.ts` keeps the theme and the look in two cookies, which belong to `127.0.0.1` whatever the port. Other programs that serve pages on this computer can read and write them, so only harmless choices belong there, and every value is checked. A fixed port was not chosen: another program could wait on it, or leave something in the browser that Orchestra's page would then run into.
+- **Not fixed:** notifications have to be turned on again after each start, because the browser gives its permission to one port. The setting says so now. The desktop window needs the system's own notifications (D4).
+- **Checks:** 191 unit tests; the browser test starts a second server on another port. In the desktop window: chose Dark, quit, started again on another port, still dark. All 6 browser tests once in the new look on Rust. The other three rounds (old look on Rust, both on Go) passed the test with the second start and then ran out of the 5 s limit in steps with many Git calls: this computer took 270 to 660 ms to start a program. CI has to show these.
+- **For the Go removal** (`claude/migration-efficiency-speed-4e3a5d-bymnz8`, pushed, no pull request yet): it moves `internal/webui/dist` to `web/dist` and needs #94 and this one merged in; take both sides of `web/` and rebuild `dist`.
+
 ## 2026-12-28 Claude: the speed on Windows
 
 - **Status / writer:** done, documents only; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `6fb84fc` (#92 merged, all 20 checks green).
