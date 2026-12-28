@@ -78,6 +78,9 @@ func run(ctx context.Context, goProgram, rustProgram, data string, out io.Writer
 	}
 	fmt.Fprintf(out, "Copied: %d projects, %d sessions, %d events, %d races and relays, %d attachments.\n",
 		len(what.projects), len(what.sessions), what.events, len(what.runs), len(what.attachments))
+	if what.events == 0 {
+		return false, told("this data holds no messages, so there is nothing to compare. If yours is in another folder (ui --data-dir), give it with -data")
+	}
 
 	home := filepath.Join(work, "home")
 	if err := os.Mkdir(home, 0o700); err != nil {

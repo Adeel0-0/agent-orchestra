@@ -463,10 +463,14 @@ they must also be compared on copies of real data, followed by the two-week tria
 computer with the data. Close Orchestra first, then in PowerShell, in this repository:
 
 ```powershell
-go build -o "$env:TEMP\orchestra-go.exe" ./cmd/orchestra
+go build -o orchestra-go.exe ./cmd/orchestra
 cargo build --release --locked -p orchestra
-go run ./tests/parity/realdata -go "$env:TEMP\orchestra-go.exe" -rust target\release\orchestra.exe
+$rust = Join-Path (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory "release\orchestra.exe"
+go run ./tests/parity/realdata -go orchestra-go.exe -rust $rust
 ```
+
+It uses the default data folder, `.orchestra` in your user folder. For data that you opened with
+`--data-dir`, add `-data <that folder>`.
 
 - **Your data is only read.** The tool copies the database, transcripts and attachments to a
   private temporary folder and deletes that at the end. If it is ended by force, delete

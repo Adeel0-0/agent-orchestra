@@ -281,6 +281,19 @@ func TestAMissingProgramIsNamed(t *testing.T) {
 	}
 }
 
+func TestEmptyDataProvesNothing(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "data")
+	store, err := app.OpenStore(data, app.StoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	same, err := run(context.Background(), os.Args[0], os.Args[0], data, new(bytes.Buffer))
+	if same || err == nil || !strings.Contains(err.Error(), "nothing to compare") {
+		t.Fatalf("same %v, %v", same, err)
+	}
+}
+
 func TestRowsKeepTheirTypes(t *testing.T) {
 	seen := map[string]bool{}
 	for _, v := range []any{"1", []byte("1"), int64(1), 1.5, int64(-1), int64(5000000), int64(9000000), nil, ""} {
