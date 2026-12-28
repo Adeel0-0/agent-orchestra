@@ -1,28 +1,15 @@
 import { useSyncExternalStore } from "react";
+import { keep, kept } from "./kept";
 
 /** The new look is the usual one. The old one is still there for a while: Settings goes back to
  * it. All of the new one is in the `look*.css` files, under `data-look="new"` on the page. */
 export type Look = "old" | "new";
 const LOOK_KEY = "orchestra-look";
-/** The next start has another port, and what a browser keeps belongs to one port. */
 export const OLD_LOOK_ABOUT =
-  "How Orchestra looked before. It lasts until Orchestra is started again, and nothing you wrote or opened is lost.";
+  "How Orchestra looked before. Changes at once, and nothing you wrote or opened is lost.";
 
 export function storedLook(): Look {
-  try {
-    return localStorage.getItem(LOOK_KEY) === "old" ? "old" : "new";
-  } catch {
-    return "new";
-  }
-}
-
-function saveLook(look: Look) {
-  try {
-    if (look === "old") localStorage.setItem(LOOK_KEY, look);
-    else localStorage.removeItem(LOOK_KEY);
-  } catch {
-    // Not remembered across reloads; still works for this window.
-  }
+  return kept(LOOK_KEY) === "old" ? "old" : "new";
 }
 
 let shown: Look = "old";
@@ -40,7 +27,7 @@ export function showLook(look: Look) {
 
 /** The setting: keeps it and shows it at once. */
 export function chooseLook(look: Look) {
-  saveLook(look);
+  keep(LOOK_KEY, look === "old" ? look : null);
   showLook(look);
 }
 

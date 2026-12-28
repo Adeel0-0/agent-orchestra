@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Api } from "./api";
+import { keep, kept } from "./kept";
 import type { StreamEvent, Theme } from "./types";
 import { mergeEvents } from "./timeline";
 
@@ -95,13 +96,10 @@ export function useSessionEvents(
     : { events: NO_EVENTS, connection: "connecting" };
 }
 
+const THEME_KEY = "orchestra-theme";
 export function storedTheme(): Theme {
-  try {
-    const kept = localStorage.getItem("orchestra-theme");
-    return kept === "light" || kept === "dark" ? kept : "system";
-  } catch {
-    return "system";
-  }
+  const theme = kept(THEME_KEY);
+  return theme === "light" || theme === "dark" ? theme : "system";
 }
 const darkSystem = () => matchMedia("(prefers-color-scheme: dark)");
 /** Also called before the first paint, so that a dark window doesn't start with a white one. */
@@ -117,11 +115,7 @@ export function useTheme() {
     const apply = () => showTheme(theme);
     apply();
     query.addEventListener("change", apply);
-    try {
-      localStorage.setItem("orchestra-theme", theme);
-    } catch {
-      /* appearance only */
-    }
+    keep(THEME_KEY, theme === "system" ? null : theme);
     return () => query.removeEventListener("change", apply);
   }, [theme]);
   return { theme, setTheme };
