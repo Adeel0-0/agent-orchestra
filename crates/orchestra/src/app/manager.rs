@@ -18,7 +18,7 @@
 //! fail to start; see `docs/rust/PORTING.md`). No lock is held while calling a player,
 //! except the turn's own outcome lock around journaling its events, as in Go.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -96,7 +96,8 @@ struct Turn {
     /// Why cleanup was not confirmed and saved; read only after `done`.
     cleanup_err: Mutex<Option<String>>,
     /// Go's `ended` under `t.mu`: orders the status writes of cancel and answer before
-    /// the turn's final status.
+    /// the turn's final status. Unlike in Go, also those of a new permission request, so
+    /// that an answer can't save `running` over it.
     ended: Mutex<bool>,
     /// Set just before the turn's end is published, so whoever sees that event finds it set.
     announced: Latch,
@@ -108,6 +109,15 @@ impl Turn {
     }
 }
 
+/// A permission request that the running turn still needs an answer to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Request {
+    /// It can be answered.
+    Pending,
+    /// The player is being given an answer. The request is open until that worked.
+    Answering,
+}
+
 /// What the manager keeps (Go: the maps under `Manager.mu`).
 #[derive(Default)]
 struct State {
@@ -115,7 +125,8 @@ struct State {
     players: HashMap<String, Arc<dyn Player>>,
     turns: HashMap<String, Arc<Turn>>,
     paths: HashMap<String, String>,
-    permissions: HashMap<String, HashSet<String>>,
+    /// The open permission requests by id, by session.
+    permissions: HashMap<String, HashMap<String, Request>>,
     leases: HashMap<String, Lease>,
     snap_rev: HashMap<String, i64>,
     /// Folders held by a running review action, by session.
@@ -708,22 +719,21 @@ impl Manager {
     }
 
     /// Go's `Answer`: resolves a pending permission request of the running turn. The
-    /// player's answer may block (Codex's app server writes to its stdin).
+    /// player's answer may block (Codex's app server writes to its stdin). The session
+    /// is `running` again only when no other request is open (Go: after any answer).
     pub(crate) fn answer(&self, sid: &str, rid: &str, allow: bool) -> Result<(), ApiError> {
         with_store(&self.store, |store| store.session(sid))?;
         let (player, turn) = {
             let mut state = self.state();
-            let pending = state
-                .permissions
-                .get(sid)
-                .is_some_and(|ids| ids.contains(rid));
             let player = state.players.get(sid).cloned();
             let turn = state.turns.get(sid).cloned();
-            match player {
-                Some(player) if pending => {
-                    if let Some(ids) = state.permissions.get_mut(sid) {
-                        ids.remove(rid);
-                    }
+            let request = state
+                .permissions
+                .get_mut(sid)
+                .and_then(|requests| requests.get_mut(rid));
+            match (player, request) {
+                (Some(player), Some(request)) if *request == Request::Pending => {
+                    *request = Request::Answering;
                     (player, turn)
                 }
                 _ => {
@@ -734,14 +744,7 @@ impl Manager {
             }
         };
         if let Err(err) = player.answer_permission(rid, allow) {
-            let mut state = self.state();
-            let same = state
-                .players
-                .get(sid)
-                .is_some_and(|p| Arc::ptr_eq(p, &player));
-            if same && let Some(ids) = state.permissions.get_mut(sid) {
-                ids.insert(rid.to_owned());
-            }
+            self.after_answer(sid, rid, &player, false);
             return Err(ApiError::Internal(err.to_string()));
         }
         let answered = event(
@@ -753,7 +756,11 @@ impl Manager {
         );
         // Go holds the turn's lock until the answer is published.
         let ended = turn.as_ref().map(|turn| lock(&turn.ended));
-        if ended.as_ref().is_some_and(|ended| !**ended) {
+        let still_waiting = self.after_answer(sid, rid, &player, true);
+        // Neither over the final status nor over `cancelling` (Go: over the latter).
+        let going_on = ended.as_ref().is_some_and(|ended| !**ended)
+            && turn.as_ref().is_some_and(|turn| !turn.ctx.is_cancelled());
+        if going_on && !still_waiting {
             with_store(&self.store, |store| {
                 store.update_session_status(sid, "running")
             })?;
@@ -761,6 +768,29 @@ impl Manager {
         let result = self.publish(sid, &answered).map(drop);
         drop(ended);
         result
+    }
+
+    /// Closes a request that `player` was given an answer to, or opens it again if that
+    /// failed; true if the session still has an open request. A turn that ended meanwhile
+    /// took its requests with it, and the next turn's (which has another player) stay as
+    /// they are.
+    fn after_answer(&self, sid: &str, rid: &str, player: &Arc<dyn Player>, answered: bool) -> bool {
+        let mut state = self.state();
+        let same = state
+            .players
+            .get(sid)
+            .is_some_and(|current| Arc::ptr_eq(current, player));
+        let Some(requests) = state.permissions.get_mut(sid).filter(|_| same) else {
+            return false;
+        };
+        if let Some(request) = requests.get_mut(rid) {
+            if !answered {
+                *request = Request::Pending;
+            } else if *request == Request::Answering {
+                requests.remove(rid); // not one that the agent made again with this id
+            }
+        }
+        !requests.is_empty()
     }
 
     /// Go's `Close`: refuses new turns and runs, then cancels running ones and waits for
@@ -803,7 +833,7 @@ impl Manager {
         self.state()
             .permissions
             .get(sid)
-            .is_some_and(|ids| ids.contains(rid))
+            .is_some_and(|requests| requests.get(rid) == Some(&Request::Pending))
     }
 
     /// The cleanup error the session's last turn kept (tests).

@@ -1643,6 +1643,25 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Checks:** 100 unit tests; all 6 browser tests on Rust and on Go, in two groups and with longer waits, because starting a program took about 240 ms on this computer that day (the old page was as slow); `go vet`, clippy, fmt. On Go the commit test failed once with the known index lock (fixed in Rust only) and then passed twice. Not tested: real agents, the desktop window, a screen reader, many projects. **Correction (same day):** those longer waits hid a fault that CI found (both browser jobs of #85 failed at the same step): after a quiet look the watch slept its full 20 s although work had started, so a request could be listed up to 20 s late. `useAttention.ts` now plans its next look again when something becomes active. Checked with the repository's own limits, all six in one run. Lesson: give a slow computer more time per test, never per expectation.
 - **Next:** the server fix above (Rust, by the rule for ordinary bugs); then step 3, D's look behind a setting. The design is `D:\orchestra-design\mocks\d-combined` (uncommitted there).
 
+## 2026-12-27 Claude: the 0xc0000005 crash in Go's process tests
+
+- **Status / writer:** done and reviewed (`security-reviewer`: no findings); the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `88b6c8e` (#83 and #84 merged). Go reference: `6a8982d` (#83).
+- **Cause:** a bug in Go itself (golang/go#81238). At a hardware exception, such as a nil pointer, Windows stores the processor's state on the goroutine's small stack. With AMX (Intel Xeon 8573C among GitHub's machines) that is more than Go sets aside, and other memory is overwritten. The program then crashes at once or much later. Go 1.27.5 notices it ("exception dispatched below goroutine stack bottom") but doesn't prevent it.
+- **Our trigger:** `TestKillThatPanicsIsNeverClean` ran into a nil pointer on purpose. It now uses an ordinary panic, through a hook for tests (`Process.confirm`, like `Runner.confirm`). No other test does this.
+- **Measured on 18 Windows machines:** on the three with that Intel processor, the old test crashed in 48 of 2194 runs and the new one in 0 of 2120. On 15 AMD machines neither crashed (9366 and 10001 runs). The temporary workflow is removed.
+- **Corrects #78 and #81:** #78 fixed real wrong process counts, but wasn't the cause of these crashes.
+- **For the shipped Go program:** at risk only if it recovers from a nil pointer bug of its own on such a processor. Nothing to do here; a Go release with the fix isn't known to us. Rust doesn't use Go's runtime.
+- **Next:** the owner's trial with a real agent; the switch.
+
+## 2026-12-27 Claude: the cursor no longer gets lost after answering another session's request
+
+- **Status / writer:** done and reviewed (`code-reviewer`: approved, no findings); the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `f10c727` (#87 and #88 merged).
+- **Bug:** a browser test failed on #88 (`workspace.spec.ts`, focus after the A key; new with #86). When the event "answered" was drawn just before the server's reply came, the request panel took the focus after the page had given it back to the message box, and disappeared with it.
+- **Fix:** the panel takes the focus at once (`useLayoutEffect` in `web/src/Needs.tsx`). The page's bundle is rebuilt.
+- **Checks:** the browser test now makes the reply come at that moment: it fails every time without the fix and passes with it, on Go and on Rust. On this Linux container the step `expect(listed).toHaveCount(0)` of the same test fails with or without the fix; it was skipped here and passes in CI on Windows.
+- **From the review, older and not checked:** after closing a dialog, the message box may not get the focus; and the panel may take it when its request is answered elsewhere while the user types.
+- **Seen once on #88, cause not proven (probably a slow disk):** Rust's `a_coordinator_that_fell_behind_misses_nothing` ran into its 20 s limit on Windows.
+
 ## 2026-12-27 Claude: D's look behind a setting (step 3 of design D, first part)
 
 - **Status / writer:** done and reviewed; writer Claude, released. Branch `claude/new-look`, `main` with #86 merged in, its own pull request into `main`.
