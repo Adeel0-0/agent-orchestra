@@ -1,9 +1,9 @@
-name: Rust packages
+name: Release packages
 
-# Builds the release packages of the Rust program for all six systems, tries each one on its
+# Builds the release packages for all six systems, tries each one on its
 # own hardware, and keeps them with a SHA256SUMS file as an artifact of the run. Start it by
-# hand (Actions, Rust packages, Run workflow). It publishes nothing: that stays a separate,
-# deliberate step, as with Go's tools/release, which still makes the packages people use.
+# hand (Actions, Release packages, Run workflow). It publishes nothing: that stays a separate,
+# deliberate step.
 #
 # A pull request that changes how packages are made, or how signals are caught, runs it too,
 # with a made-up version.
@@ -16,7 +16,7 @@ on:
         type: string
   pull_request:
     paths:
-      - .github/workflows/rust-packages.yml
+      - .github/workflows/packages.yml
       - .github/scripts/package.sh
       - Cargo.toml
       - Cargo.lock
@@ -30,7 +30,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rust-packages-${{ github.ref }}
+  group: packages-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -49,7 +49,7 @@ jobs:
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
           - { os: macos-15-intel, target: x86_64-apple-darwin }
           # GitHub often has no Apple-chip Mac free, so on pull requests an Intel Mac builds
-          # this one and can't run it (as in rust-builds.yml).
+          # this one and can't run it (as in builds.yml).
           - { os: macos-15, pull_request_os: macos-15-intel, target: aarch64-apple-darwin }
     runs-on: ${{ github.event_name == 'pull_request' && matrix.pull_request_os || matrix.os }}
     timeout-minutes: 30
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.target }}
-          path: dist-release/rust
+          path: dist-release
           if-no-files-found: error
           retention-days: 1
 
@@ -96,10 +96,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: package-*
-          path: dist-release/rust
+          path: dist-release
           merge-multiple: true
       - name: Write SHA256SUMS
-        working-directory: dist-release/rust
+        working-directory: dist-release
         run: |
           test "$(ls | wc -l)" = 6
           sha256sum -- * > ../SHA256SUMS
@@ -117,6 +117,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: orchestra-${{ env.VERSION }}
-          path: dist-release/rust
+          path: dist-release
           if-no-files-found: error
           retention-days: 30

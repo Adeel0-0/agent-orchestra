@@ -187,7 +187,7 @@ mod embedded {
 }
 
 impl Web {
-    /// The UI built into this program from `internal/webui/dist` (Go's `webui.FS()`).
+    /// The UI built into this program from `web/dist` (Go's `webui.FS()`).
     pub fn embedded() -> Self {
         Self::from_files(
             embedded::FILES

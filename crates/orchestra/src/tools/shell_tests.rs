@@ -258,6 +258,32 @@ fn output_streams_before_command_finishes_and_cancel_kills() {
     );
 }
 
+/// Go: `TestShellEnvironmentExcludesSecretSuffixes`. What a model runs must not see the user's
+/// keys.
+#[test]
+fn a_real_command_never_sees_the_users_keys() {
+    let folder = TempDir::new();
+    let Some(_dir) = crate::test_child::in_child_with(
+        "tools::shell::tests::a_real_command_never_sees_the_users_keys",
+        std::path::Path::new(&folder.0),
+        &[
+            ("REVIEW_TEST_TOKEN", "do-not-inherit".into()),
+            ("REVIEW_TEST_API_KEY", "do-not-inherit".into()),
+            ("REVIEW_PUBLIC", "visible".into()),
+        ],
+    ) else {
+        return;
+    };
+    let (sh, _dir) = new_shell();
+    let print_all = if cfg!(windows) { "set" } else { "env" };
+    let shown = run(&sh, print_all, None).unwrap();
+    // The messages must not show it: test logs are public.
+    assert!(shown.ok);
+    assert!(shown.output.contains("REVIEW_PUBLIC=visible"));
+    assert!(!shown.output.contains("REVIEW_TEST"));
+    assert!(!shown.output.contains("do-not-inherit"));
+}
+
 /// Go: `TestCommandRunsInProjectAndCapsOutput`.
 #[test]
 fn command_runs_in_project_and_caps_output() {

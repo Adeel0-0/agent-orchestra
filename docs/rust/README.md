@@ -1,9 +1,11 @@
-# Rust migration: Phase 0
+# The move from Go to Rust
 
-The backend is moving from Go to Rust. Go stays the shipping program until the owner
-approves the switch. The full plan is kept outside the repository, as the owner asked.
-`CHECKPOINT.md` records its decisions and the current step, and
-`.claude/rules/agent-orchestra.md` has the rules for Rust code.
+> **History.** Rust replaced Go on 2026-12-28 and the Go code was removed. Its last version is commit
+> `f85da0c` on `main`. What follows was written during the move: paths such as `internal/`,
+> `cmd/` and `tests/parity` are in that commit.
+
+`CHECKPOINT.md` records the decisions, and `.claude/rules/agent-orchestra.md` has the rules for the
+code.
 
 ## Go reference
 

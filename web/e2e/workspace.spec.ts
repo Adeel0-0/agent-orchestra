@@ -108,13 +108,16 @@ test.beforeEach(async ({ page }) => {
     );
 });
 test.beforeAll(async () => {
-  test.setTimeout(180000); // first `go run` compiles the fixture server
-  // The fixture server: real app server and embedded UI, fake agent. ORCHESTRA_E2E_FIXTURE is
-  // the full path of another one, such as Rust's (crates/orchestra/examples/ui_fixture.rs).
+  test.setTimeout(600000); // the first `cargo run` compiles the fixture server
+  // The fixture server (crates/orchestra/examples/ui_fixture.rs): the real app server and page
+  // with a made-up agent. ORCHESTRA_E2E_FIXTURE is the full path of one that is already built.
   const fixture = process.env.ORCHESTRA_E2E_FIXTURE;
   const [program, args] = fixture
     ? [fixture, []]
-    : ["go", ["run", "./internal/app/uifixture"]];
+    : [
+        "cargo",
+        ["run", "-q", "--locked", "-p", "orchestra", "--example", "ui_fixture"],
+      ];
   child = spawn(program, args, {
     cwd: resolve(".."),
     env: process.env,
@@ -132,7 +135,7 @@ test.beforeAll(async () => {
     let output = "";
     const timer = setTimeout(
       () => no(new Error("Fixture server timed out")),
-      120000, // first `go run` compiles the server
+      590000, // the first `cargo run` compiles the server
     );
     child.stdout.on("data", (chunk) => {
       output += chunk;
@@ -545,7 +548,7 @@ test("session search, slash commands and desktop notification setting", async ({
   const box = ways.box(page);
   const allow = page.getByRole("button", { name: "Allow edit" });
   const queue = page.getByRole("region", { name: "Queued messages" });
-  // As the Go server does while it cleans up after a turn: refuse the first try.
+  // As the server does while it cleans up after a turn: refuse the first try.
   let refusals = 0;
   await page.route("**/api/sessions/*/messages", async (route) => {
     if (

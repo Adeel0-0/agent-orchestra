@@ -10,8 +10,8 @@
 //! All three use the standard library's file locks: `LockFileEx` on Windows and `flock`
 //! elsewhere, the same calls as Go. On Windows the standard library locks the whole file
 //! while Go locks only its first byte. The two ranges overlap, so each language still
-//! waits for the other; the comparison suite (`tests/parity/locks_test.go`) proves it in
-//! both directions. `docs/rust/PORTING.md` lists this and every other difference.
+//! waits for the other, if an old Go program still runs. `docs/rust/PORTING.md` lists this and
+//! every other difference.
 
 use std::error::Error;
 use std::fmt;
@@ -351,8 +351,7 @@ impl DaemonLock {
     /// [`DaemonLockError::Lock`] if the operating system refuses the lock for another
     /// reason.
     pub fn take(orchestra_dir: &Path) -> Result<Self, DaemonLockError> {
-        // Mirrors Go's `lockDaemon` (internal/daemon/daemon.go) and the `daemon` mode of
-        // tests/parity/lockholder/main.go: change all three together.
+        // Go: `lockDaemon` (internal/daemon/daemon.go).
         let path = orchestra_dir.join(DAEMON_LOCK_FILE);
         let file = match open_read_write(&path, 0o644) {
             Ok(file) => file,

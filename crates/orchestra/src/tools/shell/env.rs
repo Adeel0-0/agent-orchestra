@@ -76,8 +76,8 @@ mod tests {
         }
     }
 
-    /// Go: `TestShellEnvironmentExcludesSecretSuffixes` (the environment part; the
-    /// comparison suite runs a real command with these variables).
+    /// Go: `TestShellEnvironmentExcludesSecretSuffixes` (the environment part; a real
+    /// command is run in `shell_tests.rs`).
     #[test]
     fn the_command_environment_leaves_out_secrets() {
         let vars = [

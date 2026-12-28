@@ -1,5 +1,5 @@
 //! Each test names the Go test in `internal/openrouter` (`client_test.go`) it matches. The
-//! real prompt is run on a terminal in `tests/parity`. Nothing here reaches a keyring.
+//! real prompt is run on a terminal in `tests/program/test_program.py`. Nothing here reaches a keyring.
 
 use super::*;
 

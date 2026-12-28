@@ -1,7 +1,7 @@
 # 🎻 Agent Orchestra
 
 > **Your own coding-agent app, plus a safety engine for several agents sharing one repository.**
-> Use your ChatGPT Plus (Codex), Claude (Claude Code), Google AI Pro (Antigravity) or any OpenRouter model to read, edit and test code in a project folder, from the terminal or a browser workspace. One Go binary, no runtime to install.
+> Use your ChatGPT Plus (Codex), Claude (Claude Code), Google AI Pro (Antigravity) or any OpenRouter model to read, edit and test code in a project folder, from the terminal or a browser workspace. One program, no runtime to install.
 
 ---
 
@@ -18,17 +18,13 @@
 
 ## 🚀 Quickstart
 
-Build (Go 1.22 or newer):
+Build and install it with [Rust](https://rustup.rs) and a C compiler (on Windows, the Visual Studio Build Tools), from a copy of this repository:
 
 ```bash
-go build ./cmd/orchestra
+cargo install --locked --path crates/orchestra
 ```
 
-On Windows this produces `orchestra.exe`. Or install it onto your `PATH`:
-
-```bash
-go install github.com/Adeel0-0/agent-orchestra/cmd/orchestra@latest
-```
+This puts `orchestra` into Cargo's program folder, which is on your `PATH` after installing Rust. `cargo build --release --locked` only builds it, as `target/release/orchestra`.
 
 Then:
 
@@ -39,15 +35,13 @@ orchestra shortcut    # add "Agent Orchestra" to the Start menu / app menu
 orchestra version
 ```
 
-`orchestra shortcut` adds a launcher that opens the workspace like a desktop app: a Start menu entry on Windows, an app-menu entry on Linux (`~/.local/share/applications`), and `~/Applications/Agent Orchestra.command` on macOS. It points at the `orchestra` you ran it with, so install first (`go install ...`) rather than using `go run`. The launcher opens a terminal window that keeps the local server running; close it to stop Orchestra. `orchestra shortcut --remove` takes it away again.
+`orchestra shortcut` adds a launcher that opens the workspace like a desktop app: a Start menu entry on Windows, an app-menu entry on Linux (`~/.local/share/applications`), and `~/Applications/Agent Orchestra.command` on macOS. It points at the `orchestra` you ran it with, so install it first, and don't delete that program afterwards. The launcher opens a terminal window that keeps the local server running; close it to stop Orchestra. `orchestra shortcut --remove` takes it away again.
 
 **Images:** paste or drop up to 4 screenshots (PNG, JPEG, GIF or WebP, 5 MB each) into the message box of the browser workspace. Codex, Claude Code and OpenRouter vision models receive them; Antigravity cannot, and says so. Images are stored in Orchestra's data folder (`~/.orchestra/attachments/`), never in your project, and are not deleted automatically yet. OpenRouter re-sends only the most recent message's images on later requests.
 
 ### Release builds
 
-`go run ./tools/release -version v1.2.3` cross-compiles Orchestra for Windows, Linux and macOS (amd64 and arm64, no cgo) into `dist-release/`, with the browser workspace embedded and a `SHA256SUMS` file. It only builds; publishing them (for example with `gh release create`) is a separate step. Run `cd web; npm run build` first if the UI changed.
-
-**Rust packages (not released yet):** the Rust program that will replace this one can't be built for every system on one computer. The GitHub workflow "Rust packages" (Actions, Run workflow, enter a version) builds and tries all six on their own systems and keeps them with a `SHA256SUMS` file for 30 days. Each is one file that needs nothing installed. The files and the program have the same names as Go's, so give a build that you only want to try a version such as `v1.2.3-rust.1` (`orchestra version` shows it), and keep it in a folder of its own. After downloading on Linux or macOS, run `chmod +x` on it; macOS also blocks downloaded programs that aren't signed until `xattr -d com.apple.quarantine <file>`. For this computer's system only: `.github/scripts/package.sh v1.2.3 <Rust target>`, which writes to `dist-release/rust/`.
+The GitHub workflow "Release packages" (Actions, Run workflow, enter a version such as `v1.2.3`) builds Orchestra for Windows, Linux and macOS (amd64 and arm64), tries each one on its own system and keeps them with a `SHA256SUMS` file for 30 days. It publishes nothing: that is a separate step (for example with `gh release create`). Each package is one file that needs nothing installed, with the browser workspace inside. After downloading on Linux or macOS, run `chmod +x` on it; macOS also blocks downloaded programs that aren't signed until `xattr -d com.apple.quarantine <file>`. For this computer's system only: `.github/scripts/package.sh v1.2.3 <Rust target>`, which writes to `dist-release/`. Run `cd web; npm run build` first if the UI changed.
 
 The workspace has projects and sessions, a streaming chat with approval buttons, agent and model selection, a diff of changed files, settings and light/dark themes. Type or paste the project folder path (there is no native folder picker yet). It runs on a private `127.0.0.1` port; Ctrl+C in the terminal stops it and the agents. Reloading the page needs a fresh launch, because the one-use bootstrap link has been spent. See [docs/WINDOW.md](docs/WINDOW.md).
 
@@ -178,27 +172,36 @@ The pipeline runs shell commands you configure; the example scripts in `scripts/
 ## 🧪 Tests
 
 ```bash
-go vet ./...
-go test ./...
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
-The UI (React, in `web/`) builds into `internal/webui/dist`, which the binary embeds:
+On Linux, the whole program is also tested from outside, with signals and on a terminal (Python's standard library only):
+
+```bash
+cargo build --locked
+ORCHESTRA_PROGRAM=target/debug/orchestra python3 -m unittest tests/program/test_program.py
+```
+
+The UI (React, in `web/`) builds into `web/dist`, which the program embeds:
 
 ```bash
 cd web
 npm ci
 npm run build
 npm test                 # unit tests
-npx playwright test      # browser test against the Go fixture server (internal/app/uifixture)
-                         # or the program that ORCHESTRA_E2E_FIXTURE names, such as Rust's
-                         # (cargo build -p orchestra --example ui_fixture)
+npx playwright test      # browser tests against a server with a made-up agent
+                         # (crates/orchestra/examples/ui_fixture.rs), or the
+                         # program that ORCHESTRA_E2E_FIXTURE names
 ```
 
 **CI** (`.github/workflows/ci.yml`) runs all of this on every pull request and on `main`:
 
-- `go vet` and `go test` on Windows and Linux with the Go version from `go.mod` (1.22). macOS is built and vetted from Linux, but its tests no longer run in CI (GitHub's macOS runners kept cancelling jobs). On Windows the Go tests run as four parts at the same time (`.github/scripts/go-test-part.sh`). Current macOS refuses binaries built by Go 1.22, so on a Mac build with a recent Go
-- the UI unit tests and build on Linux, and a check that the committed `internal/webui/dist` matches the source (rebuild and commit it when the UI changes)
-- the browser tests on Windows with Microsoft Edge, with the Go and with the Rust server; failure screenshots are uploaded as an artifact
+- the Rust checks and tests on Windows and Linux, and on Linux the whole program from outside. macOS is only checked from Linux and built, as GitHub's macOS runners kept cancelling jobs
+- a made-up key saved, read and deleted in the real keyring of Windows and Linux
+- the UI unit tests and build on Linux, and a check that the committed `web/dist` matches the source (rebuild and commit it when the UI changes)
+- the browser tests on Windows with Microsoft Edge; failure screenshots are uploaded as an artifact
 
 Tests use throwaway repositories, recorded real CLI output and fake agents; they never use real API credentials or credits.
 

@@ -1,5 +1,9 @@
 # Go tests to match in Rust
 
+> **History.** Rust replaced Go on 2026-12-28 and the Go code was removed. Its last version is commit
+> `f85da0c` on `main`. This list shows which Rust test took over from each Go test.
+> `tests/parity` is gone; what only it checked is in `tests/program/test_program.py`.
+
 Generated from `main` at `4a3bdd7`. The 3 Go tests added by the Job Object fix (#23)
 the 1 added by the `.cmd` guard fix (#24) and the 10 added by the transcript and keyring
 hardening (#29) were added by hand; the Go reference is now `4b05851`. The 16 added by the
@@ -611,7 +615,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestSchemasAreFreshAndComplete` |  | pass || `tools::tests::schemas_are_fresh_and_complete`; exact text: `TestToolPolicyAndSchemasMatch` |
 | `TestSearchCapIsVisibleEvenWithoutMatches` |  | pass || `tools::fs::tests::search_cap_is_visible_even_without_matches` |
 | `TestSecretLookingVariablesAreHidden` |  | pass || `tools::shell::env::tests::secret_looking_variables_are_hidden` |
-| `TestShellEnvironmentExcludesSecretSuffixes` |  | pass || `tools::shell::env::tests::the_command_environment_leaves_out_secrets`; with a real command: `TestShellToolMatches` |
+| `TestShellEnvironmentExcludesSecretSuffixes` |  | pass || `tools::shell::env::tests::the_command_environment_leaves_out_secrets`; with a real command: `tools::shell::tests::a_real_command_never_sees_the_users_keys` |
 | `TestSplitLinesMatchesPython` |  | pass || `tools::text::tests::split_lines_matches_python` |
 | `TestStopReturnsWhenTheCommandCannotBeStopped` |  | pass || `tools::shell::tests::stop_returns_when_the_command_cannot_be_stopped` |
 | `TestSymlinkEscapeIsNotReadOrSearched` |  | skip || `tools::fs::tests::symlink_escape_is_not_read_or_searched` (skips without symlink privilege, like Go; extra: `symlink_inside_the_project_is_followed`) |
@@ -654,3 +658,31 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 - `internal/app`: `TestStoreAppendDoesNotFollowPlantedTranscriptSymlink`
 - `internal/app`: `TestStoreRepairDoesNotFollowPlantedTempSymlink`
 - `internal/app`: `TestStoreRepairReplacesSymlinkEvenWhenTargetSizeMatches`
+
+## Found missing in this list on 2026-12-28
+
+Every Go test was looked up again before the Go code was removed. These four had a Rust test, but no
+line here:
+
+| Go test | Rust test |
+|---|---|
+| `TestAgentConfigChangesAreFoundWhereTheDiffHidesThem` | `agent_config_changes_are_found_where_the_diff_hides_them` |
+| `TestIgnoredFilesWithoutAgentConfigPassTheGuard` | `ignored_files_without_agent_config_pass_the_guard` |
+| `TestGuardWalkRefusesPathsItCannotFind` | `the_guard_walk_refuses_paths_it_cannot_find` |
+| `TestAgentConfigInAFolderWithAnUndecodableNameIsRefused` | `agent_config_in_a_folder_with_an_undecodable_name_is_refused` |
+
+These checks were only in the comparison suite and have a Rust test of their own since then:
+
+| Comparison suite | Rust |
+|---|---|
+| `TestOnlyOneProgramWinsTheWriterLock` | `tests/cli.rs`, `only_one_program_wins_the_writer_lock` |
+| `TestParallelEventsAreNeverMixedUpOrLost` | `tests/cli.rs`, `events_written_at_once_are_never_mixed_up_or_lost` |
+| `TestALockIsFreedWhenItsHolderCrashes` | `tests/cli.rs`, `a_killed_server_frees_its_data_folder` |
+| `TestToolPolicyAndSchemasMatch` | `tools::tests::schemas_are_sent_word_for_word`, with Go's text |
+| `TestNodeBehindAShimGetsTheArgumentsSent` | `runner::shimguard_tests`, `the_program_behind_a_shim_gets_the_arguments_sent` (Windows) |
+| `TestSavedKeysMatch` | `keys::keyring_tests`, with the real keyring in CI |
+| `TestSignalsStopWhatIsRunning`, the hidden key prompt, chat on a terminal | `tests/program/test_program.py` (Linux) |
+| `TestBuiltUIIsEmbeddedWithEveryAssetItLoads` (Go's own test) | `app::ui::tests::the_built_in_page_has_every_file_it_loads` |
+
+Not carried over: comparing whole answers and files with Go's word for word, in hundreds of made-up
+situations. The last run had no unapproved difference; from now on, Rust's own tests say what is right.

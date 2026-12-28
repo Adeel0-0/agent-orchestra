@@ -6,8 +6,8 @@ __pycache__/
 build/
 develop-eggs/
 dist/
-!internal/webui/dist/
-!internal/webui/dist/**
+!web/dist/
+!web/dist/**
 downloads/
 eggs/
 .eggs/
@@ -41,16 +41,8 @@ web/test-results/
 # Claude Code per-user settings (vendored ECC config in .claude/ is tracked)
 .claude/settings.local.json
 
-# Go binary build output
-/orchestra.exe
-/orchestra-go.exe
-/bin/
-
-# Release builds (go run ./tools/release)
+# Release packages (.github/scripts/package.sh)
 dist-release/
 
 # Rust build output
 /target/
-
-# Output of .github/scripts/parity.sh
-/parity-results/

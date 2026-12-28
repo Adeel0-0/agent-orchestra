@@ -54,8 +54,19 @@ fn policy_modes_gate_writes_and_commands() {
     );
 }
 
-/// Go: `TestSchemasAreFreshAndComplete`. The exact text is compared with Go's in the
-/// comparison suite (`TestToolSchemasMatch`).
+/// The exact text that models get, as Go printed it (commit `f85da0c`). A changed word can change
+/// what a model does, so it must be changed here too, on purpose.
+#[test]
+fn schemas_are_sent_word_for_word() {
+    let mut text = String::new();
+    gojson::encode_compact(&gojson::Value::Array(schemas()), false, &mut text).unwrap();
+    assert_eq!(
+        text,
+        include_str!("../../tests/data/tool_schemas.json").trim_end()
+    );
+}
+
+/// Go: `TestSchemasAreFreshAndComplete`.
 #[test]
 fn schemas_are_fresh_and_complete() {
     let s = schemas();

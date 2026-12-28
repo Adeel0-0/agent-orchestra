@@ -64,7 +64,7 @@ pub(super) fn set(service: &str, account: &str, value: &str) -> Result<(), Store
 }
 
 /// Deletes the targets `<service>` and `<account>@<service>`. A missing one is fine.
-#[cfg(feature = "parity-tools")]
+#[cfg(all(test, feature = "keyring-tests"))]
 pub(super) fn delete(service: &str, account: &str) -> Result<(), StoreError> {
     for target in [service.to_owned(), compound_name(account, service)] {
         cred_delete(&target).map_err(|err| store_error(&err))?;
@@ -237,7 +237,7 @@ fn cred_write(target: &str, user: &str, blob: &[u8]) -> io::Result<()> {
 }
 
 /// Deletes one generic target. A missing one is fine (the test tool's own code in Go).
-#[cfg(feature = "parity-tools")]
+#[cfg(all(test, feature = "keyring-tests"))]
 fn cred_delete(target: &str) -> io::Result<()> {
     let name = wide(target)?;
     // SAFETY: `name` is NUL-terminated and outlives the call.
@@ -346,7 +346,7 @@ mod tests {
         assert_eq!(decode_blob(&[0x00, 0xD8, b'a', 0]), "\0\u{fffd}a\0");
         assert_eq!(decode_blob(&[0x41, 0xD8, 0xFF]), "A\u{fffd}\u{fffd}");
         // A target that does not exist is no key. (The real store's ERROR_NOT_FOUND is
-        // covered by the comparison suite, which reads before anything is saved.)
+        // covered by `keys::keyring_tests`, which reads before anything is saved.)
         assert_eq!(get_from(&Fake::default(), "missing", "nobody")?, None);
         Ok(())
     }

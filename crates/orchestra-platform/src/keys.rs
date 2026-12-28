@@ -8,10 +8,9 @@
 //!   reads and the way Go saves (plain text, so Python can read it too).
 //! - **Linux:** the Secret Service, the way go-keyring reads and saves.
 //!
-//! The app always uses [`SERVICE`] and [`ACCOUNT`] ([`get_key`] and [`set_key`]). Other
-//! names exist only with this crate's `parity-tools` feature (off by default), for the
-//! test tool `examples/key_tool.rs`, so tests never touch the real key (Go: the
-//! `paritytest` build tag). Errors never contain the key.
+//! The app always uses [`SERVICE`] and [`ACCOUNT`] ([`get_key`] and [`set_key`]). The
+//! only test on a real keyring uses a name of its own and needs this crate's
+//! `keyring-tests` feature (off by default). Errors never contain the key.
 
 #[cfg(any(target_os = "macos", test))]
 mod keychain_text;
@@ -94,17 +93,17 @@ impl Store for Native {
     }
 }
 
-#[cfg(all(windows, feature = "parity-tools"))]
+#[cfg(all(windows, test, feature = "keyring-tests"))]
 use windows::delete as native_delete;
 #[cfg(windows)]
 use windows::{get as native_get, set as native_set};
 
-#[cfg(all(target_os = "macos", feature = "parity-tools"))]
+#[cfg(all(target_os = "macos", test, feature = "keyring-tests"))]
 use macos::delete as native_delete;
 #[cfg(target_os = "macos")]
 use macos::{get as native_get, set as native_set};
 
-#[cfg(all(target_os = "linux", feature = "parity-tools"))]
+#[cfg(all(target_os = "linux", test, feature = "keyring-tests"))]
 use linux::delete as native_delete;
 #[cfg(target_os = "linux")]
 use linux::{get as native_get, set as native_set};
@@ -121,7 +120,8 @@ fn native_set(_: &str, _: &str, _: &str) -> Result<(), StoreError> {
 
 #[cfg(all(
     not(any(windows, target_os = "macos", target_os = "linux")),
-    feature = "parity-tools"
+    test,
+    feature = "keyring-tests"
 ))]
 fn native_delete(_: &str, _: &str) -> Result<(), StoreError> {
     Err(StoreError::Unavailable)
@@ -144,44 +144,6 @@ pub fn get_key() -> Result<Option<String>, KeyError> {
 /// [`KeyError::Unavailable`] or [`KeyError::Save`] when the keyring fails.
 pub fn set_key(value: &str) -> Result<(), KeyError> {
     set_with(&Native, SERVICE, ACCOUNT, value)
-}
-
-/// [`get_key`] for a chosen service and account (Go: `GetKeyAt`). Like Go, an empty
-/// saved value counts as no key. Only with the `parity-tools` feature.
-///
-/// # Errors
-///
-/// As [`get_key`].
-#[cfg(feature = "parity-tools")]
-pub fn get_key_at(service: &str, account: &str) -> Result<Option<String>, KeyError> {
-    get_with(&Native, service, account)
-}
-
-/// [`set_key`] for a chosen service and account (Go: `SetKeyAt`). Only with the
-/// `parity-tools` feature.
-///
-/// # Errors
-///
-/// As [`set_key`].
-#[cfg(feature = "parity-tools")]
-pub fn set_key_at(service: &str, account: &str, value: &str) -> Result<(), KeyError> {
-    set_with(&Native, service, account, value)
-}
-
-/// Deletes what [`get_key_at`] could find: on Windows the targets `<service>` and
-/// `<account>@<service>`, elsewhere the entry for `service` and `account`. Nothing to
-/// delete is fine. The app never deletes a key: this is for test tools, which pass only
-/// test names (Go: `tests/parity/keytool`). Only with the `parity-tools` feature.
-///
-/// # Errors
-///
-/// [`KeyError::Delete`] with the system's reason, or [`KeyError::Unavailable`].
-#[cfg(feature = "parity-tools")]
-pub fn delete_key_at(service: &str, account: &str) -> Result<(), KeyError> {
-    native_delete(service, account).map_err(|err| match err {
-        StoreError::Unavailable => KeyError::Unavailable,
-        StoreError::Other(reason) => KeyError::Delete(reason),
-    })
 }
 
 /// Text from bytes the way Go uses a `string` holding them as text: valid UTF-8 stays
@@ -346,5 +308,39 @@ mod tests {
         assert_eq!(text_from_bytes(b"\xff\xfe"), "\u{fffd}\u{fffd}");
         assert_eq!(text_from_bytes(b"\xed\xa0\x80"), "\u{fffd}\u{fffd}\u{fffd}");
         assert_eq!(text_from_bytes(b""), "");
+    }
+}
+
+/// The real keyring, with a made-up key under a name of its own, never the app's. A failure
+/// shows the keyring's own error, which the app hides.
+#[cfg(all(test, feature = "keyring-tests"))]
+mod keyring_tests {
+    use super::*;
+
+    const SERVICE: &str = "agent-orchestra-keyring-test";
+
+    #[test]
+    #[ignore = "needs the system's real keyring"]
+    fn a_key_is_saved_read_replaced_and_deleted() {
+        native_delete(SERVICE, "one").unwrap();
+        native_delete(SERVICE, "two").unwrap();
+        assert_eq!(native_get(SERVICE, "one").unwrap(), None);
+        for key in ["sk-or-v1-made-up", "ünï-中文-🎉", "sk-or-v1-made-up-again"] {
+            set_with(&Native, SERVICE, "one", key).unwrap();
+            assert_eq!(
+                get_with(&Native, SERVICE, "one").unwrap().as_deref(),
+                Some(key)
+            );
+        }
+        for bad in ["", "two words", "line\n"] {
+            assert!(set_with(&Native, SERVICE, "one", bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            get_with(&Native, SERVICE, "one").unwrap().as_deref(),
+            Some("sk-or-v1-made-up-again")
+        );
+        assert_eq!(native_get(SERVICE, "two").unwrap(), None);
+        native_delete(SERVICE, "one").unwrap();
+        assert_eq!(native_get(SERVICE, "one").unwrap(), None);
     }
 }

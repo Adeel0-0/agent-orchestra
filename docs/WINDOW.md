@@ -2,8 +2,8 @@
 
 Run `orchestra` (or `orchestra ui`). The server starts on a random IPv4 loopback
 port and the workspace opens in your default browser. The built UI is embedded in
-the Go binary; after changing `web/`, rebuild it with `cd web; npm ci; npm run build`
-(output goes to `internal/webui/dist`) and rebuild the binary. There is no native
+the program; after changing `web/`, rebuild it with `cd web; npm ci; npm run build`
+(output goes to `web/dist`) and rebuild the binary. There is no native
 window yet (the Python version had one through pywebview); `--browser` is accepted
 and changes nothing. A prototype of a real window is in [`desktop/`](../desktop/README.md).
 
@@ -78,7 +78,7 @@ approval/full access remain ordinary OS commands, not an operating-system sandbo
 ## Offline verification
 
 ```powershell
-go test ./...
+cargo test --workspace --locked
 cd web
 npm ci
 npm run build
@@ -86,7 +86,7 @@ npm test
 npm run test:e2e
 ```
 
-The browser test starts the Go fixture server (`go run ./internal/app/uifixture`)
+The browser test starts a fixture server (`crates/orchestra/examples/ui_fixture.rs`)
 and uses installed Edge headlessly, a temporary Git project and an offline fake
 player over real HTTP/WebSocket. It covers cold start, folder
 selection, prompt/approval/edit/diff, a new model session, denial, reconnect/replay,

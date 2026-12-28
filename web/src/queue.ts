@@ -38,7 +38,7 @@ export function lastTurnFailed(events: readonly StreamEvent[]): boolean {
 /** Waits between tries while the server still cleans up after the last turn. */
 const RETRY_MS = [150, 300, 600, 1200, 2400];
 
-/** Sends a message right after a turn. The Go server refuses it (409) until it has
+/** Sends a message right after a turn. The server refuses it (409) until it has
  * cleaned up, so that is tried again for a while. False means the user stopped it. */
 export async function sendWhenFree(
   send: () => Promise<void>,
