@@ -1653,6 +1653,15 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **For the shipped Go program:** at risk only if it recovers from a nil pointer bug of its own on such a processor. Nothing to do here; a Go release with the fix isn't known to us. Rust doesn't use Go's runtime.
 - **Next:** the owner's trial with a real agent; the switch.
 
+## 2026-12-27 Claude: the cursor no longer gets lost after answering another session's request
+
+- **Status / writer:** done and reviewed (`code-reviewer`: approved, no findings); the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `f10c727` (#87 and #88 merged).
+- **Bug:** a browser test failed on #88 (`workspace.spec.ts`, focus after the A key; new with #86). When the event "answered" was drawn just before the server's reply came, the request panel took the focus after the page had given it back to the message box, and disappeared with it.
+- **Fix:** the panel takes the focus at once (`useLayoutEffect` in `web/src/Needs.tsx`). The page's bundle is rebuilt.
+- **Checks:** the browser test now makes the reply come at that moment: it fails every time without the fix and passes with it, on Go and on Rust. On this Linux container the step `expect(listed).toHaveCount(0)` of the same test fails with or without the fix; it was skipped here and passes in CI on Windows.
+- **From the review, older and not checked:** after closing a dialog, the message box may not get the focus; and the panel may take it when its request is answered elsewhere while the user types.
+- **Seen once on #88, cause not proven (probably a slow disk):** Rust's `a_coordinator_that_fell_behind_misses_nothing` ran into its 20 s limit on Windows.
+
 ## 2026-12-27 Claude: D's look behind a setting (step 3 of design D, first part)
 
 - **Status / writer:** done and reviewed; writer Claude, released. Branch `claude/new-look`, `main` with #86 merged in, its own pull request into `main`.

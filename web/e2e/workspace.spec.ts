@@ -662,29 +662,34 @@ test("session search, slash commands and desktop notification setting", async ({
   await expect(
     request.getByRole("region", { name: "Action approval" }),
   ).toBeFocused();
-  // One press answers one request; a hurried second one goes nowhere.
+  // One press answers one request; a hurried second one goes nowhere. The server's reply comes
+  // at the worst moment here: the event was first, and the panel has just let go of the request.
   await page.waitForTimeout(350);
-  // The worst moment for the reply: the request has just left the panel, and React hasn't
-  // run the panel's effects yet. They must not take the focus from the message box.
   await page.evaluate(() => {
     const real = window.fetch;
     window.fetch = async (...args) => {
-      const response = await real(...args);
-      if (!String(args[0]).includes("/permissions/")) return response;
+      const reply = await real(...args);
+      if (!/\/permissions\//.test(String(args[0]))) return reply;
       window.fetch = real;
-      const body = await response.json();
-      const waits = () => document.querySelector(".peek .approval");
-      if (waits())
-        await new Promise<void>((done) => {
-          const watch = new MutationObserver(() => {
-            if (waits()) return;
-            watch.disconnect();
-            done();
+      const body = await reply.text();
+      const panel = document.querySelector(".peek")!;
+      if (panel.querySelector(".approval"))
+        await new Promise<void>((yes) => {
+          const seen = new MutationObserver(() => {
+            if (panel.querySelector(".approval")) return;
+            seen.disconnect();
+            yes();
           });
-          watch.observe(document.body, { childList: true, subtree: true });
+          seen.observe(panel, { childList: true, subtree: true });
         });
-      Object.defineProperty(response, "json", { value: async () => body });
-      return response;
+      // The body was read beforehand, so that nothing delays it past this moment.
+      return {
+        ok: reply.ok,
+        status: reply.status,
+        headers: reply.headers,
+        text: async () => body,
+        json: async () => JSON.parse(body),
+      } as Response;
     };
   });
   await page.keyboard.press("a");

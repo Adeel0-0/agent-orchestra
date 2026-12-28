@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, CircleAlert, X } from "lucide-react";
 import type { Api } from "./api";
 import { Approval } from "./ApprovalCard";
@@ -175,12 +175,13 @@ export function RequestPeek({
   );
   const ready = Boolean(row),
     opened = useRef(false);
-  useEffect(() => {
+  // At once, not a moment later: by then the answer may have closed the panel and given the
+  // focus back, and it would be lost with the panel.
+  useLayoutEffect(() => {
     const first = !opened.current,
       at = document.activeElement;
     opened.current = true;
-    // An answered request leaves before the panel closes. The user may be back at work by
-    // then, and keeps the focus.
+    // Answered elsewhere, or closing: whoever works somewhere else by now keeps the focus.
     if (!ready && !first && at && at !== document.body) return;
     // The request itself, once it is there; before that the panel, so Escape works.
     (
