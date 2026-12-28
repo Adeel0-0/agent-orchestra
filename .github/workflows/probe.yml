@@ -1,0 +1,30 @@
+name: Probe (temporary)
+on:
+  push:
+    branches: [claude/migration-efficiency-speed-4e3a5d-bymnz8]
+permissions:
+  contents: read
+jobs:
+  speed:
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: |
+          go build -trimpath -ldflags "-s -w" -o .github/bench/go.exe ./cmd/orchestra
+          .github/scripts/package.sh v0.0.0-bench x86_64-pc-windows-msvc | tail -1
+          mv dist-release/rust/*.exe .github/bench/rust.exe
+      - run: |
+          echo "PROBE-CPU $(powershell -NoProfile -Command '(Get-CimInstance Win32_Processor).Name')"
+          node .github/bench/bench.mjs
+          node .github/bench/git.mjs
