@@ -1139,7 +1139,11 @@ test("paste an image into the message and see it in the transcript", async ({
   await page.route("**/api/runs/far-run", (route) =>
     route.fulfill({ json: race }),
   );
-  await page.route("**/api/runs/far-run/keep", (route) => {
+  let merge = () => Promise.resolve(),
+    refuse = "";
+  await page.route("**/api/runs/far-run/keep", async (route) => {
+    await merge();
+    if (refuse) return route.fulfill({ status: 409, json: { error: refuse } });
     kept.push(route.request().postDataJSON());
     race.status = "kept";
     race.state = { ...race.state, winner: "far-two" };
@@ -1191,6 +1195,9 @@ test("paste an image into the message and see it in the transcript", async ({
     .getByRole("navigation")
     .getByRole("button", { name: "api-server", exact: true })
     .click();
+  // The conversation behind the page may have read its own changes.
+  await expect.poll(() => diffs.length).toBeGreaterThan(0);
+  const before = diffs.length;
   await page.getByRole("button", { name: "Race: Limit the login" }).click();
   const run = openRun(page),
     keep = run.getByRole("button", { name: "Keep this one" });
@@ -1209,7 +1216,7 @@ test("paste an image into the message and see it in the transcript", async ({
     await expect(lane("Codex")).toContainText(
       "Its changes show here when it finishes.",
     );
-    expect(diffs.filter((sid) => sid === "far-two")).toHaveLength(1);
+    expect(diffs.slice(before)).toEqual(["far-two"]);
     await expect(keep).toHaveCount(1);
     await expect(keep).toBeDisabled();
     // Its request opens over the page. Escape puts it off, and the page stays.
@@ -1260,6 +1267,34 @@ test("paste an image into the message and see it in the transcript", async ({
     "Commit and merge this entry into your project, and discard the others?",
   );
   expect(kept).toEqual([]);
+  if (LOOK === "new") {
+    // While it merges there is no way back, so the question stays and offers none.
+    const question = run.getByRole("alertdialog");
+    let go = () => {};
+    merge = () => new Promise((done) => (go = done));
+    refuse = "The merge has conflicts";
+    await question.getByRole("button", { name: "Keep and merge" }).click();
+    await expect(
+      question.getByRole("button", { name: "Merging…" }),
+    ).toBeDisabled();
+    await expect(
+      question.getByRole("button", { name: "Cancel" }),
+    ).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(question).toBeVisible();
+    await keep.first().click();
+    await expect(question).toContainText("Keep Claude Code’s work?");
+    // It failed: the reason is there, and the choice is open again.
+    go();
+    await expect(question.getByRole("alert")).toContainText(
+      "The merge has conflicts",
+    );
+    await expect(
+      question.getByRole("button", { name: "Cancel" }),
+    ).toBeEnabled();
+    merge = () => Promise.resolve();
+    refuse = "";
+  }
   await run.getByRole("button", { name: "Keep and merge" }).click();
   await expect(
     run.getByText("Kept", { exact: true }).filter({ visible: true }),

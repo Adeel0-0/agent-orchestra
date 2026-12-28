@@ -4,6 +4,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -56,6 +57,7 @@ function Keep({
   entrant,
   standing,
   why,
+  named,
   keep,
   answer,
 }: {
@@ -64,6 +66,8 @@ function Keep({
   standing: Standing;
   /** The sentence that says when one can be kept. */
   why: string;
+  /** The element with the entrant's name: every entrant has the same button. */
+  named: string;
   keep: (entrant: Entrant) => void;
   answer: RunContext["answer"];
 }) {
@@ -85,6 +89,7 @@ function Keep({
       <button
         key="answer"
         className="button"
+        aria-describedby={named}
         onClick={() => answer(run, entrant.member)}
       >
         Answer
@@ -96,16 +101,18 @@ function Keep({
       ? `Its copy was ${standing.closed} already`
       : standing.empty
         ? "It changed nothing, so there is nothing to merge"
-        : status === "done"
-          ? ""
-          : "Not yet";
+        : status !== "done"
+          ? "Not yet"
+          : standing.end === null
+            ? "How it ended isn’t loaded yet"
+            : "";
   return (
     <button
       key="keep"
       className="button"
       disabled={reason !== ""}
       title={reason || undefined}
-      aria-describedby={why}
+      aria-describedby={`${named} ${why}`}
       onClick={() => keep(entrant)}
     >
       Keep this one
@@ -164,6 +171,7 @@ function Amount({
   if (!count) return <span>Changed nothing</span>;
   return (
     <span>
+      {diff.truncated && "At least "}
       {plural(count, "file")}{" "}
       {diff.files.length > 0 && <Counts files={diff.files} />}
     </span>
@@ -253,6 +261,56 @@ function LaneDiff({
   );
 }
 
+/** What it said last. A column shows the start of a long answer, and the rest on demand. */
+function LaneWords({
+  errors,
+  text,
+  named,
+}: {
+  errors: readonly string[];
+  text: string;
+  named: string;
+}) {
+  const box = useRef<HTMLDivElement>(null),
+    [cut, setCut] = useState(false),
+    [whole, setWhole] = useState(false);
+  useEffect(() => {
+    const element = box.current!;
+    const measure = () =>
+      setCut(element.scrollHeight > element.clientHeight + 1);
+    const watch = new ResizeObserver(measure);
+    watch.observe(element);
+    for (const child of element.children) watch.observe(child);
+    measure();
+    return () => watch.disconnect();
+  }, [errors.length, text]);
+  return (
+    <div className="lane-words">
+      <div
+        ref={box}
+        className="lane-text"
+        data-cut={(cut && !whole) || undefined}
+        data-whole={whole || undefined}
+      >
+        {errors.map((error, index) => (
+          <p key={index}>{error}</p>
+        ))}
+        {text && <AgentWords text={text} />}
+      </div>
+      {(cut || whole) && (
+        <button
+          className="link-button"
+          aria-expanded={whole}
+          aria-describedby={named}
+          onClick={() => setWhole(!whole)}
+        >
+          {whole ? "Show less" : "Show the whole answer"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** One entrant: its own connection, and its changes once it has ended. */
 const Lane = memo(function Lane({
   run,
@@ -306,16 +364,18 @@ const Lane = memo(function Lane({
     [endKey, checking, closed, empty],
   );
   useEffect(() => report(sid, standing), [report, sid, standing]);
-  const { text, errors } = lastWords(turn);
+  const { text, errors } = lastWords(turn),
+    named = useId();
   return (
     <section className="lane" aria-label={name} data-shown={shown}>
       <div className="lane-head">
-        <h2>{name}</h2>
+        <h2 id={named}>{name}</h2>
         <Keep
           run={run}
           entrant={entrant}
           standing={standing}
           why={why}
+          named={named}
           keep={keep}
           answer={context.answer}
         />
@@ -328,6 +388,7 @@ const Lane = memo(function Lane({
           <Amount diff={diff} standing={standing} again={again} />
           <button
             className="link-button"
+            aria-describedby={named}
             onClick={() => context.openSession(run, member)}
           >
             Open session
@@ -346,12 +407,7 @@ const Lane = memo(function Lane({
           </li>
         )}
       </ul>
-      <div className="lane-words">
-        {errors.map((error, index) => (
-          <p key={index}>{error}</p>
-        ))}
-        {text && <AgentWords text={text} />}
-      </div>
+      <LaneWords errors={errors} text={text} named={named} />
       <div className="lane-line">
         {turn && end ? (
           <TurnLine end={end} turn={turn} agent={name} />
@@ -388,6 +444,7 @@ function Slip({
   result,
   shown,
   show,
+  named,
   children,
 }: {
   entrant: Entrant;
@@ -395,6 +452,7 @@ function Slip({
   result: { ok: boolean } | undefined;
   shown: boolean;
   show: () => void;
+  named: string;
   children: ReactNode;
 }) {
   const { end, checking } = standing,
@@ -415,7 +473,9 @@ function Slip({
             }
           />
         </span>
-        <span className="slip-name">{entrant.name}</span>
+        <span id={named} className="slip-name">
+          {entrant.name}
+        </span>
         <span
           className={`run-check ${result ? (result.ok ? "passed" : "failed") : ""}`}
         >
@@ -482,6 +542,7 @@ export function RacePage({ run, context, act, onState, ask }: RunParts) {
         </>
       ),
       yes: "Keep and merge",
+      doing: "Merging…",
       no: "Cancel",
       act: () => act("keep", { session_id: entrant.member.session_id }),
     });
@@ -502,12 +563,14 @@ export function RacePage({ run, context, act, onState, ask }: RunParts) {
               result={run.state.verify[entrant.member.session_id]}
               shown={index === shown}
               show={() => setChosen(index)}
+              named={`${why}-${index}`}
             >
               <Keep
                 run={run}
                 entrant={entrant}
                 standing={of(entrant)}
                 why={why}
+                named={`${why}-${index}`}
                 keep={keep}
                 answer={context.answer}
               />

@@ -29,12 +29,16 @@ function Asking({
   covered: boolean;
   close: () => void;
 }) {
+  // What was said yes to can't be taken back, so the question stays until it is done: it
+  // says so, and it has the place for what goes wrong.
   const box = useRef<HTMLElement>(null),
     titleId = useId(),
     textId = useId();
   useEffect(() => box.current?.focus({ preventScroll: true }), []);
   const leave = useRef(close);
-  leave.current = close;
+  leave.current = () => {
+    if (!working) close();
+  };
   useEffect(() => {
     if (covered) return;
     // Before the page hears of it: Escape closes only what is on top.
@@ -80,9 +84,9 @@ function Asking({
             else box.current?.focus({ preventScroll: true });
           }}
         >
-          {question.yes}
+          {working ? question.doing : question.yes}
         </button>
-        <button className="button" onClick={close}>
+        <button className="button" disabled={working} onClick={close}>
           {question.no}
           <kbd aria-hidden="true">Esc</kbd>
         </button>
@@ -163,11 +167,12 @@ export function RunPage({
   }, []);
   const ask = useCallback(
     (next: Question) => {
+      if (working) return;
       asked.current = { by: document.activeElement, status };
       forgetError();
       setQuestion(next);
     },
-    [forgetError, status],
+    [forgetError, status, working],
   );
   // A question about a race that has ended meanwhile, for example whether to stop it, has no
   // answer any more.
@@ -203,7 +208,7 @@ export function RunPage({
       tabIndex={-1}
     >
       <header className="run-head">
-        <h1>{name.title}</h1>
+        <h1>{visible(name.title)}</h1>
         <span className="run-state" data-sign={state?.sign} role="status">
           <SignMark sign={state?.sign} />
           <span>{state?.text}</span>
@@ -219,6 +224,7 @@ export function RunPage({
                     ? "Every agent that still works is stopped. A stopped race can’t keep an entry from here; the copies stay in their sessions."
                     : "The agent that works now is stopped, and no further round starts. The work so far stays in its session.",
                 yes: `Stop ${kind}`,
+                doing: "Stopping…",
                 no: "Let it run",
                 act: () => act("cancel"),
               })
@@ -231,7 +237,9 @@ export function RunPage({
       <div className="run-body">
         {run ? (
           <>
-            {!name.whole && <div className="run-task">{run.state.prompt}</div>}
+            {!name.whole && (
+              <div className="run-task">{visible(run.state.prompt)}</div>
+            )}
             <Body
               run={run}
               context={context}

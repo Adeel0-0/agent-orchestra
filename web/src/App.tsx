@@ -1450,7 +1450,7 @@ export function App({ api }: { api: Api }) {
                   key={runView}
                   runId={runView}
                   title={openedTitle}
-                  covered={rail.over || peek !== null}
+                  covered={rail.over || peek !== null || dialog !== null}
                   returnTo={afterPage}
                   changed={() => {
                     void refreshRuns();

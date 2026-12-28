@@ -79,6 +79,9 @@ export function useRun(api: Api, runId: string, changed: () => void) {
       return true;
     } catch (e) {
       setError(say(e));
+      // The run may be another one by now: kept in another window, or merging although the
+      // answer got lost.
+      setTries((now) => now + 1);
       return false;
     } finally {
       setWorking(false);

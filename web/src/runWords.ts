@@ -99,6 +99,15 @@ export function raceState(
 const COPIES_STAY =
   "nothing can be kept from here. The copies stay until you discard them in their sessions, and you can still commit and merge one there.";
 
+/** The server's notes, without those that the page says itself, in words for its own state,
+ * and without a copy that couldn't be discarded because it was gone before. */
+export const remarks = (run: Run): string[] =>
+  run.state.notes.filter(
+    (note) =>
+      !note.startsWith("The reviewer did not approve within") &&
+      !/^Could not discard \S+: This session was already /.test(note),
+  );
+
 /** What the user can do now, or what has to happen first. */
 export function raceNext(
   run: Run,
@@ -113,7 +122,7 @@ export function raceNext(
   if (status === "keeping")
     return "The work you chose is being merged into your project.";
   if (status === "kept") {
-    const left = state.notes.some((note) =>
+    const left = remarks(run).some((note) =>
       note.startsWith("Could not discard"),
     );
     return `${kept}’s work was committed and merged into your project. ${

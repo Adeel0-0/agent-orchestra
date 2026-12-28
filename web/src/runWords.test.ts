@@ -190,6 +190,14 @@ describe("how a race stands", () => {
     expect(next(race("kept", { notes: ["Could not discard c: locked"] }))).toBe(
       "Claude Code’s work was committed and merged into your project. Not every other copy could be deleted: see the notes.",
     );
+    // One that the user had discarded before is gone, whatever the server calls it.
+    expect(
+      next(
+        race("kept", {
+          notes: ["Could not discard c: This session was already discarded"],
+        }),
+      ),
+    ).toContain("The other copies were deleted.");
     for (const status of ["failed", "cancelled", "interrupted"]) {
       expect(next(race(status))).toContain("nothing can be kept from here");
       expect(next(race(status))).toContain(

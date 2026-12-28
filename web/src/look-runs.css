@@ -352,7 +352,7 @@
     font-size: var(--lane-text);
     line-height: 21px;
   }
-  .lane-words:empty {
+  .lane-words:has(> .lane-text:empty) {
     padding: var(--s3) 0 0;
   }
   .lane-words p {
@@ -514,11 +514,15 @@
     .lane-facts > li:first-child .run-check:not(:has(.link-button)) {
       display: inline-flex;
     }
-    .lane-words {
+    .lane-text {
       max-height: 180px;
-      overflow: auto;
-      scrollbar-width: thin;
-      scrollbar-color: var(--edge) transparent;
+      overflow: hidden;
+    }
+    .lane-text[data-whole] {
+      max-height: none;
+    }
+    .lane-text[data-cut] {
+      mask-image: linear-gradient(#000 calc(100% - 40px), transparent);
     }
     .lane-files {
       max-height: 168px;

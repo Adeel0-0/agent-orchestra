@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Check, X } from "lucide-react";
 import Markdown, { type Components } from "react-markdown";
 import type { Api } from "./api";
+import { remarks } from "./runWords";
 import type { Words } from "./sessionWords";
 import { visible } from "./tools";
 import type { Run, RunMember, VerifyState } from "./types";
@@ -32,6 +33,8 @@ export type Question = {
   warnings?: string[];
   text: ReactNode;
   yes: string;
+  /** On the button while it is done. */
+  doing: string;
   no: string;
   act: () => Promise<boolean>;
 };
@@ -46,10 +49,7 @@ export function RunWords({
   run: Run;
   children: ReactNode;
 }) {
-  // The page says this itself, in words for its own state.
-  const notes = run.state.notes.filter(
-    (note) => !note.startsWith("The reviewer did not approve within"),
-  );
+  const notes = remarks(run);
   return (
     <>
       {run.state.error && (
@@ -81,9 +81,21 @@ const PARTS: Components = {
   ),
   img: ({ alt }) => <>{alt}</>,
 };
+/** Markdown has a way to write any character by its number, so hidden ones are shown after it
+ * was read, not before. */
+type Leaf = { type: string; value?: string; children?: Leaf[] };
+const showHidden = () => (tree: unknown) => {
+  const walk = (node: Leaf) => {
+    if (node.type === "text" && node.value) node.value = visible(node.value);
+    node.children?.forEach(walk);
+  };
+  walk(tree as Leaf);
+};
 export const AgentWords = ({ text }: { text: string }) => (
   <div className="message-copy run-words">
-    <Markdown components={PARTS}>{text}</Markdown>
+    <Markdown components={PARTS} rehypePlugins={[showHidden]}>
+      {text}
+    </Markdown>
   </div>
 );
 
