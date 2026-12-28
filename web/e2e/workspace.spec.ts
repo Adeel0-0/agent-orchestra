@@ -124,12 +124,15 @@ type Ready = {
 };
 /** Starts a server of its own, on a port of its own as every start of Orchestra. */
 async function startServer(): Promise<[ChildProcessWithoutNullStreams, Ready]> {
-  // The fixture server: real app server and embedded UI, fake agent. ORCHESTRA_E2E_FIXTURE is
-  // the full path of another one, such as Rust's (crates/orchestra/examples/ui_fixture.rs).
+  // The fixture server (crates/orchestra/examples/ui_fixture.rs): the real app server and page
+  // with a made-up agent. ORCHESTRA_E2E_FIXTURE is the full path of one that is already built.
   const fixture = process.env.ORCHESTRA_E2E_FIXTURE;
   const [program, args] = fixture
     ? [fixture, []]
-    : ["go", ["run", "./internal/app/uifixture"]];
+    : [
+        "cargo",
+        ["run", "-q", "--locked", "-p", "orchestra", "--example", "ui_fixture"],
+      ];
   const child = spawn(program, args, {
     cwd: resolve(".."),
     env: process.env,
@@ -139,7 +142,7 @@ async function startServer(): Promise<[ChildProcessWithoutNullStreams, Ready]> {
     let output = "";
     const timer = setTimeout(
       () => no(new Error("Fixture server timed out")),
-      120000, // first `go run` compiles the server
+      590000, // the first `cargo run` compiles the server
     );
     child.stdout.on("data", (chunk) => {
       output += chunk;
@@ -172,7 +175,7 @@ async function stopServer(child: ChildProcessWithoutNullStreams | undefined) {
   }
 }
 test.beforeAll(async () => {
-  test.setTimeout(180000); // first `go run` compiles the fixture server
+  test.setTimeout(600000); // the first `cargo run` compiles the fixture server
   let ready: Ready;
   [child, ready] = await startServer();
   ({
@@ -585,7 +588,7 @@ test("session search, slash commands and desktop notification setting", async ({
   const box = ways.box(page);
   const allow = page.getByRole("button", { name: "Allow edit" });
   const queue = page.getByRole("region", { name: "Queued messages" });
-  // As the Go server does while it cleans up after a turn: refuse the first try.
+  // As the server does while it cleans up after a turn: refuse the first try.
   let refusals = 0;
   await page.route("**/api/sessions/*/messages", async (route) => {
     if (

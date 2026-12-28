@@ -115,7 +115,7 @@ No more tools run after cancellation.
 
 ## Verification
 
-`go test ./internal/openrouter/... ./internal/tools/...` exercises synthetic
+`cargo test --locked -p orchestra --lib` exercises synthetic
 documented API chunks and a local HTTP server, plus real temporary files and
 subprocesses. Tests use no real
 credentials or credits. API examples are separate from recorded CLI fixtures.

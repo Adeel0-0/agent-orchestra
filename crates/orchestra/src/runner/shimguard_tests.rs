@@ -90,6 +90,41 @@ fn run_refuses_cmd_metacharacters_in_shim_arguments() {
     }
 }
 
+/// npm installs agent CLIs as `.cmd` files that hand `%*` to a program. It must get exactly the
+/// arguments Orchestra gave (Go: `TestNodeBehindAShimGetsTheArgumentsSent`).
+#[cfg(windows)]
+#[test]
+fn the_program_behind_a_shim_gets_the_arguments_sent() {
+    let _serial = serial();
+    let temp = TempDir::new();
+    let shim = temp.join("agent.cmd");
+    std::fs::write(&shim, format!("@\"{}\" %*\r\n", helper())).unwrap();
+    let opts = Options {
+        env: env("args", None),
+        ..Options::default()
+    };
+    for args in [
+        &["plain", "words", "--flag"][..],
+        &[""],
+        &["a", "", "b"],
+        &[" ", "a b", " lead", "trail "],
+        &["\\", "dir\\", "a b\\", "a b\\\\", "x\\\\", "c:\\x y\\"],
+        &["C:\\Program Files\\app", "a\\b\\\\c", "\\\\server\\share"],
+        &["p=q", "--flag=1", "a,b", "a;b", "=", ",", ";"],
+        &["a\tb", "café", "日本語", "*?", "*.txt"],
+        &["(x)", "a)b", "it's", "a`b", "@at", "#hash", "~tilde"],
+        &["$dollar", "+plus", "[x]", "{y}", "/flag", "-", "--", "."],
+        &["https://example.com/a?b=c", "..\\x", "a:b"],
+    ] {
+        let mut command = vec![text(&shim)];
+        command.extend(args.iter().map(|arg| (*arg).to_owned()));
+        let res = Runner::new(&temp.text()).run(&Command::args(command), &opts);
+        let want: Vec<String> = args.iter().map(|arg| format!("{arg:?}")).collect();
+        let got: Vec<&str> = res.stdout.lines().collect();
+        assert_eq!(got, want, "{res:?}");
+    }
+}
+
 /// Go: `TestRunGuardSeesCmdShimsWithTrailingSpacesOrDots`.
 #[cfg(windows)]
 #[test]

@@ -1,8 +1,9 @@
 # Differences between Go and Rust
 
-Rust copies Go's behavior exactly. Every difference must be listed here, with the
-owner's approval and the test that shows it's safe. If something isn't listed, Rust
-must match Go.
+> **History.** Rust replaced Go on 2026-12-28 and the Go code was removed. Its last version is commit
+> `f85da0c` on `main`. This list isn't added to any more.
+
+Rust copied Go's behavior exactly, except for what is listed here with the owner's approval.
 
 | Area | Go | Rust | Approved | How it's checked |
 |---|---|---|---|---|

@@ -70,6 +70,27 @@ fn every_embedded_file_has_a_known_type() {
     }
 }
 
+/// Go: `TestBuiltUIIsEmbeddedWithEveryAssetItLoads`. A page built into the program without one
+/// of its files would stay empty.
+#[test]
+fn the_built_in_page_has_every_file_it_loads() {
+    let web = Web::embedded();
+    let index = String::from_utf8(web.file(b"index.html").unwrap().to_vec()).unwrap();
+    assert!(index.contains("id=\"root\""));
+    let loads: Vec<&str> = ["src=\"/assets/", "href=\"/assets/"]
+        .iter()
+        .flat_map(|start| index.split(start).skip(1))
+        .map(|rest| rest.split('"').next().unwrap())
+        .collect();
+    assert!(loads.iter().any(|name| name.ends_with(".js")), "{index}");
+    for name in loads {
+        assert!(
+            web.file(format!("assets/{name}").as_bytes()).is_some(),
+            "{name}"
+        );
+    }
+}
+
 /// Go: TestUIMissingAssetsAreRefused (`checkWebAssets`).
 #[test]
 fn check_needs_index_and_assets() {

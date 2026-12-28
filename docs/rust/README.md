@@ -1,9 +1,11 @@
-# Rust migration: Phase 0
+# The move from Go to Rust
 
-The backend is moving from Go to Rust. Go stays the shipping program until the owner
-approves the switch. The full plan is kept outside the repository, as the owner asked.
-`CHECKPOINT.md` records its decisions and the current step, and
-`.claude/rules/agent-orchestra.md` has the rules for Rust code.
+> **History.** Rust replaced Go on 2026-12-28 and the Go code was removed. Its last version is commit
+> `f85da0c` on `main`. What follows was written during the move: paths such as `internal/`,
+> `cmd/` and `tests/parity` are in that commit.
+
+`CHECKPOINT.md` records the decisions, and `.claude/rules/agent-orchestra.md` has the rules for the
+code.
 
 ## Go reference
 
@@ -150,8 +152,8 @@ check that Rust can open Go's database.
 
 ### Full performance baseline (about 1 day, before the switch)
 
-**Done on Linux on 2026-12-28; Windows and macOS are still to do, as is the time to the first
-event of a turn.** Release builds (Go 1.27.5 `-s -w`; Rust musl package) took turns in the same
+**Done on Linux and Windows on 2026-12-28; macOS wasn't measured, nor was the time to the
+first event of a turn.** Release builds (Go 1.27.5 `-s -w`; Rust musl package) took turns in the same
 cloud container (4 processors), with made-up data: one session with 50,000 events, or a Git
 project with 200 files, 5 of them changed. Each value comes from 6 to 240 runs per program.
 Median / p90, or only the median where it says so:
@@ -170,6 +172,28 @@ Median / p90, or only the median where it says so:
 | Replay of 50,000 events | 821 / 858 ms | 414 / 422 ms |
 | Memory after the start | 13.2 / 13.4 MB | 6.6 / 6.6 MB |
 | Highest memory with 50,000 events | 23.2 / 23.4 MB | 9.2 / 9.4 MB |
+
+**On Windows** (three GitHub machines with AMD EPYC processors; Go 1.22 `-s -w`; Rust package;
+the same data and numbers of runs). The programs compare the same way on all three. These are
+from the middle one, median / p90:
+
+| | Go | Rust |
+|---|---|---|
+| Program size | 12.2 MB | 10.1 MB |
+| `version` | 12.8 / 13.4 ms | 8.4 / 8.8 ms |
+| `status` in a Git project (median) | 157 ms | 165 ms |
+| Changes of a session (median) | 61 ms | 65 ms |
+| Server ready, little data | 17.0 / 18.2 ms | 13.6 / 14.2 ms |
+| Server ready, 50,000 events | 47.3 / 48.2 ms | 30.6 / 34.7 ms |
+| First start, writing 50,000 events' transcript (one run) | 261 ms | 275 ms |
+| List of sessions | 0.7 / 0.9 ms | 0.6 / 0.7 ms |
+| Search in 50,000 events (no match) | 38.5 / 40.4 ms | 22.4 / 22.6 ms |
+| Replay: first event | 6.2 / 7.9 ms | 4.7 / 4.9 ms |
+| Replay of 50,000 events | 2043 / 2085 ms | 573 / 597 ms |
+| Memory after the start | 10.8 / 10.9 MB | 8.0 / 8.0 MB |
+| Highest memory with 50,000 events | 21.3 / 21.4 MB | 11.3 / 11.3 MB |
+
+Starting git takes most of the time in `status` and the changes there.
 
 The plan was:
 

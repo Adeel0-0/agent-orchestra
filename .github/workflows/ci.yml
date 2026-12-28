@@ -1,9 +1,9 @@
 name: CI
 
 # Runs the checks from .claude/rules/agent-orchestra.md on every pull request and on
-# main: Go and Rust tests on Windows and Linux, macOS build checks from Linux; every
-# Rust program compared with Go; the UI unit tests and build; the browser tests
-# (with the Go server, and with the Rust one).
+# main: the Rust tests on Windows and Linux, with the real keyring and, on Linux, the whole
+# program from outside; macOS build checks from Linux; the UI unit tests and build; and the
+# browser tests.
 on:
   pull_request:
   push:
@@ -17,61 +17,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  go:
-    name: Go (${{ matrix.os }}, ${{ matrix.part }})
-    # Windows is the slowest, so its tests are split into parts that run at the same time;
-    # .github/scripts/go-test-part.sh says what each part holds.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, part: all }
-          - { os: windows-latest, part: packages }
-          - { os: windows-latest, part: comparison }
-          - { os: windows-latest, part: broken-apps }
-          - { os: windows-latest, part: broken-tools }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          # Keeps the `go 1.22` promise of go.mod honest.
-          go-version-file: go.mod
-      - name: Git identity for tests that create commits
-        run: |
-          git config --global user.name "Orchestra CI"
-          git config --global user.email "ci@example.invalid"
-      - name: go vet
-        if: matrix.part == 'all' || matrix.part == 'packages'
-        run: go vet ./...
-      - name: go vet with the paritytest tag (the key test tool)
-        if: matrix.part == 'all' || matrix.part == 'packages'
-        run: go vet -tags paritytest ./...
-      - name: Choose this part's tests
-        id: tests
-        shell: bash
-        run: |
-          args=$(bash .github/scripts/go-test-part.sh "${{ matrix.part }}")
-          echo "$args"
-          echo "args=$args" >> "$GITHUB_OUTPUT"
-      - name: go test
-        # Comparison reports then show the differing text; their data is made up.
-        env:
-          PARITY_SHOW_TEXT: "1"
-        run: go test -count=1 -timeout 20m ${{ steps.tests.outputs.args }}
-      # macOS tests were dropped on 2026-12-09 (owner): GitHub's hosted macOS runners
-      # kept cancelling jobs before they started. macOS is still built and vetted here,
-      # from Linux, and rust-builds.yml builds on real Macs.
-      - name: Build and vet for macOS (Apple Silicon and Intel)
-        if: runner.os == 'Linux'
-        run: |
-          for arch in arm64 amd64; do
-            GOOS=darwin GOARCH=$arch go build ./...
-            GOOS=darwin GOARCH=$arch go vet ./...
-            GOOS=darwin GOARCH=$arch go vet -tags paritytest ./...
-          done
-
   rust:
     name: Rust (${{ matrix.os }})
     strategy:
@@ -99,128 +44,63 @@ jobs:
         run: |
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
             rustup target add "$target"
-            cargo clippy -p orchestra-platform --all-targets --locked --target "$target" --features orchestra-platform/parity-tools -- -D warnings
+            cargo clippy -p orchestra-platform --all-targets --locked --target "$target" --features orchestra-platform/keyring-tests -- -D warnings
           done
 
   # Apart from the Rust job, so that the two run at the same time.
-  rust-keys:
-    name: Rust with the key test tool (${{ matrix.os }})
+  program:
+    name: The whole program from outside (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain pinned by rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          cargo --version
+      - run: cargo build --locked -p orchestra --bin orchestra
+      - name: What ends the program, and typing the key
+        run: ORCHESTRA_PROGRAM=target/debug/orchestra python3 -m unittest -v tests/program/test_program.py
+
+  keyring:
+    name: A made-up key in the real keyring (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 20
+    env:
+      TEST: test --locked -p orchestra-platform --features keyring-tests keyring_tests -- --ignored --nocapture
     steps:
       - uses: actions/checkout@v4
-      # Go builds the Go key tool that the Rust one is compared with.
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
       - name: Rust toolchain pinned by rust-toolchain.toml
         run: |
           rustup toolchain install
           cargo --version
-      - name: cargo clippy and test with the parity-tools feature (the key test tool)
-        run: |
-          cargo clippy --workspace --all-targets --locked --features orchestra-platform/parity-tools -- -D warnings
-          cargo test --workspace --locked --features orchestra-platform/parity-tools
-      # Locks, processes, the database and every other program are compared in the
-      # parity job; only the keys stay here, because they need a keyring.
-      - name: Start a Secret Service for the key tests (Linux)
+      - name: Install a Secret Service (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11 libsecret-tools
-      - name: Go and Rust save and read keys the same way
+          sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11
+      - name: Save, read, replace and delete it
         shell: bash
         run: |
-          cargo build --locked -p orchestra-platform --features parity-tools --example key_tool
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            tool="$(pwd -W)/target/debug/examples/key_tool.exe"
-          else
-            tool="$PWD/target/debug/examples/key_tool"
-          fi
-          tests='^(TestSavedKeysMatch|TestBadKeysAreRefused|TestFallbackTargetMatches|TestKeyToolsRefuseOtherNames)$'
-          run_tests() {
-            PARITY_KEYS=1 PARITY_CANDIDATE_KEYS="$tool" go test -count=1 -v -run "$tests" ./tests/parity
-          }
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            # A private D-Bus session with gnome-keyring, so the tests run instead of
-            # skipping. --unlock creates and unlocks the login keyring with a throwaway
-            # password; --start then registers the Secret Service on the bus. A quick
-            # secret-tool round trip (test names only) shows whether the service works
-            # before the tests run.
-            export -f run_tests
-            export tool tests
+          if [ "$RUNNER_OS" = Linux ]; then
+            # A private D-Bus session with gnome-keyring. --unlock creates and unlocks the
+            # login keyring with a throwaway password; --start then registers the service.
             dbus-run-session -- bash -c '
               set -e
               mkdir -p "$HOME/.local/share/keyrings"
-              eval "$(printf "parity-test-password" | gnome-keyring-daemon --unlock --components=secrets)"
+              eval "$(printf "test-password" | gnome-keyring-daemon --unlock --components=secrets)"
               eval "$(gnome-keyring-daemon --start --components=secrets)"
               export GNOME_KEYRING_CONTROL
-              printf "probe" | secret-tool store --label=parity-probe service agent-orchestra-parity-probe username probe
-              test "$(secret-tool lookup service agent-orchestra-parity-probe username probe)" = probe
-              secret-tool clear service agent-orchestra-parity-probe username probe
-              echo "Secret Service is up"
-              # The Rust store on its own, showing the keyring'"'"'s error if it fails.
-              cargo test --locked -p orchestra-platform --features parity-tools keys::linux -- --ignored --nocapture
-              set +e
-              run_tests' | tee key-tests.log
+              cargo $TEST' | tee key.log
           else
-            run_tests | tee key-tests.log
+            cargo $TEST | tee key.log
           fi
-          # A skipped or renamed test would still pass: require them all. The fallback
-          # target exists only on Windows.
-          want=3
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            want=4
-          fi
-          passed=$(grep -c '^--- PASS: Test' key-tests.log || true)
-          if [ "$passed" != "$want" ]; then
-            echo "expected $want key tests to pass, got $passed"
-            exit 1
-          fi
-
-  parity:
-    name: Go and Rust compared (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      # Not go.mod's 1.22: Rust copies Go 1.27.2, whose standard library words errors
-      # and answers some requests differently (docs/rust/PORTING.md, "Which Go builds
-      # the reference", approved 2026-12-05). The Go job keeps testing 1.22.
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.2"
-      - name: Rust toolchain pinned by rust-toolchain.toml
-        run: |
-          rustup toolchain install
-          cargo --version
-      - name: Git identity for tests that create commits
-        run: |
-          git config --global user.name "Orchestra CI"
-          git config --global user.email "ci@example.invalid"
-      # The whole comparison suite with every Rust program as the candidate. It fails
-      # unless each test passes, apart from a fixed list expected to skip on this OS.
-      - name: Every Rust program does what Go does
-        shell: bash
-        # Reports then show the differing text; every scenario uses made-up data.
-        env:
-          PARITY_SHOW_TEXT: "1"
-        run: .github/scripts/parity.sh "$RUNNER_OS"
-      - name: Keep the comparison log
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: parity-${{ matrix.os }}
-          path: parity-results
-          retention-days: 7
+          # A renamed or skipped test would still pass.
+          grep -q '^test result: ok. 1 passed' key.log
 
   ui:
     name: UI unit tests and build
@@ -242,49 +122,14 @@ jobs:
       - name: The committed UI build matches the source
         working-directory: .
         run: |
-          if [ -n "$(git status --porcelain -- internal/webui/dist)" ]; then
-            git status --short -- internal/webui/dist
-            echo "internal/webui/dist is out of date: run 'cd web; npm run build' and commit the result."
+          if [ -n "$(git status --porcelain -- web/dist)" ]; then
+            git status --short -- web/dist
+            echo "web/dist is out of date: run 'cd web; npm run build' and commit the result."
             exit 1
           fi
 
   browser:
     name: Browser tests (Windows, Edge)
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: Install UI dependencies
-        working-directory: web
-        run: npm ci
-      - name: Download Go modules and build the fixture first
-        # The browser tests treat anything the fixture prints on stderr as an error,
-        # including `go run`'s "go: downloading ..." lines on a fresh machine.
-        run: |
-          go mod download
-          go build -o NUL ./internal/app/uifixture
-      - name: Playwright (uses the installed Microsoft Edge and the Go fixture server)
-        working-directory: web
-        run: npx playwright test
-      - name: Keep screenshots and failure details
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-results
-          path: web/test-results
-          retention-days: 7
-
-  # The same tests with the Rust app server. Go's stay until the switch: people use Go today.
-  browser-rust:
-    name: Browser tests on Rust (Windows, Edge)
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -301,9 +146,9 @@ jobs:
         run: |
           rustup toolchain install
           cargo --version
-      - name: Build the Rust fixture server
+      - name: Build the fixture server
         run: cargo build --locked -p orchestra --example ui_fixture
-      - name: Playwright (uses the installed Microsoft Edge and the Rust fixture server)
+      - name: Playwright (uses the installed Microsoft Edge and the fixture server)
         working-directory: web
         env:
           ORCHESTRA_E2E_FIXTURE: ${{ github.workspace }}\target\debug\examples\ui_fixture.exe
@@ -318,6 +163,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-results-rust
+          name: playwright-results
           path: web/test-results
           retention-days: 7

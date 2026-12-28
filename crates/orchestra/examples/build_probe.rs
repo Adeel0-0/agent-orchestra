@@ -1,7 +1,7 @@
 //! A probe that proves the two hardest dependencies build and work on every target:
 //! bundled SQLite (a C library compiled by `cc`) and HTTPS with rustls and the
 //! operating system's certificate verifier. CI builds it for all six targets in
-//! `.github/workflows/rust-builds.yml` and runs it where it can. As an example, it is
+//! `.github/workflows/builds.yml` and runs it where it can. As an example, it is
 //! never part of the app and is never built into a release of it.
 //!
 //! ```text

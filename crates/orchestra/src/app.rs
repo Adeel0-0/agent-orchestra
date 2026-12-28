@@ -1,4 +1,4 @@
-//! The local app server, being ported from Go's `internal/app` (Go reference: see
+//! The local app server, ported from Go's `internal/app` (Go reference: see
 //! `CHECKPOINT.md`).
 //!
 //! PR 3A has the core: the checks Go's `net/http` server makes before a handler runs,

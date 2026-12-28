@@ -72,7 +72,7 @@ pub(super) fn set(service: &str, account: &str, value: &str) -> Result<(), Store
     written.map_err(|err| io_error(&err))
 }
 
-#[cfg(feature = "parity-tools")]
+#[cfg(all(test, feature = "keyring-tests"))]
 pub(super) fn delete(service: &str, account: &str) -> Result<(), StoreError> {
     let mut cmd = Command::new(SECURITY);
     cmd.args(["delete-generic-password", "-s", service, "-a", account]);

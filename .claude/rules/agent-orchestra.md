@@ -15,36 +15,21 @@ general toolkit; Agent Orchestra has its own design and owner decisions.
 
 ## Dependencies
 
-- The backend is Go (module `github.com/Adeel0-0/agent-orchestra`, `go 1.22` in
-  go.mod). The Python implementation was removed on 2026-11-23 after the Go port
-  reached parity; `scripts/*.py` are only example pipeline hooks.
-- Approved modules (owner, 2026-11-23): the Go standard library,
-  `golang.org/x/sys`, `github.com/fsnotify/fsnotify`, `modernc.org/sqlite`,
-  `github.com/coder/websocket`, `github.com/zalando/go-keyring`. Pin versions that
-  keep `go 1.22`. Do not add any other module (including `golang.org/x/term` or
-  helpers that only appear as indirect dependencies) without the owner's OK.
+- The backend is Rust. It replaced Go on 2026-12-28 (owner); the last Go code is commit `f85da0c`
+  on `main`, and `docs/rust/` keeps the records of the move. `scripts/*.py` are only example
+  pipeline hooks. Which crates are approved is below.
 - The UI in `web/` (React/TypeScript) keeps its own npm dependencies; ask before
   adding new ones there too.
 - ECC's "search registries and adopt a library first" step does not apply to
   the core engine. Mention a candidate library to the owner instead of adding
   it.
 
-## Rust (migration in progress)
+## Rust
 
-The backend is moving from Go to Rust in small, parity-tested steps. Go stays the
-shipping program until the owner approves the switch. The plan is kept outside the
-repository; `CHECKPOINT.md` records its decisions and the current step.
-
-- **Go reference:** compare Rust with the Go commit named in `CHECKPOINT.md`
-  (`1cfc8b4` as of 2026-12-09). Which program gets a fix (owner, 2026-12-24):
-  - **Security and data-loss bugs:** both, until the switch, because people use Go today.
-    Go first, as its own change, then Rust, and the reference is updated.
-  - **Other bugs:** Rust only. Add a `PORTING.md` row for the difference; it needs no
-    separate approval.
-- **Copy Go's behavior exactly**, including its quirks. Never guess what Go does:
-  test it. Any difference must be listed in `PORTING.md` and approved by the owner
-  (the fix of an ordinary bug, above, counts as approved). Ask when it is not clear
-  whether something is a bug or a quirk to copy.
+- **Comments that say `Go: …`** name the Go code that a piece of Rust was copied from, in commit
+  `f85da0c`. They explain why something works as it does; new code doesn't need them. Changing
+  behavior that was copied from Go is allowed now, but what is saved (the database, transcripts,
+  `events.jsonl`, `.orchestra/`, the keyring entry) must stay readable.
 - **Crates:** each crate needs the owner's approval before it is added. Approved:
   `serde` (with `derive`), `serde_json` and `getrandom`; for `orchestra-platform`
   only, `windows-sys` (Windows) and `rustix` (Linux and macOS), with the features
@@ -110,42 +95,38 @@ repository; `CHECKPOINT.md` records its decisions and the current step.
   else needs the owner's OK.
 - **Errors:** use typed errors. Don't call `unwrap()` or `expect()` on input, files or
   network data. Don't hold a lock across `.await` unless it is needed and explained.
-- **Secrets:** the same rules as Go. Keys live only in the OS keyring, never in the
+- **Secrets:** Keys live only in the OS keyring, never in the
   repository, `.env` files or command arguments, and are never printed or logged. Never
   log the launch token or put it in a URL. Tests use fake keys and a test-only keyring
   service name, never the owner's real key.
 - **Security review:** run the `security-reviewer` agent for Rust changes to locks,
   process groups and cleanup, file and shell tools, keys and credentials, and the local
-  server, the same as for Go. Each Rust PR also gets a Rust review.
-- **Checks for every Rust PR**, in addition to the Go and UI checks below:
+  server. Each Rust PR also gets a Rust review.
+- **Checks for every Rust PR**, in addition to the UI checks below:
   `cargo fmt --all -- --check`,
   `cargo clippy --workspace --all-targets --locked -- -D warnings`,
-  `cargo test --workspace --locked`, and the comparison suite
-  (`go test -count=1 ./tests/parity`). Set `PARITY_CANDIDATE_LOCKER` to the Rust lock
-  holder for the lock tests, and `PARITY_REFERENCE`/`PARITY_CANDIDATE` once a Rust
-  program exists. Report skipped tests by name. Checking that code
+  `cargo test --workspace --locked`, and on Linux `tests/program/test_program.py` with
+  `ORCHESTRA_PROGRAM` set to the built program. Report skipped tests by name. Checking that code
   compiles for another OS isn't enough: lock, process, key and path tests must run on
   the real OS (CI covers Windows and Linux). macOS tests were dropped from CI by the
   owner on 2026-12-09 because GitHub's hosted macOS runners kept cancelling jobs before
   they started: CI only builds and checks macOS (cross-checks from Linux, and real-Mac
-  builds in `rust-builds.yml`). macOS-only behaviour is untested until a Mac runs it.
-- **Tests:** write each test before its Rust code, linked to the Go test it matches.
-  Never weaken a test or a comparison scenario to make Rust pass. Add a deliberately
-  broken build for each new kind of mistake, and make sure the tests catch it.
+  builds in `builds.yml`). macOS-only behaviour is untested until a Mac runs it.
+- **Tests:** write each test before its code. Never weaken a test to make it pass. For a new
+  kind of mistake, break the code on purpose once and make sure a test catches it.
 
 ## Tests and verification
 
-- Tests use Go's `testing` package. Use ECC's testing skills for test design ideas
-  only.
-- Full check: `go vet ./...` and `go test ./...`. Also run `GOOS=linux go vet ./...`
-  and `GOOS=darwin go vet ./...`: the project is Windows-first but must build on
-  Linux and macOS. Expect a few symlink-privilege skips on Windows.
-- UI: `cd web; npm run build` (outputs to `internal/webui/dist`, which the binary
-  embeds), `npm test`, and `npx playwright test` (uses the Go fixture server
-  `internal/app/uifixture`).
+- Tests use Rust's own test support. Use ECC's testing skills for test design ideas only.
+- Full check: the Rust checks above. The project is Windows-first but must build on Linux and
+  macOS, so also run clippy for the other systems where the target is installed. Expect a few
+  symlink-privilege skips on Windows.
+- UI: `cd web; npm run build` (outputs to `web/dist`, which the program embeds), `npm test`,
+  and `npx playwright test` (uses the fixture server
+  `crates/orchestra/examples/ui_fixture.rs`).
 - Test first (RED, then GREEN) as ECC asks. Coverage is a target, not a gate.
 - When the `verification-loop` skill shows npm/tsc/eslint commands for the
-  backend, use `go vet ./...`, `go test ./...` and `git diff --check` instead.
+  backend, use the Rust checks above and `git diff --check` instead.
 
 ## Secrets
 
@@ -178,18 +159,18 @@ repository; `CHECKPOINT.md` records its decisions and the current step.
   names (`/plan`, `/python-review`) and some ECC commands that are not
   installed here (`/multi-plan`, `/plan-canvas`, `/plan-prd`, `/prp-*`,
   `/tdd`). Treat those mentions as absent.
-- Run the `security-reviewer` agent for changes to `internal/tools/`
-  (filesystem and shell tools), `internal/runner/` (process groups, stream.go
-  and the cmd.exe argument guard), `internal/openrouter/` (client and
-  credentials), and the local app server in `internal/app/`.
+- Run the `security-reviewer` agent for changes in `crates/orchestra/src/` to `tools/`
+  (filesystem and shell tools), `runner/` (process groups, `stream.rs`), `openrouter/` (client
+  and credentials) and the local app server in `app/`, and for `crates/orchestra-platform`
+  (processes, locks, keys, the cmd.exe argument guard).
 
 ## Style notes
 
-- ECC's immutability rule applies to new code where it fits Go; do not refactor
+- ECC's immutability rule applies to new code where it fits Rust; do not refactor
   existing code just for it.
-- Printing to stdout/stderr is fine in `cmd/orchestra` and `internal/chat`, where
-  it is the user interface. Elsewhere return errors or events instead.
-- This is a Windows-first project that also runs on Linux and macOS. Use
-  `path/filepath`, put OS-specific code behind build tags, and never build a shell
+- Printing to stdout/stderr is fine in `cli/`, where it is the user interface. Elsewhere return
+  errors or events instead.
+- This is a Windows-first project that also runs on Linux and macOS. Use `gopath` and
+  `std::path` for paths, put OS-specific code behind `cfg`, and never build a shell
   string from user input. Prompts go to agent CLIs on stdin; see the cmd.exe
-  metacharacter guard in `internal/runner/stream.go`.
+  metacharacter guard in `crates/orchestra-platform/src/find.rs`.

@@ -8,7 +8,7 @@ edition = "2024"
 rust-version = "1.100"
 publish = false
 
-# Release packages, as Go's `-ldflags "-s -w"`: no symbols.
+# Release packages have no symbols.
 [profile.release]
 strip = "symbols"
 

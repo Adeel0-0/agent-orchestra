@@ -233,7 +233,7 @@ pub fn usage(w: &mut dyn Write) {
     let _ = writeln!(w, "usage: orchestra {{{}}} ...", names.join(","));
     let _ = writeln!(
         w,
-        "\nAutonomous Multi-Agent Orchestration & IPC Event Bus (Go binary)\n\ncommands:"
+        "\nAutonomous Multi-Agent Orchestration & IPC Event Bus\n\ncommands:"
     );
     for c in &COMMANDS {
         let _ = writeln!(w, "  {:<9} {}", c.name, c.help);

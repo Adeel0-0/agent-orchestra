@@ -1,6 +1,6 @@
 [package]
 name = "orchestra"
-description = "Agent Orchestra, being ported from Go to Rust"
+description = "Agent Orchestra"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

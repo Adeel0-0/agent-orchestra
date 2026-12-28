@@ -98,7 +98,7 @@ fn serves_requests_over_http_and_stops() {
 }
 
 /// Go's `ReadHeaderTimeout`: a client that never finishes its request head is cut off
-/// after 10 s, without a reply (also compared with Go in `tests/parity`).
+/// after 10 s, without a reply.
 #[test]
 fn slow_request_head_is_closed_after_ten_seconds() {
     let Served { running, _dir } = start_app("slow");
@@ -137,8 +137,7 @@ fn dropping_inside_a_runtime_does_not_panic() {
 
 /// The server's read deadlines are Go's `http.Server` settings in
 /// `internal/app/launcher.go`: `ReadHeaderTimeout` (`readHeaderLimit`, 10 s) and
-/// `IdleTimeout` (2 min). Tests that wait past them use shorter [`Timeouts`]; the
-/// comparison suite (`TestAppEventsStayOpenWhenIdle`) waits past the real ones.
+/// `IdleTimeout` (2 min). Tests that wait past them use shorter [`Timeouts`].
 #[test]
 fn go_timeouts_are_gos_values() {
     assert_eq!(GO_TIMEOUTS.header, Duration::from_secs(10));

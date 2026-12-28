@@ -1,14 +1,11 @@
 //! Go: `internal/players/mappers_test.go`, on the same recordings
-//! (`internal/players/testdata`).
+//! (`tests/data/agents`).
 
 use super::mapper::kinds;
 use super::*;
 use crate::gojson;
 
-pub(crate) const FIXTURES: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../internal/players/testdata"
-);
+pub(crate) const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/agents");
 
 pub(crate) fn project() -> &'static str {
     if cfg!(windows) {

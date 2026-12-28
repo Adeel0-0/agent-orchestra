@@ -1,5 +1,4 @@
-//! The `orchestra` program: the Rust port of Go's `cmd/orchestra`.
-//! The Go program still ships; see `orchestra::cli` for what this one can do.
+//! The `orchestra` program (Go: `cmd/orchestra`). See `orchestra::cli` for what it can do.
 
 #![forbid(unsafe_code)]
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { accessName, accessText } from "./access";
 
 // What each agent really does is set in crates/orchestra/src/players (codexapp.rs, claude.rs,
-// antigravity.rs) and src/tools/policy.rs, and in the Go files they match.
+// antigravity.rs) and src/tools/policy.rs.
 describe("access texts", () => {
   it("names the three levels without promising a question", () => {
     expect(["read-only", "edit", "full"].map(accessName)).toEqual([

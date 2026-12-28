@@ -251,7 +251,7 @@ Per-launch writer identities prevent silent reacquisition of another launch's le
 ## Verification
 
 ```powershell
-go test ./internal/app/...
+cargo test --locked -p orchestra --lib app::
 ```
 
 Tests use temporary stores,

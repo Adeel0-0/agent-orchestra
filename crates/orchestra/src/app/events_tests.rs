@@ -649,7 +649,7 @@ fn shutdown_closes_subscribers_with_try_again_later() {
 /// An upgraded connection has no read deadline (the server clears the deadlines as Go
 /// does on hijack): past the header and idle timeouts, a quiet stream still delivers.
 /// Both are shortened here; `server::tests::go_timeouts_are_gos_values` checks the real
-/// ones, and the comparison suite waits past the real header timeout.
+/// ones.
 #[test]
 fn idle_stream_outlives_the_idle_timeout() {
     let timeouts = Timeouts {

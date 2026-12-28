@@ -19,7 +19,7 @@ pub(super) fn cmd_shortcut(p: &Parsed, io: &mut Io<'_>) -> i32 {
         if p.flag("remove") {
             remove(&path)
         } else {
-            add(&path, io)
+            add(&path)
         }
     });
     match done {
@@ -41,16 +41,9 @@ fn remove(path: &str) -> Result<String, String> {
     }
 }
 
-fn add(path: &str, io: &mut Io<'_>) -> Result<String, String> {
+fn add(path: &str) -> Result<String, String> {
     let exe = this_program()
         .map_err(|err| format!("cannot find this program's path: {}", go_text(&err)))?;
-    if temporary_build(&exe) {
-        let _ = writeln!(
-            io.err,
-            "Warning: this orchestra was started with `go run` from a temporary folder ({exe}); \
-             the shortcut will break when it is cleaned up. Install it first: go install ./cmd/orchestra"
-        );
-    }
     mkdir_all(&gopath::dir(Style::NATIVE, path)).map_err(|err| err.to_string())?;
     write_launcher(path, &exe)?;
     Ok(format!(
@@ -66,16 +59,6 @@ fn this_program() -> io::Result<String> {
         .to_str()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "path is not valid Unicode"))?;
     resolve_strict(exe)
-}
-
-/// Whether `exe` was built by `go run`, which this program never is: kept as in Go.
-fn temporary_build(exe: &str) -> bool {
-    let slashed = if cfg!(windows) {
-        exe.replace('\\', "/")
-    } else {
-        exe.to_owned()
-    };
-    slashed.to_lowercase().contains("/go-build")
 }
 
 /// The value of a variable as text, "" if it isn't set.

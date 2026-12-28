@@ -4,7 +4,7 @@ export default defineConfig({
   plugins: [react()],
   base: "/",
   build: {
-    outDir: "../internal/webui/dist",
+    outDir: "dist",
     emptyOutDir: true,
     sourcemap: false,
   },

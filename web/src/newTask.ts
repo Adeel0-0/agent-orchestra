@@ -126,7 +126,7 @@ export function taskWords(
     ];
     return [
       `${joined(task.entrants.map(withModel))} do the same task, each in its own copy of ${project.name} on a new branch. You keep one, and only that one is merged.`,
-      // The server gives it to every run (`runs.go`).
+      // The server gives it to every run (`app/runs.rs`).
       `They have “${accessName("edit")}” access, whatever your default is.`,
       asking.length ? `${joined(asking)} can stop to ask you.` : "",
       RUN_NEEDS,

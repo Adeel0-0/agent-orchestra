@@ -5,7 +5,7 @@
 //! `cargo test` builds it next to the test binaries.
 //!
 //! The mode is the `ORCHESTRA_RUNNER_HELPER` variable, as in Go. Without it, the tool
-//! does nothing. Arguments are ignored. It only ever writes the file named by `MARKER`.
+//! does nothing. Arguments are ignored, except by `args`. It only ever writes the file named by `MARKER`.
 //!
 //! - `child`: starts a `grandchild` that shares its output, prints a line, then waits 30 s.
 //! - `spawn-exit`: starts a `grandchild` with no output and exits at once.
@@ -15,6 +15,7 @@
 //! - `echo-lines`: answers every stdin line with `got:<line>` until stdin closes.
 //! - `json`: prints a line of noise, then a JSON object.
 //! - `echo-stdin`: reads all of stdin, then prints `line one` and `stdin=<stdin>`.
+//! - `args`: prints each argument on its own line, quoted as Rust does.
 //! - `exit3`: prints `bad` on stderr and exits with 3.
 
 use std::io::{self, BufRead as _, Read as _, Write as _};
@@ -50,6 +51,11 @@ fn main() -> ExitCode {
             mark("alive");
         }
         "mark-now" => mark("ran"),
+        "args" => {
+            for arg in std::env::args().skip(1) {
+                println!("{arg:?}");
+            }
+        }
         "sleep" => thread::sleep(Duration::from_secs(10)),
         "sleep-long" => thread::sleep(Duration::from_secs(120)),
         "echo-lines" => {

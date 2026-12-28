@@ -828,3 +828,97 @@ fn openrouter_key_refuses_a_stdin_that_is_no_terminal() {
         "Run orchestra openrouter-key in an interactive terminal; the key is entered hidden.\n"
     );
 }
+
+/// What `count` programs started at the same time print and how they end, in order.
+fn at_once(dir: &Path, count: usize, args: impl Fn(usize) -> Vec<String> + Sync) -> Vec<Outcome> {
+    std::thread::scope(|scope| {
+        let running: Vec<_> = (0..count)
+            .map(|i| {
+                let args = args(i);
+                scope.spawn(move || cli(dir, &args.iter().map(String::as_str).collect::<Vec<_>>()))
+            })
+            .collect();
+        running
+            .into_iter()
+            .map(|program| program.join().unwrap())
+            .collect()
+    })
+}
+
+/// The events in the log, oldest first. Each line must be a whole one.
+fn logged(dir: &Path) -> Vec<std::collections::BTreeMap<String, Value>> {
+    fs::read_to_string(dir.join(".orchestra").join("events.jsonl"))
+        .unwrap()
+        .lines()
+        .map(object)
+        .collect()
+}
+
+/// Go: `TestOnlyOneProgramWinsTheWriterLock`.
+#[test]
+fn only_one_program_wins_the_writer_lock() {
+    for _ in 0..5 {
+        let temp = TempDir::new();
+        let dir = temp.path();
+        let claims = at_once(dir, 8, |i| {
+            ["claim", &format!("T-{i}"), "--agent", &format!("agent-{i}")]
+                .map(str::to_owned)
+                .into()
+        });
+        assert!(claims.iter().all(|c| matches!(c.code, 0 | 1)), "{claims:?}");
+        let winners: Vec<usize> = (0..8).filter(|&i| claims[i].code == 0).collect();
+        assert_eq!(winners.len(), 1, "{claims:?}");
+        let winner = Value::String(format!("agent-{}", winners[0]));
+        let lock = fs::read_to_string(dir.join(".orchestra").join("writer.lock")).unwrap();
+        assert_eq!(object(&lock).get("agent_id"), Some(&winner));
+        let events = logged(dir);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0].get("source_agent"), Some(&winner));
+    }
+}
+
+/// Go: `TestParallelEventsAreNeverMixedUpOrLost`.
+#[test]
+fn events_written_at_once_are_never_mixed_up_or_lost() {
+    const COUNT: usize = 16;
+    let temp = TempDir::new();
+    let dir = temp.path();
+    let payload = format!("{{\"text\": \"{}\"}}", "é".repeat(400));
+    let emitted = at_once(dir, COUNT, |i| {
+        [
+            "emit",
+            "TASK_PROGRESS",
+            &payload,
+            "--agent",
+            &format!("agent-{i}"),
+        ]
+        .map(str::to_owned)
+        .into()
+    });
+    assert!(emitted.iter().all(|e| e.code == 0), "{emitted:?}");
+    let events = logged(dir);
+    assert_eq!(events.len(), COUNT);
+    for key in ["event_id", "source_agent"] {
+        let different: std::collections::BTreeSet<String> = events
+            .iter()
+            .map(|event| format!("{:?}", event[key]))
+            .collect();
+        assert_eq!(different.len(), COUNT, "{key}");
+    }
+}
+
+/// Go: `TestALockIsFreedWhenItsHolderCrashes`. A server that was killed must not keep the next
+/// one from starting.
+#[test]
+fn a_killed_server_frees_its_data_folder() {
+    let temp = TempDir::new();
+    let args = ["serve", "--data-dir", "data"];
+    let mut first = Running::spawn(temp.path(), &args);
+    assert_eq!(read_lines(&first.lines, 1).len(), 1);
+    let (code, _, err) = Running::spawn(temp.path(), &args).finish();
+    assert_eq!(code, Some(2), "two servers use one folder: {err}");
+    first.child.0.kill().unwrap();
+    first.child.0.wait().unwrap();
+    let next = Running::spawn(temp.path(), &args);
+    assert_eq!(read_lines(&next.lines, 1).len(), 1);
+}

@@ -1,5 +1,9 @@
 # Go tests to match in Rust
 
+> **History.** Rust replaced Go on 2026-12-28 and the Go code was removed. Its last version is commit
+> `f85da0c` on `main`. This list shows which Rust test took over from each Go test.
+> `tests/parity` is gone; what only it checked is in `tests/program/test_program.py`.
+
 Generated from `main` at `4a3bdd7`. The 3 Go tests added by the Job Object fix (#23)
 the 1 added by the `.cmd` guard fix (#24) and the 10 added by the transcript and keyring
 hardening (#29) were added by hand; the Go reference is now `4b05851`. The 16 added by the
@@ -27,13 +31,13 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestLauncherFilesQuoteTheExecutablePath` |  | pass | `cli::shortcut::tests::launcher_files_quote_the_executable_path` |
 | `TestShortcutCreatesAndRemovesTheLauncher` |  | pass | `tests/cli.rs::shortcut_creates_and_removes_the_launcher` (extras: `cli::shortcut::tests::{the_launcher_goes_where_the_system_looks, a_folder_that_is_not_unicode_is_refused}`; the comparison suite's `TestShortcutMatches`) |
 | `TestVersionCommand` |  | pass | `cli::tests::version_command` (the version text differs: pending PORTING row) |
-| `TestASignalStopsTheAgentOfAChat` |  | not built | the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only) |
-| `TestASignalEndsAConversation` |  | not built | `chat::tests::an_ending_signal_ends_the_conversation_after_the_turn`; the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only) |
-| `TestAClosedOutputStopsTheAgentOfAChat` |  | not built | `chat::tests::a_closed_output_ends_the_chat`; the comparison suite's `TestAClosedOutputStopsTheAgent` (both real programs, Linux only) |
-| `TestNohupStillWorks` |  | not built | `interrupt::tests::ignored_signals_are_read_from_the_mask`; the comparison suite's `TestNohupStillWorks` (both real programs, Linux only) |
-| `TestASignalStopsTheAgentsOfTheServer` |  | not built | the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only) |
-| `TestASignalStopsTheDaemon` |  | not built | the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only) |
-| `TestASignalEndsABlockedPrompt` |  | not built | `chat::tests::an_ending_signal_ends_a_blocked_prompt`; the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only) |
+| `TestASignalStopsTheAgentOfAChat` |  | not built | the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only); without Go: `tests/program/test_program.py`, `SignalsStopWhatIsRunning.test_one_turn` |
+| `TestASignalEndsAConversation` |  | not built | `chat::tests::an_ending_signal_ends_the_conversation_after_the_turn`; the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only); without Go: `tests/program/test_program.py`, `SignalsStopWhatIsRunning.{test_a_turn_in_a_conversation, test_the_prompt}` |
+| `TestAClosedOutputStopsTheAgentOfAChat` |  | not built | `chat::tests::a_closed_output_ends_the_chat`; the comparison suite's `TestAClosedOutputStopsTheAgent` (both real programs, Linux only); without Go: `tests/program/test_program.py`, `SignalsStopWhatIsRunning.test_a_closed_output_stops_the_agent` |
+| `TestNohupStillWorks` |  | not built | `interrupt::tests::ignored_signals_are_read_from_the_mask`; the comparison suite's `TestNohupStillWorks` (both real programs, Linux only); without Go: `tests/program/test_program.py`, `SignalsStopWhatIsRunning.{test_nohup_still_works, test_other_ignored_signals_still_stop_the_agent}` |
+| `TestASignalStopsTheAgentsOfTheServer` |  | not built | the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only); without Go: `tests/program/test_program.py`, `SignalsStopWhatIsRunning.{test_a_servers_turn, test_a_servers_verify}` |
+| `TestASignalStopsTheDaemon` |  | not built | the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only); without Go: `tests/program/test_program.py`, `SignalsStopWhatIsRunning.test_the_daemons_verify` |
+| `TestASignalEndsABlockedPrompt` |  | not built | `chat::tests::an_ending_signal_ends_a_blocked_prompt`; the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only); without Go: `tests/program/test_program.py`, `SignalsStopWhatIsRunning.test_a_blocked_prompt` |
 
 ## `internal/app`
 
@@ -425,17 +429,17 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestSSEMidstreamErrorIsNotSuccess` |  | pass | `openrouter::client::tests::sse_midstream_error_is_not_success` |
 | `TestSSETruncatedOrInvalidStreamIsError` |  | pass | `openrouter::client::tests::sse_truncated_or_invalid_stream_is_error` |
 | `TestSaveKeyInteractive` |  | pass | `cli::key::tests::save_key_interactive` (extra: `a_key_that_cannot_be_saved_is_exit_2`) |
-| `TestHiddenPromptReadsOneLine` |  | not built | the comparison suite's `TestKeyPromptMatches` (`a key`) (both programs on a real terminal, Linux only) |
-| `TestCtrlDEndsTheLine` |  | not built | the comparison suite's `TestKeyPromptMatches` (`Ctrl+D after a key`) (both programs on a real terminal, Linux only) |
-| `TestCtrlZCancelsTheHiddenPrompt` |  | not built | the comparison suite's `TestKeyPromptMatches` (`Ctrl+Z after a key`) (both programs on a real terminal, Linux only) |
-| `TestASignalCancelsTheHiddenPrompt` |  | not built | the comparison suite's `TestKeyPromptMatches` (`Ctrl+C`, `terminated`, `hung up`, `Ctrl+\`, `stopped`) (both programs on a real terminal, Linux only) |
-| `TestAStoppedHiddenPromptIsCancelledWhenItGoesOn` |  | not built | the comparison suite's `TestKeyPromptMatches` (`going on after a stop`) (both programs on a real terminal, Linux only) |
-| `TestTheRestOfAPasteIsDropped` |  | not built | the comparison suite's `TestKeyPromptMatches` (`only the first line`) (both programs on a real terminal, Linux only) |
-| `TestWhatWasTypedBeforeThePromptIsDropped` |  | not built | the comparison suite's `TestKeyPromptMatches` (`typed before the prompt`) (both programs on a real terminal, Linux only) |
-| `TestAReaderThatIsGoneLeavesTheEchoOn` |  | not built | the comparison suite's `TestKeyPromptIntoAPipeMatches` (both programs on a real terminal, Linux only) |
-| `TestAHangupDoesNotSaveAPartOfTheKey` |  | not built | the comparison suite's `TestKeyPromptThatHangsUpSavesNothing` (both programs on a real terminal, Linux only) |
-| `TestAKeyPastedAgainWhileSavingIsDropped` |  | not built | the comparison suite's `TestKeyPastedAgainWhileSavingIsDropped` (both programs on a real terminal, Linux only) |
-| `TestAPasteWithCtrlCSavesNothing` |  | not built | the comparison suite's `TestKeyTypedAfterCtrlCIsNotSaved` (both programs on a real terminal, Linux only) |
+| `TestHiddenPromptReadsOneLine` |  | not built | the comparison suite's `TestKeyPromptMatches` (`a key`) (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_what_is_typed` |
+| `TestCtrlDEndsTheLine` |  | not built | the comparison suite's `TestKeyPromptMatches` (`Ctrl+D after a key`) (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_what_is_typed` |
+| `TestCtrlZCancelsTheHiddenPrompt` |  | not built | the comparison suite's `TestKeyPromptMatches` (`Ctrl+Z after a key`) (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_what_is_typed` |
+| `TestASignalCancelsTheHiddenPrompt` |  | not built | the comparison suite's `TestKeyPromptMatches` (`Ctrl+C`, `terminated`, `hung up`, `Ctrl+\`, `stopped`) (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_what_is_typed` |
+| `TestAStoppedHiddenPromptIsCancelledWhenItGoesOn` |  | not built | the comparison suite's `TestKeyPromptMatches` (`going on after a stop`) (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_what_is_typed` |
+| `TestTheRestOfAPasteIsDropped` |  | not built | the comparison suite's `TestKeyPromptMatches` (`only the first line`) (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_what_is_typed` |
+| `TestWhatWasTypedBeforeThePromptIsDropped` |  | not built | the comparison suite's `TestKeyPromptMatches` (`typed before the prompt`) (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_what_is_typed` |
+| `TestAReaderThatIsGoneLeavesTheEchoOn` |  | not built | the comparison suite's `TestKeyPromptIntoAPipeMatches` (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_a_reader_that_is_gone_leaves_the_echo_on` |
+| `TestAHangupDoesNotSaveAPartOfTheKey` |  | not built | the comparison suite's `TestKeyPromptThatHangsUpSavesNothing` (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_a_hangup_does_not_save_a_part_of_the_key` |
+| `TestAKeyPastedAgainWhileSavingIsDropped` |  | not built | the comparison suite's `TestKeyPastedAgainWhileSavingIsDropped` (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_a_key_pasted_again_while_saving_is_dropped` |
+| `TestAPasteWithCtrlCSavesNothing` |  | not built | the comparison suite's `TestKeyTypedAfterCtrlCIsNotSaved` (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_a_paste_with_ctrl_c_saves_nothing` |
 | `TestSecurityAddLineQuotesEachField` |  | pass | `keys::keychain_text::tests::the_save_command_quotes_like_go` |
 | `TestSecurityAddLineRefusesLineBreaksAndNUL` |  | pass | `keys::keychain_text::tests::the_save_command_refuses_line_breaks_and_nul` |
 | `TestStepLimitFinishesWithError` |  | pass | `openrouter::player::tests::step_limit_finishes_with_error` |
@@ -611,7 +615,7 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestSchemasAreFreshAndComplete` |  | pass || `tools::tests::schemas_are_fresh_and_complete`; exact text: `TestToolPolicyAndSchemasMatch` |
 | `TestSearchCapIsVisibleEvenWithoutMatches` |  | pass || `tools::fs::tests::search_cap_is_visible_even_without_matches` |
 | `TestSecretLookingVariablesAreHidden` |  | pass || `tools::shell::env::tests::secret_looking_variables_are_hidden` |
-| `TestShellEnvironmentExcludesSecretSuffixes` |  | pass || `tools::shell::env::tests::the_command_environment_leaves_out_secrets`; with a real command: `TestShellToolMatches` |
+| `TestShellEnvironmentExcludesSecretSuffixes` |  | pass || `tools::shell::env::tests::the_command_environment_leaves_out_secrets`; with a real command: `tools::shell::tests::a_real_command_never_sees_the_users_keys` |
 | `TestSplitLinesMatchesPython` |  | pass || `tools::text::tests::split_lines_matches_python` |
 | `TestStopReturnsWhenTheCommandCannotBeStopped` |  | pass || `tools::shell::tests::stop_returns_when_the_command_cannot_be_stopped` |
 | `TestSymlinkEscapeIsNotReadOrSearched` |  | skip || `tools::fs::tests::symlink_escape_is_not_read_or_searched` (skips without symlink privilege, like Go; extra: `symlink_inside_the_project_is_followed`) |
@@ -636,15 +640,15 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestBuiltUIIsEmbeddedWithEveryAssetItLoads` |  | pass | |
+| `TestBuiltUIIsEmbeddedWithEveryAssetItLoads` |  | pass | `app::ui::tests::the_built_in_page_has_every_file_it_loads` |
 
 ## `tools/release`
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestArtifactNames` |  | pass | |
-| `TestChecksumFileListsEveryArtifact` |  | pass | |
-| `TestVersionsMustBeTags` |  | pass | |
+| `TestArtifactNames` |  | pass | Go's release tool is gone. `package.sh` names the packages, and CI builds and starts all six |
+| `TestChecksumFileListsEveryArtifact` |  | pass | Go's release tool is gone. `packages.yml` runs `sha256sum` on exactly six files |
+| `TestVersionsMustBeTags` |  | pass | Go's release tool is gone. `package.sh` checks the version with one pattern; no test of its own |
 
 ## Skipped on Windows
 
@@ -654,3 +658,31 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 - `internal/app`: `TestStoreAppendDoesNotFollowPlantedTranscriptSymlink`
 - `internal/app`: `TestStoreRepairDoesNotFollowPlantedTempSymlink`
 - `internal/app`: `TestStoreRepairReplacesSymlinkEvenWhenTargetSizeMatches`
+
+## Found missing in this list on 2026-12-28
+
+Every Go test was looked up again before the Go code was removed. These four had a Rust test, but no
+line here:
+
+| Go test | Rust test |
+|---|---|
+| `TestAgentConfigChangesAreFoundWhereTheDiffHidesThem` | `agent_config_changes_are_found_where_the_diff_hides_them` |
+| `TestIgnoredFilesWithoutAgentConfigPassTheGuard` | `ignored_files_without_agent_config_pass_the_guard` |
+| `TestGuardWalkRefusesPathsItCannotFind` | `the_guard_walk_refuses_paths_it_cannot_find` |
+| `TestAgentConfigInAFolderWithAnUndecodableNameIsRefused` | `agent_config_in_a_folder_with_an_undecodable_name_is_refused` |
+
+These checks were only in the comparison suite and have a Rust test of their own since then:
+
+| Comparison suite | Rust |
+|---|---|
+| `TestOnlyOneProgramWinsTheWriterLock` | `tests/cli.rs`, `only_one_program_wins_the_writer_lock` |
+| `TestParallelEventsAreNeverMixedUpOrLost` | `tests/cli.rs`, `events_written_at_once_are_never_mixed_up_or_lost` |
+| `TestALockIsFreedWhenItsHolderCrashes` | `tests/cli.rs`, `a_killed_server_frees_its_data_folder` |
+| `TestToolPolicyAndSchemasMatch` | `tools::tests::schemas_are_sent_word_for_word`, with Go's text |
+| `TestNodeBehindAShimGetsTheArgumentsSent` | `runner::shimguard_tests`, `the_program_behind_a_shim_gets_the_arguments_sent` (Windows) |
+| `TestSavedKeysMatch` | `keys::keyring_tests`, with the real keyring in CI |
+| `TestSignalsStopWhatIsRunning`, the hidden key prompt, chat on a terminal | `tests/program/test_program.py` (Linux) |
+| `TestBuiltUIIsEmbeddedWithEveryAssetItLoads` (Go's own test) | `app::ui::tests::the_built_in_page_has_every_file_it_loads` |
+
+Not carried over: comparing whole answers and files with Go's word for word, in hundreds of made-up
+situations. The last run had no unapproved difference; from now on, Rust's own tests say what is right.

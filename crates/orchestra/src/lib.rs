@@ -1,8 +1,7 @@
-//! Agent Orchestra, being ported from Go to Rust.
+//! Agent Orchestra.
 //!
-//! The Go program in this repository is still the one that ships. Code arrives here one
-//! tested part at a time, and each part must behave exactly like the Go reference named
-//! in `CHECKPOINT.md`. Operating system calls live in the `orchestra-platform` crate.
+//! It was ported from Go: comments that say `Go: ...` name the code a part was copied from, in
+//! commit `f85da0c` (`docs/rust/`). Operating system calls live in the `orchestra-platform` crate.
 
 #![forbid(unsafe_code)]
 
