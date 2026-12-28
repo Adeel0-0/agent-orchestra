@@ -13,7 +13,7 @@ fi
 cd "$(git rev-parse --show-toplevel)"
 root=$PWD
 
-# As package.sh: no Visual C++ runtime to install, and no folder names of this machine.
+# As package.sh: nothing to install along with it, and no folder names of this machine.
 cargo_home=$(cygpath -w "${CARGO_HOME:-$HOME/.cargo}")
 flags=(-C target-feature=+crt-static
   --remap-path-prefix "$cargo_home=cargo" --remap-path-prefix "$(cygpath -w "$PWD")=orchestra")
@@ -31,10 +31,14 @@ npx tauri build --ci --no-bundle --target "$target" -- --locked
 # in as a file, which must exist before Tauri reads its settings: so this is a second step.
 built=target/$target/release
 app=$built/orchestra-desktop.exe
-if grep -aqiE 'vcruntime[0-9_]*\.dll|api-ms-win-crt' "$app"; then
-  echo "the app needs the Visual C++ runtime" >&2
-  exit 1
-fi
+# Tauri's tool builds in the Visual C++ runtime but not the C library (api-ms-win-crt-*.dll), which
+# is a part of Windows 10 and 11.
+for program in "$app" "$built/Orchestra.exe"; do
+  if needs=$(grep -aoiE '(vcruntime|msvcp)[0-9_]*\.dll' "$program" | sort -u) && [ -n "$needs" ]; then
+    echo "$(basename "$program") needs the Visual C++ runtime:" $needs >&2
+    exit 1
+  fi
+done
 if grep -aqF "$cargo_home" "$app"; then
   echo "the app holds the path of this machine's Cargo folder" >&2
   exit 1
