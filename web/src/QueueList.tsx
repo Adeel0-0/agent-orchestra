@@ -1,4 +1,5 @@
 import { Image as ImageIcon, X } from "lucide-react";
+import { useNewLook } from "./look";
 import type { QueuedMessage } from "./queue";
 
 /** The messages waiting for the running turn, above the message box. */
@@ -14,8 +15,8 @@ export function QueueList({
   onRemove: (id: number) => void;
   onSend: () => void;
 }) {
-  return (
-    <section className="queue" aria-label="Queued messages">
+  const isNew = useNewLook(),
+    heading = (
       <div className="queue-heading">
         <span>
           {state === "waiting"
@@ -30,6 +31,8 @@ export function QueueList({
           </button>
         )}
       </div>
+    ),
+    list = (
       <ol>
         {queue.map((message) => (
           <li key={message.id}>
@@ -50,6 +53,13 @@ export function QueueList({
           </li>
         ))}
       </ol>
+    );
+  // The new look puts your words first, and under them when they are sent.
+  return (
+    <section className="queue" aria-label="Queued messages">
+      {!isNew && heading}
+      {list}
+      {isNew && heading}
     </section>
   );
 }

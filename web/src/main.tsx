@@ -1,7 +1,11 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { connect } from "./api";
+import { showLook, storedLook } from "./look";
 import "./styles.css";
+import "./look.css";
+
+showLook(storedLook());
 const root = createRoot(document.getElementById("root")!);
 root.render(
   <div className="boot-screen" role="status">

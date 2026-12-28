@@ -6,7 +6,7 @@ import type { Model, PlayerSpec, Run, RunMember } from "./types";
 type Agent = { id: string; name: string };
 type Slot = { player: string; model: string };
 
-const runStatus: Record<string, string> = {
+export const runStatus: Record<string, string> = {
   running: "Running",
   keeping: "Merging",
   done: "Finished",

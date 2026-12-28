@@ -13,19 +13,11 @@ import {
   AudioLines,
   FolderOpen,
   Plus,
-  Settings as SettingsIcon,
-  PanelLeft,
-  PanelRight,
-  Send,
-  Square,
   X,
   MessageSquare,
   Check,
   ArrowUpRight,
   ShieldCheck,
-  RefreshCw,
-  Search,
-  ChevronDown,
 } from "lucide-react";
 import { ConfirmError, type Api } from "./api";
 import type {
@@ -38,20 +30,25 @@ import type {
   Run,
 } from "./types";
 import { useSessionEvents, useTheme } from "./hooks";
-import { activity, latestVerify } from "./timeline";
+import { activity, latestVerify, splitDiff } from "./timeline";
+import { WorkspaceHeader } from "./Header";
+import { chooseLook, useNewLook } from "./look";
+import { MessageBox } from "./MessageBox";
+import { Rail } from "./Rail";
+import { SessionList } from "./SessionList";
 import { Transcript } from "./Transcript";
+import { useRail } from "./useRail";
 import { DiffPane } from "./DiffPane";
 import { ReviewBar } from "./ReviewBar";
-import { RunForm, RunView, runDot } from "./Runs";
-import { nextNeed, runTitle, stableOrder, type Need } from "./attention";
-import { Foot, NeedsList, needWords, RequestPeek } from "./Needs";
+import { RunForm, RunView } from "./Runs";
+import { nextNeed, stableOrder, type Need } from "./attention";
+import { Foot, needWords, RequestPeek } from "./Needs";
 import { useAttention } from "./useAttention";
 import { COMMANDS, parseCommand, type Command } from "./commands";
 import { isFresh, notificationFor } from "./notify";
 import { imageProblem, readBase64, type PendingImage } from "./images";
-import { atEdge, recall, shortcut } from "./composer";
+import { shortcut } from "./composer";
 import { ACCESS_LEVELS, accessName, accessText } from "./access";
-import { ModelPicker } from "./ModelPicker";
 import { QueueList } from "./QueueList";
 import {
   enqueue,
@@ -81,19 +78,6 @@ const AGENTS = [
 ];
 const agentName = (id: string) =>
   AGENTS.find((agent) => agent.id === id)?.name ?? id;
-const statusName = (status: string) =>
-  ({
-    idle: "Ready",
-    running: "Working",
-    waiting_permission: "Approval needed",
-    cancelled: "Stopped",
-    interrupted: "Interrupted",
-    cleanup_failed: "Needs attention",
-    error: "Error",
-    cancelling: "Stopping",
-    merged: "Merged",
-    discarded: "Discarded",
-  })[status] ?? status;
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 /** What a screen reader should say. A dialog hides everything outside it, so an open one
@@ -213,13 +197,13 @@ export function App({ api }: { api: Api }) {
     [diffError, setDiffError] = useState(""),
     [review, setReview] = useState<ReviewState | null>(null),
     [showDiff, setShowDiff] = useState(innerWidth >= 1150),
-    [showNav, setShowNav] = useState(innerWidth >= 760),
     [filter, setFilter] = useState("");
   const composer = useRef<HTMLTextAreaElement>(null),
     projectSearch = useRef<HTMLInputElement>(null),
     agentSelect = useRef<HTMLSelectElement>(null),
     submittedSeq = useRef(0);
-  const { theme, setTheme } = useTheme();
+  const { theme, setTheme } = useTheme(),
+    isNew = useNewLook();
   // Each selection has its own request generation, including A -> B -> A.
   // A slow response from an earlier selection must never replace this view.
   const projectScope = useRef({ key: projectId, request: 0 });
@@ -236,22 +220,16 @@ export function App({ api }: { api: Api }) {
   const allModels = modelsOf("openrouter");
   // Before a project is open there is nothing to compare.
   const diffOpen = showDiff && Boolean(project);
+  const rail = useRail(isNew, diffOpen);
+  const files = useMemo(() => splitDiff(diff?.diff ?? ""), [diff?.diff]);
 
   useEffect(() => {
     const narrow = matchMedia("(max-width: 1149px)");
-    const small = matchMedia("(max-width: 759px)");
     const collapseDiff = () => {
       if (narrow.matches) setShowDiff(false);
     };
-    const collapseNav = () => {
-      if (small.matches) setShowNav(false);
-    };
     narrow.addEventListener("change", collapseDiff);
-    small.addEventListener("change", collapseNav);
-    return () => {
-      narrow.removeEventListener("change", collapseDiff);
-      small.removeEventListener("change", collapseNav);
-    };
+    return () => narrow.removeEventListener("change", collapseDiff);
   }, []);
 
   const refreshHealth = useCallback(async () => {
@@ -697,7 +675,7 @@ export function App({ api }: { api: Api }) {
       openProject(added.id);
       setDialog(null);
       setFolder("");
-      setShowNav(innerWidth >= 760);
+      rail.chosen();
     } catch (e) {
       setError(message(e));
     } finally {
@@ -1004,7 +982,7 @@ export function App({ api }: { api: Api }) {
   );
   function visit(need: Need) {
     lastNeed.current = need.key;
-    if (innerWidth < 760) setShowNav(false);
+    rail.close();
     if (need.runId) {
       closePeek();
       setRunView(need.runId);
@@ -1128,6 +1106,11 @@ export function App({ api }: { api: Api }) {
         goBack();
         return;
       }
+      if (event.key === "Escape" && rail.over) {
+        event.preventDefault();
+        rail.close();
+        return;
+      }
       if (event.key === "Escape" && peek) {
         event.preventDefault();
         closePeek();
@@ -1142,231 +1125,128 @@ export function App({ api }: { api: Api }) {
     return () => window.removeEventListener("keydown", shortcut);
   });
   const available = health.filter((item) => item.ready).length;
+  function newRun() {
+    setError("");
+    setDialog("run");
+  }
+  const keys: [string, string][] = rail.over
+    ? [["Esc", "Close"]]
+    : peek
+      ? [["Esc", "Later"]]
+      : busy
+        ? [
+            ["Enter", "Queue"],
+            ["Esc", "Stop"],
+          ]
+        : [
+            ["Enter", "Send"],
+            ["/help", "Commands"],
+          ];
+  // The events end with the last turn; what came of the session after it, the list knows.
+  const shownStatus =
+    isNew &&
+    session &&
+    ["merged", "discarded", "interrupted", "cleanup_failed"].includes(
+      session.status,
+    )
+      ? session.status
+      : currentStatus;
+  // Said under the message box; the usual line is in the foot in the new look.
+  const tip = changedBackend
+    ? "This starts a new session. It won’t see this conversation."
+    : connection === "reconnecting"
+      ? "Reconnecting. Your agent continues working."
+      : hint;
+  /** What is chosen in the drawer opens over the page, not behind the drawer. */
+  const leaveDrawer = () => {
+    if (rail.over) rail.close();
+  };
+  const fromRail = (open: () => void) => () => {
+    leaveDrawer();
+    open();
+  };
   return (
     <Spoken.Provider value={spoken}>
-      <div className="workspace" data-nav={showNav} data-diff={diffOpen}>
-        <aside
-          className="sidebar"
-          aria-label="Projects and sessions"
-          onPointerEnter={() => setPointerInRail(true)}
-          onPointerLeave={() => setPointerInRail(false)}
-          onFocus={(event) => {
-            if (event.target.matches(":focus-visible")) setFocusInRail(true);
+      <div
+        className="workspace"
+        data-nav={rail.shown}
+        data-over={rail.over || undefined}
+        data-diff={diffOpen}
+      >
+        <Rail
+          projects={projects}
+          projectId={projectId}
+          opening={modalBusy}
+          needs={attention}
+          inUse={railInUse}
+          agents={available}
+          checking={healthLoading}
+          projectName={projectName}
+          agentName={agentName}
+          onPointer={setPointerInRail}
+          onFocus={setFocusInRail}
+          openFolder={() => void openFolder()}
+          openProject={(id) => {
+            openProject(id);
+            rail.chosen();
           }}
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget))
-              setFocusInRail(false);
-          }}
+          openNeed={visit}
+          newSession={fromRail(newSession)}
+          newRun={fromRail(newRun)}
+          findProject={fromRail(() => setDialog("projects"))}
+          refreshAgents={() => void refreshHealth()}
+          openSettings={fromRail(() => setDialog("settings"))}
         >
-          <div className="brand">
-            <span className="brand-mark">
-              <AudioLines size={21} />
-            </span>
-            <strong>Orchestra</strong>
-            <span className="local-label">Local</span>
-          </div>
-          <button
-            className="button open-folder"
-            onClick={() => void openFolder()}
-            disabled={modalBusy}
-          >
-            <FolderOpen size={16} />
-            Open folder<kbd aria-hidden="true">{shortcut("O")}</kbd>
-          </button>
-          <NeedsList
+          <SessionList
+            sessions={listed}
+            sessionId={sessionId}
+            status={shownStatus}
+            runs={runs}
+            runView={runView}
             needs={attention}
-            held={railInUse}
-            projectName={projectName}
-            open={visit}
+            agentName={agentName}
+            search={searchText}
+            hits={searchHits}
+            partial={searchPartial}
+            onSearch={setSearchText}
+            openSession={(id) => {
+              pickSession(id);
+              rail.chosen();
+            }}
+            openHit={(id) => {
+              pickSession(id);
+              setSearchText("");
+              rail.chosen();
+            }}
+            openRun={(id) => {
+              leaveDrawer();
+              setRunView(id);
+            }}
+            newSession={fromRail(newSession)}
+            newRun={fromRail(newRun)}
           />
-          <div className="rail-title">
-            <h2>Projects</h2>
-            <button
-              className="icon-button"
-              aria-label="Find project"
-              title={`Find project (${shortcut("K")})`}
-              onClick={() => setDialog("projects")}
-            >
-              <Search size={14} />
-            </button>
-          </div>
-          <nav className="project-list">
-            {projects.length === 0 ? (
-              <p className="rail-empty">Your projects stay on this machine.</p>
-            ) : (
-              projects.map((item) => (
-                <div className="project-group" key={item.id}>
-                  <button
-                    className={`project-item ${item.id === projectId ? "selected" : ""}`}
-                    onClick={() => {
-                      openProject(item.id);
-                      setShowNav(innerWidth >= 760);
-                    }}
-                    title={item.path}
-                  >
-                    <FolderOpen size={15} />
-                    <span>{item.name}</span>
-                    <ChevronDown size={13} />
-                  </button>
-                  {item.id === projectId && (
-                    <div className="session-list">
-                      {sessions.length > 0 && (
-                        <input
-                          className="session-search"
-                          aria-label="Search sessions"
-                          placeholder="Search sessions"
-                          value={searchText}
-                          onChange={(event) =>
-                            setSearchText(event.target.value)
-                          }
-                        />
-                      )}
-                      {searchHits &&
-                        (searchHits.length === 0 ? (
-                          <p className="rail-empty">
-                            {searchPartial
-                              ? "No match in the sessions searched so far. Try more specific words."
-                              : "No sessions match."}
-                          </p>
-                        ) : (
-                          searchHits.map((hit) => (
-                            <button
-                              key={hit.session_id}
-                              className={`session-item search-hit ${hit.session_id === sessionId ? "selected" : ""}`}
-                              onClick={() => {
-                                pickSession(hit.session_id);
-                                setSearchText("");
-                                setShowNav(innerWidth >= 760);
-                              }}
-                            >
-                              <span>{hit.title}</span>
-                              {hit.where !== "title" && (
-                                <small>
-                                  {hit.where === "prompt" ? "You: " : "Agent: "}
-                                  {hit.snippet}
-                                </small>
-                              )}
-                            </button>
-                          ))
-                        ))}
-                      {!searchHits &&
-                        listed.map((item) => (
-                          <button
-                            key={item.id}
-                            className={`session-item ${item.id === sessionId ? "selected" : ""}`}
-                            onClick={() => {
-                              pickSession(item.id);
-                              setShowNav(innerWidth >= 760);
-                            }}
-                            title={`${item.title} — ${agentName(item.player)}`}
-                          >
-                            <span className={`status-dot ${item.status}`} />
-                            <span>{item.title}</span>
-                          </button>
-                        ))}
-                      <button
-                        className="new-session-inline"
-                        onClick={newSession}
-                      >
-                        <Plus size={14} />
-                        New session
-                      </button>
-                      {runs.length > 0 && <p className="run-heading">Runs</p>}
-                      {runs.map((run) => (
-                        <button
-                          key={run.id}
-                          className={`session-item ${run.id === runView ? "selected" : ""}`}
-                          onClick={() => setRunView(run.id)}
-                          title={run.state.prompt}
-                        >
-                          <span
-                            className={`status-dot ${runDot(run.status)}`}
-                          />
-                          <span>{runTitle(run)}</span>
-                        </button>
-                      ))}
-                      <button
-                        className="new-session-inline"
-                        onClick={() => {
-                          setError("");
-                          setDialog("run");
-                        }}
-                      >
-                        <Plus size={14} />
-                        New run
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))
-            )}
-          </nav>
-          <div className="rail-bottom">
-            <div className="agent-summary">
-              <span
-                className={`status-dot ${available ? "ready" : "unknown"}`}
-              />
-              {healthLoading
-                ? "Checking agents…"
-                : `${available} agent${available === 1 ? "" : "s"} ready`}
-              <button
-                className="icon-button"
-                aria-label="Refresh agents"
-                onClick={() => void refreshHealth()}
-              >
-                <RefreshCw size={13} />
-              </button>
-            </div>
-            <button
-              className="settings-link"
-              aria-label="Settings"
-              onClick={() => setDialog("settings")}
-            >
-              <SettingsIcon size={16} />
-              Settings<span>{shortcut(",")}</span>
-            </button>
-          </div>
-        </aside>
+        </Rail>
+        {rail.over && <div className="rail-veil" onClick={rail.close} />}
         <main className="conversation">
-          <header className="workspace-header">
-            <button
-              className="icon-button"
-              aria-label="Toggle projects"
-              onClick={() => setShowNav((value) => !value)}
-            >
-              <PanelLeft size={17} />
-            </button>
-            <div className="header-context">
-              <span>{project?.name ?? "Your workspace"}</span>
-              <ChevronDown size={12} />
-              <strong>{session?.title ?? "New conversation"}</strong>
-            </div>
-            <div className="header-right">
-              {session && (
-                <span className={`session-state ${currentStatus}`}>
-                  <span className={`status-dot ${currentStatus}`} />
-                  {statusName(currentStatus)}
-                </span>
-              )}
-              <button
-                className="icon-button"
-                aria-label="New session"
-                title={`New session (${shortcut("N")})`}
-                onClick={newSession}
-              >
-                <Plus size={18} />
-              </button>
-              {project && (
-                <button
-                  className={`icon-button ${showDiff ? "pressed" : ""}`}
-                  aria-label="Toggle changes"
-                  onClick={() => setShowDiff((value) => !value)}
-                >
-                  <PanelRight size={17} />
-                </button>
-              )}
-            </div>
-          </header>
+          <WorkspaceHeader
+            project={project?.name ?? null}
+            title={session?.title ?? null}
+            session={
+              session
+                ? {
+                    status: shownStatus,
+                    agent: agentName(session.player),
+                    began: sentPrompts.length > 0,
+                  }
+                : null
+            }
+            files={files}
+            untracked={diff?.untracked.length ?? 0}
+            showDiff={showDiff}
+            toggleRail={rail.toggle}
+            toggleDiff={() => setShowDiff((value) => !value)}
+            newSession={newSession}
+          />
           {error && (
             <div className="global-error" role="alert">
               <span>{error}</span>
@@ -1547,153 +1427,45 @@ export function App({ api }: { api: Api }) {
                     onSend={() => void sendQueued(sessionId!, queue[0])}
                   />
                 )}
-                <form
-                  className="composer"
-                  onSubmit={submit}
-                  onDragOver={(event) => {
-                    if (event.dataTransfer.types.includes("Files"))
-                      event.preventDefault();
+                <MessageBox
+                  box={composer}
+                  agentSelect={agentSelect}
+                  text={prompt}
+                  placeholder={
+                    busy
+                      ? "Write the next message. It waits for this turn…"
+                      : `Ask ${agentName(agent)} to work on ${project.name}…`
+                  }
+                  images={pendingImages}
+                  sent={sentPrompts}
+                  recalled={recalled}
+                  agents={AGENTS}
+                  agent={agent}
+                  model={model}
+                  models={modelsOf(agent)}
+                  access={access}
+                  separate={Boolean(session?.worktree)}
+                  busy={busy}
+                  submitting={submitting}
+                  onWrite={writePrompt}
+                  onRecall={(text, index) => {
+                    setPrompt(text);
+                    setRecalled(index);
                   }}
-                  onDrop={(event) => {
-                    if (!event.dataTransfer.files.length) return;
-                    event.preventDefault();
-                    void addImages([...event.dataTransfer.files]);
+                  onSubmit={(event) => void submit(event)}
+                  onStop={() => void stop()}
+                  onAgent={(id) => {
+                    setAgent(id);
+                    setModel("");
                   }}
-                >
-                  {pendingImages.length > 0 && (
-                    <div
-                      className="pending-images"
-                      aria-label="Attached images"
-                    >
-                      {pendingImages.map((img, index) => (
-                        <div key={img.url} className="pending-image">
-                          <img
-                            src={img.url}
-                            alt={`Attached image ${index + 1}`}
-                          />
-                          <button
-                            type="button"
-                            className="icon-button"
-                            aria-label={`Remove image ${index + 1}`}
-                            onClick={() => removeImage(index)}
-                          >
-                            <X size={13} />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  <textarea
-                    onPaste={(event) => {
-                      const files = [...event.clipboardData.files].filter((f) =>
-                        f.type.startsWith("image/"),
-                      );
-                      if (!files.length) return;
-                      event.preventDefault();
-                      void addImages(files);
-                    }}
-                    ref={composer}
-                    aria-label="Message"
-                    placeholder={
-                      busy
-                        ? "Write the next message. It waits for this turn…"
-                        : `Ask ${agentName(agent)} to work on ${project.name}…`
-                    }
-                    value={prompt}
-                    onChange={(event) => writePrompt(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (
-                        (event.key === "ArrowUp" ||
-                          event.key === "ArrowDown") &&
-                        !(event.shiftKey || event.ctrlKey || event.altKey) &&
-                        !(event.metaKey || event.nativeEvent.isComposing) &&
-                        (!prompt || recalled !== null)
-                      ) {
-                        const step = event.key === "ArrowUp" ? -1 : 1;
-                        const caret = event.currentTarget.selectionStart;
-                        if (!atEdge(prompt, caret, step)) return;
-                        const earlier = recall(sentPrompts, recalled, step);
-                        if (earlier) {
-                          event.preventDefault();
-                          setPrompt(earlier.text);
-                          setRecalled(earlier.index);
-                        }
-                      }
-                      if (
-                        event.key === "Enter" &&
-                        !event.shiftKey &&
-                        !event.nativeEvent.isComposing
-                      ) {
-                        event.preventDefault();
-                        void submit();
-                      }
-                    }}
-                    rows={3}
-                  />
-                  <div className="composer-controls">
-                    <label className="agent-picker">
-                      <span className={`mini-avatar ${agent}`} />
-                      <select
-                        aria-label="Agent"
-                        ref={agentSelect}
-                        value={agent}
-                        disabled={busy}
-                        onChange={(event) => {
-                          setAgent(event.target.value);
-                          setModel("");
-                        }}
-                      >
-                        {AGENTS.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <ModelPicker
-                      value={model}
-                      onChange={setModel}
-                      models={modelsOf(agent)}
-                      disabled={busy}
-                    />
-                    <span
-                      className={`permission-label ${access}`}
-                      title={accessText(agent, access)}
-                    >
-                      <ShieldCheck size={12} />
-                      {accessName(access)}
-                    </span>
-                    {busy && (
-                      <button
-                        type="button"
-                        className="stop-button"
-                        aria-label="Stop turn"
-                        onClick={() => void stop()}
-                      >
-                        <Square size={13} fill="currentColor" />
-                        Stop
-                      </button>
-                    )}
-                    {(!busy || prompt.trim()) && (
-                      <button
-                        className="send-button"
-                        aria-label={busy ? "Queue message" : "Send message"}
-                        title={busy ? "Send when this turn is done" : "Send"}
-                        disabled={!prompt.trim() || submitting}
-                      >
-                        <Send size={17} />
-                      </button>
-                    )}
-                  </div>
-                </form>
-                <div className="composer-footnote">
+                  onModel={setModel}
+                  onAddImages={(added) => void addImages(added)}
+                  onRemoveImage={removeImage}
+                />
+                <div className={`composer-footnote ${tip ? "" : "usual"}`}>
                   <span>
-                    {changedBackend
-                      ? "This starts a new session. It won’t see this conversation."
-                      : connection === "reconnecting"
-                        ? "Reconnecting. Your agent continues working."
-                        : hint ||
-                          "Enter to send · Shift+Enter for a new line · /help for commands"}
+                    {tip ||
+                      "Enter to send · Shift+Enter for a new line · /help for commands"}
                   </span>
                   <span>Local workspace</span>
                 </div>
@@ -1725,6 +1497,7 @@ export function App({ api }: { api: Api }) {
                 open={visit}
                 home={home?.title ?? null}
                 back={goBack}
+                keys={keys}
               />
             </>
           )}
@@ -1732,6 +1505,8 @@ export function App({ api }: { api: Api }) {
         <DiffPane
           restore={restore?.sessionId === sessionId ? restore : null}
           diff={diff}
+          files={files}
+          session={sessionId}
           error={diffError}
           status={session?.status ?? null}
           isolated={Boolean(session?.worktree)}
@@ -1988,6 +1763,22 @@ export function App({ api }: { api: Api }) {
                 <option value="light">Light</option>
                 <option value="dark">Dark</option>
               </select>
+            </label>
+            <label className="check-field">
+              <input
+                type="checkbox"
+                checked={isNew}
+                onChange={(event) =>
+                  chooseLook(event.target.checked ? "new" : "old")
+                }
+              />
+              <span>
+                <strong>New look (preview)</strong>
+                <small>
+                  Changes at once, and nothing you wrote or opened is lost. New
+                  session, runs and settings still have the old layout.
+                </small>
+              </span>
             </label>
             <label className="check-field">
               <input

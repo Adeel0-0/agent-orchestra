@@ -7,6 +7,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
+import { useNewLook } from "./look";
 import type { ReviewQuestion, ReviewState, VerifyState } from "./types";
 
 type Action = "commit" | "merge" | "pr" | "discard" | "verify";
@@ -28,6 +29,7 @@ export function ReviewBar({
   busy: boolean;
   act: Act;
 }) {
+  const isNew = useNewLook();
   const [mode, setMode] = useState<Action | null>(null),
     [text, setText] = useState(""),
     [question, setQuestion] = useState<
@@ -188,6 +190,7 @@ export function ReviewBar({
       )}
       {question && (
         <div className="review-confirm" role="alert">
+          {isNew && <strong className="review-ask">Push anyway?</strong>}
           <span>{question.text}</span>
           <button
             className="button danger"
@@ -235,6 +238,13 @@ export function ReviewBar({
       )}
       {(mode === "merge" || mode === "discard") && (
         <div className="review-confirm" role="alert">
+          {isNew && (
+            <strong className="review-ask">
+              {mode === "merge"
+                ? `Merge into ${review.target_branch}?`
+                : "Discard this copy?"}
+            </strong>
+          )}
           <span>
             {mode === "merge"
               ? `Merge ${review.branch} into ${review.target_branch} in your project folder, then remove the session's worktree?`

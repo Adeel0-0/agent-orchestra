@@ -4,6 +4,7 @@ import type { Api } from "./api";
 import { Approval } from "./ApprovalCard";
 import type { Need, NeedKind } from "./attention";
 import { useSessionEvents } from "./hooks";
+import { useNewLook } from "./look";
 import { timeline } from "./timeline";
 
 const WORDS: Record<NeedKind, string> = {
@@ -29,13 +30,16 @@ export function NeedsList({
   needs,
   held,
   projectName,
+  agentName,
   open,
 }: {
   needs: readonly Need[];
   held: boolean;
   projectName: (id: string) => string;
+  agentName: (id: string) => string;
   open: (need: Need) => void;
 }) {
+  const isNew = useNewLook();
   const shown = useRef<string[]>([]),
     known = useRef(new Map<string, Need>());
   for (const need of needs) known.current.set(need.key, need);
@@ -47,7 +51,10 @@ export function NeedsList({
       <h2>Needs you</h2>
       {shown.current.map((key) => {
         const need = known.current.get(key)!,
-          waits = now.includes(key);
+          waits = now.includes(key),
+          what = waits ? WORDS[need.kind] : "settled",
+          // A run has more than one agent.
+          who = isNew && waits && need.player ? agentName(need.player) : "";
         return (
           <button
             key={key}
@@ -59,8 +66,16 @@ export function NeedsList({
             <span>
               <strong>{need.title}</strong>
               <small>
-                {waits ? WORDS[need.kind] : "settled"} ·{" "}
-                {projectName(need.projectId)}
+                {isNew ? (
+                  <>
+                    <b>{who ? `${who} ${what}` : what}</b>{" "}
+                    {projectName(need.projectId)}
+                  </>
+                ) : (
+                  <>
+                    {what} · {projectName(need.projectId)}
+                  </>
+                )}
               </small>
             </span>
           </button>
@@ -77,14 +92,18 @@ export function Foot({
   open,
   home,
   back,
+  keys,
 }: {
   needs: readonly Need[];
   note: string;
   open: (need: Need) => void;
+  /** The keys that do something right now, and what. Only the new look shows them. */
+  keys: readonly (readonly [key: string, does: string])[];
   /** The session the user came from, after a jump. */
   home: string | null;
   back: () => void;
 }) {
+  const isNew = useNewLook();
   const [first, ...rest] = needs;
   return (
     <section className="foot" aria-label="Next for you">
@@ -109,6 +128,15 @@ export function Foot({
       )}
       {rest.length > 0 && (
         <span className="foot-quiet">{rest.length} more</span>
+      )}
+      {isNew && (
+        <span className="foot-keys">
+          {keys.map(([key, does]) => (
+            <span key={key}>
+              <kbd>{key}</kbd> {does}
+            </span>
+          ))}
+        </span>
       )}
     </section>
   );
@@ -145,10 +173,16 @@ export function RequestPeek({
   const row = timeline(events).find(
     (entry) => entry.kind === "permission" && !entry.answered,
   );
-  const ready = Boolean(row);
+  const ready = Boolean(row),
+    opened = useRef(false);
   // At once, not a moment later: by then the answer may have closed the panel and given the
   // focus back, and it would be lost with the panel.
   useLayoutEffect(() => {
+    const first = !opened.current,
+      at = document.activeElement;
+    opened.current = true;
+    // Answered elsewhere, or closing: whoever works somewhere else by now keeps the focus.
+    if (!ready && !first && at && at !== document.body) return;
     // The request itself, once it is there; before that the panel, so Escape works.
     (
       box.current?.querySelector<HTMLElement>(".approval") ?? box.current
