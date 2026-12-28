@@ -30,8 +30,33 @@ use crate::gojson::Value;
 /// `pipeGrace`, the `WaitDelay` of every command).
 const PIPE_GRACE: Duration = Duration::from_secs(5);
 
-/// How often a running command is checked.
+/// How often a running command is checked, once it has run for a while (see [`Pauses`]).
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// The pauses between two looks at a running program: very short at first, as git is often done
+/// within 2 ms, then a quarter longer each time. So a pause is at most a quarter of the time
+/// waited so far plus the first one, and never more than the longest.
+pub(crate) struct Pauses {
+    next: Duration,
+    longest: Duration,
+}
+
+impl Pauses {
+    const FIRST: Duration = Duration::from_micros(250);
+
+    pub(crate) fn up_to(longest: Duration) -> Self {
+        Self {
+            next: Self::FIRST.min(longest),
+            longest,
+        }
+    }
+
+    pub(crate) fn next(&mut self) -> Duration {
+        let pause = self.next;
+        self.next = (pause + pause / 4).min(self.longest);
+        pause
+    }
+}
 
 /// `start + limit`, or the latest time the clock can hold if that overflows, so a huge
 /// limit is a far deadline instead of a panic (Go's `time.Time.Add` doesn't panic either).
@@ -247,5 +272,28 @@ fn exit_code(status: std::process::ExitStatus) -> i64 {
         #[cfg(not(windows))]
         Some(code) => i64::from(code),
         None => -1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pauses_grow_with_the_time_waited_up_to_the_longest() {
+        let mut pauses = Pauses::up_to(POLL_INTERVAL);
+        let mut waited = Duration::ZERO;
+        for _ in 0..100 {
+            let pause = pauses.next();
+            assert!(pause <= POLL_INTERVAL);
+            assert!(
+                pause <= Pauses::FIRST + waited / 4,
+                "{pause:?} after {waited:?}"
+            );
+            waited += pause;
+        }
+        assert_eq!(pauses.next(), POLL_INTERVAL);
+        let short = Duration::from_micros(100);
+        assert_eq!(Pauses::up_to(short).next(), short);
     }
 }

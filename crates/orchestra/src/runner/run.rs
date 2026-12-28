@@ -16,8 +16,8 @@ use orchestra_platform::proctree;
 
 use super::command::{self, Command, Options};
 use super::{
-    Buffer, Map, PIPE_GRACE, POLL_INTERVAL, UNCONFIRMED, Unconfirmed, copy_to_buffer, exit_code,
-    later,
+    Buffer, Map, PIPE_GRACE, POLL_INTERVAL, Pauses, UNCONFIRMED, Unconfirmed, copy_to_buffer,
+    exit_code, later,
 };
 use crate::core::config;
 use crate::gojson::{self, Value};
@@ -496,6 +496,7 @@ fn poll_until<S>(
     until: Instant,
     stopped: impl Fn() -> bool,
 ) -> Option<S> {
+    let mut pauses = Pauses::up_to(POLL_INTERVAL);
     loop {
         if let Some(status) = poll() {
             return Some(status);
@@ -504,7 +505,7 @@ fn poll_until<S>(
         if left.is_zero() || stopped() {
             return None;
         }
-        thread::sleep(left.min(POLL_INTERVAL));
+        thread::sleep(left.min(pauses.next()));
     }
 }
 
