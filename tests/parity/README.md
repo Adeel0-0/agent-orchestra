@@ -457,6 +457,34 @@ or a Verify command hangs, and looks whether that is gone.
 A pass only means that the programs matched **in these scenarios**. Before the switch,
 they must also be compared on copies of real data, followed by the two-week trial.
 
+## Comparing on a copy of your real data
+
+`realdata` compares both programs on a copy of the data folder. Run it yourself, on the
+computer with the data. Close Orchestra first, then in PowerShell, in this repository:
+
+```powershell
+go build -o "$env:TEMP\orchestra-go.exe" ./cmd/orchestra
+cargo build --release --locked -p orchestra
+go run ./tests/parity/realdata -go "$env:TEMP\orchestra-go.exe" -rust target\release\orchestra.exe
+```
+
+- **Your data is only read.** The tool copies the database, transcripts and attachments to a
+  private temporary folder and deletes that at the end. If it is ended by force, delete
+  `orchestra-realdata-*` in the temporary folder yourself. It needs free space for several
+  times the size of your data. It refuses data that holds links.
+- **Your projects aren't touched.** It doesn't ask for changes or reviews, which run git there,
+  and starts no agent. Nothing is sent over the internet.
+- **What it prints can be shared.** It names items by number, such as "event 45 of session 3",
+  with sizes and the known kinds of events, but no text, names or paths from the data.
+- **What it compares:** projects, sessions, events, races and relays, search with up to 20
+  words from the data, attachments, and everything each program saves: the database with its
+  tables and settings, transcripts and attachments. Then each program continues on the copy the
+  other one used, as after a switch, or after going back.
+- **What it leaves out:** agents and their sign-in, changes and reviews, saved keys (it doesn't
+  ask for the settings page, which looks whether there is a key), and worktrees.
+
+The last line says "No differences." or how many there are.
+
 ## Launch commands
 
 `launch_test.go` runs the real `serve` and `ui` commands of both programs with temporary
