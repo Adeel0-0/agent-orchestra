@@ -37,9 +37,12 @@ weren't sent stay with their session, in this window only.
 the session begins with it. A page is left with Escape, which never stops an agent. **Search**
 (Ctrl+K) finds sessions and runs of all projects, projects and actions; the search in the list
 looks inside the sessions. The two typefaces (Schibsted Grotesk and Martian Mono, SIL Open Font
-License 1.1) are in `web/src/fonts`. **Old look** in Settings goes back to the look before it,
-until Orchestra is started again: what the page keeps in the browser (look, theme,
-notifications) belongs to one port, and every start has another one.
+License 1.1) are in `web/src/fonts`. **Old look** in Settings goes back to the look before it.
+
+The theme and the look are remembered in two cookies of `127.0.0.1` (`web/src/kept.ts`), because
+every start has another port and the browser's storage belongs to one. Every other program that
+serves pages on this computer can read them, so nothing else may be kept there. Notifications
+have to be turned on again after each start: the browser gives its permission to one port.
 
 | Shortcut | Action |
 | --- | --- |

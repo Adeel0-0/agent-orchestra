@@ -100,35 +100,42 @@ const ways = {
       ? page.getByRole("radio", { name }).check()
       : page.getByLabel("Appearance").selectOption({ label: name }),
 };
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ context }) => {
   // As the setting keeps it: only the old look is stored.
   if (LOOK === "old")
-    await page.addInitScript(() =>
-      localStorage.setItem("orchestra-look", "old"),
-    );
+    await context.addCookies([
+      {
+        name: "orchestra-look",
+        value: "old",
+        domain: "127.0.0.1",
+        path: "/",
+        sameSite: "Strict",
+      },
+    ]);
 });
-test.beforeAll(async () => {
-  test.setTimeout(180000); // first `go run` compiles the fixture server
+type Ready = {
+  url: string;
+  review_url: string;
+  run_url: string;
+  ui_url: string;
+  image_url: string;
+  pr_url: string;
+  project: string;
+};
+/** Starts a server of its own, on a port of its own as every start of Orchestra. */
+async function startServer(): Promise<[ChildProcessWithoutNullStreams, Ready]> {
   // The fixture server: real app server and embedded UI, fake agent. ORCHESTRA_E2E_FIXTURE is
   // the full path of another one, such as Rust's (crates/orchestra/examples/ui_fixture.rs).
   const fixture = process.env.ORCHESTRA_E2E_FIXTURE;
   const [program, args] = fixture
     ? [fixture, []]
     : ["go", ["run", "./internal/app/uifixture"]];
-  child = spawn(program, args, {
+  const child = spawn(program, args, {
     cwd: resolve(".."),
     env: process.env,
     stdio: "pipe",
   });
-  const ready = await new Promise<{
-    url: string;
-    review_url: string;
-    run_url: string;
-    ui_url: string;
-    image_url: string;
-    pr_url: string;
-    project: string;
-  }>((yes, no) => {
+  const ready = await new Promise<Ready>((yes, no) => {
     let output = "";
     const timer = setTimeout(
       () => no(new Error("Fixture server timed out")),
@@ -152,6 +159,22 @@ test.beforeAll(async () => {
       no(new Error(`Fixture exited ${code}\n${fixtureErrors.join("")}`));
     });
   });
+  return [child, ready];
+}
+async function stopServer(child: ChildProcessWithoutNullStreams | undefined) {
+  if (child?.pid && child.exitCode === null && child.signalCode === null) {
+    const exit = new Promise<number | null>((resolve) =>
+      child.once("exit", resolve),
+    );
+    child.stdin.end("stop\n");
+    expect(await exit, fixtureErrors.join("\n")).toBe(0);
+    expect(fixtureErrors).toEqual([]);
+  }
+}
+test.beforeAll(async () => {
+  test.setTimeout(180000); // first `go run` compiles the fixture server
+  let ready: Ready;
+  [child, ready] = await startServer();
   ({
     url,
     review_url: reviewUrl,
@@ -177,16 +200,7 @@ async function closeRun(page: Page) {
   else await page.getByRole("button", { name: "Close run" }).click();
   await expect(openRun(page)).toHaveCount(0);
 }
-test.afterAll(async () => {
-  if (child?.pid && child.exitCode === null && child.signalCode === null) {
-    const exit = new Promise<number | null>((resolve) =>
-      child.once("exit", resolve),
-    );
-    child.stdin.end("stop\n");
-    expect(await exit, fixtureErrors.join("\n")).toBe(0);
-    expect(fixtureErrors).toEqual([]);
-  }
-});
+test.afterAll(() => stopServer(child));
 test("cold start, folder selection, approval, diff, model switch and themes", async ({
   page,
 }) => {
@@ -392,21 +406,42 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
     local: Object.keys(localStorage).sort(),
     session: Object.keys(sessionStorage),
   }));
-  expect(storage.local).toEqual(
+  expect(storage).toEqual({ local: [], session: [] });
+  // Nothing but the choices, and only for this computer's own pages.
+  const cookies = await page.context().cookies();
+  expect(cookies.map(({ name, value }) => `${name}=${value}`).sort()).toEqual(
     LOOK === "old"
-      ? ["orchestra-look", "orchestra-theme"]
-      : ["orchestra-theme"],
+      ? ["orchestra-look=old", "orchestra-theme=dark"]
+      : ["orchestra-theme=dark"],
   );
-  expect(storage.session).toEqual([]);
+  for (const cookie of cookies)
+    expect(cookie).toMatchObject({ domain: "127.0.0.1", sameSite: "Strict" });
   await page.reload();
   await expect(
     page.getByRole("heading", { name: "Reconnect to your workspace" }),
   ).toBeVisible();
   // The first screen has the chosen theme too: a dark window must not start with a white one.
-  await expect(page.locator("html")).toHaveAttribute(
-    "data-theme",
-    (await page.evaluate(() => localStorage.getItem("orchestra-theme")))!,
-  );
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  // The next start has another port, and still knows the theme and the look.
+  const [again, next] = await startServer();
+  const { origin } = new URL(next.url);
+  expect(origin).not.toBe(new URL(url).origin);
+  await page.goto(origin);
+  await expect(
+    page.getByRole("heading", { name: "Reconnect to your workspace" }),
+  ).toBeVisible();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await page.goto("about:blank");
+  await page.goto(next.url);
+  await expect(
+    page.getByRole("heading", { name: "Open a project to start" }),
+  ).toBeVisible();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  if (LOOK === "old") await expect(html).not.toHaveAttribute("data-look");
+  else await expect(html).toHaveAttribute("data-look", "new");
+  await page.goto("about:blank");
+  await stopServer(again);
   expect(browserErrors).toEqual([]);
   await page.close();
   await Promise.all(servers.map((server) => server.close()));
@@ -1145,7 +1180,13 @@ test("paste an image into the message and see it in the transcript", async ({
   const html = page.locator("html");
   const setting = page.getByRole("checkbox", { name: /^Old look/ });
   const stored = () =>
-    page.evaluate(() => localStorage.getItem("orchestra-look"));
+    page
+      .context()
+      .cookies()
+      .then(
+        (all) =>
+          all.find(({ name }) => name === "orchestra-look")?.value ?? null,
+      );
   async function choose(look: "old" | "new") {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await setting.setChecked(look === "old");
