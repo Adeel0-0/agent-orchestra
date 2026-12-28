@@ -1,10 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Plus, ShieldCheck, Trash2, Trophy } from "lucide-react";
+import type { Agent } from "./agents";
 import type { Api } from "./api";
-import type { Model, PlayerSpec, Run, RunMember } from "./types";
-
-type Agent = { id: string; name: string };
-type Slot = { player: string; model: string };
+import { slot as fresh, toSpec, type Slot } from "./newTask";
+import type { Model, Run, RunMember } from "./types";
 
 export const runStatus: Record<string, string> = {
   running: "Running",
@@ -27,16 +26,6 @@ export const runDot = (status: string) =>
     interrupted: "interrupted",
   })[status] ?? "idle";
 
-/** The server can also name a stand-in for an agent that hits its usage limit. It isn't
- * offered here: the server can't recognise such a limit yet (`classify_error`), so the
- * stand-in would never start. */
-function toSpec(slot: Slot): PlayerSpec {
-  return {
-    player: slot.player,
-    model: slot.model.trim() || null,
-  };
-}
-
 function SlotEditor({
   label,
   slot,
@@ -46,7 +35,7 @@ function SlotEditor({
 }: {
   label: string;
   slot: Slot;
-  agents: Agent[];
+  agents: readonly Agent[];
   onChange: (slot: Slot) => void;
   onRemove?: () => void;
 }) {
@@ -93,19 +82,21 @@ function SlotEditor({
 export function RunForm({
   agents,
   models,
+  written,
   busy,
   submit,
   cancel,
 }: {
-  agents: Agent[];
-  models: Model[];
+  agents: readonly Agent[];
+  models: readonly Model[];
+  /** A task that was written in the new look and not started. */
+  written: string;
   busy: boolean;
   submit: (body: Record<string, unknown>) => Promise<void>;
   cancel: () => void;
 }) {
-  const fresh = (player: string): Slot => ({ player, model: "" });
   const [kind, setKind] = useState<"race" | "relay">("race"),
-    [prompt, setPrompt] = useState(""),
+    [prompt, setPrompt] = useState(written),
     [entrants, setEntrants] = useState<Slot[]>([
       fresh("codex"),
       fresh("claude"),
