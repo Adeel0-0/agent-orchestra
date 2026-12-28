@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -98,16 +99,18 @@ func build(t *testing.T, file string, change func(string) string) string {
 	return program
 }
 
-// picture describes every file below the folders: name, size, time and content.
-func picture(t *testing.T, folders ...string) string {
+// picture describes every file below the folders: size, time and content, by name.
+func picture(t *testing.T, folders ...string) map[string]string {
 	t.Helper()
-	var all strings.Builder
+	all := map[string]string{}
 	for _, folder := range folders {
 		err := filepath.WalkDir(folder, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-			info, err := d.Info()
+			// Not d.Info(): on Windows a folder's list shows a file's new time only after
+			// somebody opened the file.
+			info, err := os.Lstat(path)
 			if err != nil {
 				return err
 			}
@@ -117,14 +120,14 @@ func picture(t *testing.T, folders ...string) string {
 					return err
 				}
 			}
-			fmt.Fprintf(&all, "%s %v %v %x\n", path, info.Mode(), info.ModTime(), text)
+			all[path] = fmt.Sprintf("%v, %d bytes, %v, sum %x", info.Mode(), info.Size(), info.ModTime(), sha256.Sum256(text))
 			return nil
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	return all.String()
+	return all
 }
 
 func TestNoDifferencesAndTheDataIsLeftAlone(t *testing.T) {
@@ -150,8 +153,16 @@ func TestNoDifferencesAndTheDataIsLeftAlone(t *testing.T) {
 	if !strings.Contains(out.String(), "1 projects, 2 sessions, 6 events, 0 races and relays, 2 attachments") {
 		t.Errorf("not everything was found:\n%s", out.String())
 	}
-	if picture(t, data, project) != before {
-		t.Error("the data or the project was changed")
+	after := picture(t, data, project)
+	for path, was := range before {
+		if after[path] != was {
+			t.Errorf("changed: %s\n  before %s\n  after  %s", path, was, after[path])
+		}
+	}
+	for path := range after {
+		if _, ok := before[path]; !ok {
+			t.Errorf("new: %s", path)
+		}
 	}
 	if left, _ := filepath.Glob(filepath.Join(temp, "orchestra-realdata-*")); len(left) > 0 {
 		t.Errorf("left behind: %v", left)

@@ -87,7 +87,14 @@ fn serves_requests_over_http_and_stops() {
         "{reply}"
     );
     running.stop().unwrap();
-    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    // On Linux and macOS a program that another test is just starting still holds a copy of the
+    // port for a moment, until it runs. Seen 9 times in 1262 stops with 4 threads starting
+    // programs, and never in 3994 without.
+    let until = StdInstant::now() + Duration::from_secs(5);
+    while TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        assert!(StdInstant::now() < until, "the port is still open");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Go's `ReadHeaderTimeout`: a client that never finishes its request head is cut off
