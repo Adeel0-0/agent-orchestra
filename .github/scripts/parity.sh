@@ -45,6 +45,9 @@ for name in $(printf '%s\n' "${!candidates[@]}" | sort); do
   echo "$name=$path"
 done
 
+# The tool for the owner's own data, with made-up data and both programs.
+go test -count=1 -timeout 10m ./tests/parity/realdata
+
 go test -list . ./tests/parity > "$out/tests.txt"
 set +e
 go test -count=1 -timeout 60m -v ./tests/parity > "$out/parity.log" 2>&1

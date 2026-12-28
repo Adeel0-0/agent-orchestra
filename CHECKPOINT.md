@@ -1679,3 +1679,12 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Found and fixed:** Rust looked only every 5 or 10 ms whether a git command had finished, so `status` in a Git project took 43.5 ms (Go 10.1). It now looks often at first and then less and less (`runner::Pauses`, also in `app/gitread.rs` and `app/gitrun.rs`): 8.2 ms.
 - **Left as it is:** `tools/shell.rs`, `runner/stream.rs` and `proctree` still check every 10 ms; they wait for agents and longer commands.
 - **Next:** the same measurements on Windows; the owner's comparison on copies of real data; the rest of the trial (Ctrl+C, closing the terminal, denying an edit); the switch.
+
+## 2026-12-28 Claude: a tool to compare both programs on the owner's own data
+
+- **Status / writer:** done and reviewed (`security-reviewer`: nothing high; 5 medium and most low points fixed, see below); the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` with #91 merged.
+- **New:** `tests/parity/realdata` (step before the switch). It copies the data folder twice while holding the server's lock, compares what Go and Rust answer and save, then swaps the copies. It never changes the data or the projects, starts no agent and prints no text, name or path from the data. How to run it: `tests/parity/README.md`.
+- **Fixed after the review:** errors no longer show paths or values; links in the data are refused instead of left out; rows are compared with their types; Ctrl+C ends it at any time; answers wait in files instead of memory; on Windows a Job Object ends the server with the tool; the servers get a small environment; the settings page isn't asked for, as it looks for the real key.
+- **Known limits:** on Linux and macOS a tool ended by `kill -9` leaves its server and copy behind. A search that runs out of time is counted, not compared.
+- **Checks:** its tests with Go and with Rust (`parity.sh` now runs them with both programs), three Go programs broken on purpose, and 50,000 made-up events.
+- **Next:** the owner runs it on their PC; the speed on Windows; the rest of the trial; the switch.
