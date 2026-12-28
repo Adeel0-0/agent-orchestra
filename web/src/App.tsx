@@ -1,13 +1,10 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
   type FormEvent,
-  type ReactNode,
 } from "react";
 import {
   AudioLines,
@@ -28,9 +25,11 @@ import type {
   DiffResult,
   ReviewState,
   Run,
+  RunMember,
 } from "./types";
 import { useSessionEvents, useTheme } from "./hooks";
 import { activity, latestVerify, splitDiff } from "./timeline";
+import { Dialog, Speaker, Spoken } from "./Dialog";
 import { WorkspaceHeader } from "./Header";
 import { chooseLook, useNewLook } from "./look";
 import { MessageBox } from "./MessageBox";
@@ -38,10 +37,13 @@ import { Rail } from "./Rail";
 import { SessionList } from "./SessionList";
 import { Transcript } from "./Transcript";
 import { useRail } from "./useRail";
+import { useRuns } from "./useRuns";
 import { DiffPane } from "./DiffPane";
 import { ReviewBar } from "./ReviewBar";
+import { RunPage } from "./RunPage";
 import { RunForm, RunView } from "./Runs";
-import { nextNeed, stableOrder, type Need } from "./attention";
+import { runName } from "./runWords";
+import { nextNeed, sessionKey, stableOrder, type Need } from "./attention";
 import { Foot, needWords, RequestPeek } from "./Needs";
 import { useAttention } from "./useAttention";
 import { COMMANDS, parseCommand, type Command } from "./commands";
@@ -80,71 +82,11 @@ const agentName = (id: string) =>
   AGENTS.find((agent) => agent.id === id)?.name ?? id;
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
-/** What a screen reader should say. A dialog hides everything outside it, so an open one
- * repeats it. */
-const Spoken = createContext("");
-const Speaker = () => (
-  <p className="unseen" aria-live="polite">
-    {useContext(Spoken)}
-  </p>
-);
-
 /** A second press of the answer key within this time belongs to the answer before. */
 const SECOND_PRESS_MS = 700,
   NOTE_MS = 9000;
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
-
-function Dialog({
-  title,
-  children,
-  close,
-  label,
-  error,
-  wide,
-}: {
-  title: string;
-  children: ReactNode;
-  close: () => void;
-  label?: string;
-  error?: string;
-  wide?: boolean;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
-  return (
-    <dialog
-      ref={dialog}
-      className={wide ? "dialog wide" : "dialog"}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-    >
-      <div className="dialog-heading">
-        <h2>{title}</h2>
-        <button
-          className="icon-button"
-          aria-label={label ?? `Close ${title.toLowerCase()}`}
-          onClick={close}
-        >
-          <X size={18} />
-        </button>
-      </div>
-      {error && (
-        <p className="global-error" role="alert">
-          {error}
-        </p>
-      )}
-      {children}
-      <Speaker />
-    </dialog>
-  );
-}
 
 const dropImages = (images: PendingImage[]) =>
   images.forEach((image) => URL.revokeObjectURL(image.url));
@@ -158,6 +100,8 @@ type Place = {
   file: string;
   diffTop: number;
   focus: Element | null;
+  /** The page of a run that lay over it. */
+  run: string | null;
 };
 
 export function App({ api }: { api: Api }) {
@@ -204,6 +148,10 @@ export function App({ api }: { api: Api }) {
     submittedSeq = useRef(0);
   const { theme, setTheme } = useTheme(),
     isNew = useNewLook();
+  // A run is a page in the new look, in the place of the conversation; else a dialog.
+  const [runView, setRunView] = useState<string | null>(null),
+    onPage = isNew && runView !== null,
+    afterPage = useRef<Element | null>(null);
   // Each selection has its own request generation, including A -> B -> A.
   // A slow response from an earlier selection must never replace this view.
   const projectScope = useRef({ key: projectId, request: 0 });
@@ -220,7 +168,7 @@ export function App({ api }: { api: Api }) {
   const allModels = modelsOf("openrouter");
   // Before a project is open there is nothing to compare.
   const diffOpen = showDiff && Boolean(project);
-  const rail = useRail(isNew, diffOpen);
+  const rail = useRail(isNew, diffOpen && !onPage);
   const files = useMemo(() => splitDiff(diff?.diff ?? ""), [diff?.diff]);
 
   useEffect(() => {
@@ -310,8 +258,7 @@ export function App({ api }: { api: Api }) {
     }
     setStarting(false);
   }, [sessionId]);
-  const [runs, setRuns] = useState<Run[]>([]),
-    [runView, setRunView] = useState<string | null>(null);
+  const [runs, refreshRuns] = useRuns(api, projectId);
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
   async function addImages(files: File[]) {
     setError("");
@@ -390,7 +337,13 @@ export function App({ api }: { api: Api }) {
     setHint("");
     setRecalled(null);
   }, [sessionId]);
+  /** Opens a race or relay. After it, the focus is where it was, or in the message box. */
+  function openRun(id: string) {
+    afterPage.current = composer.current;
+    setRunView(id);
+  }
   function pickSession(id: string) {
+    setRunView(null);
     setHome(null);
     setRestore(null);
     setPeek(null);
@@ -401,6 +354,7 @@ export function App({ api }: { api: Api }) {
   }
   function openProject(id: string) {
     if (id === projectId) return;
+    setRunView(null);
     setHome(null);
     setRestore(null);
     setPeek(null);
@@ -409,6 +363,7 @@ export function App({ api }: { api: Api }) {
   }
   /** Opens a session of any project, and leaves the keyboard in the message box. */
   function goTo(project: string, id: string) {
+    afterPage.current = composer.current;
     if (project === projectId) pickSession(id);
     else {
       wanted.current = id;
@@ -472,23 +427,6 @@ export function App({ api }: { api: Api }) {
     }
     setNotify(on);
   }
-  const refreshRuns = useCallback(async () => {
-    if (!projectId) {
-      setRuns([]);
-      return;
-    }
-    try {
-      const list = await api.request<Run[]>(`/api/projects/${projectId}/runs`);
-      if (projectScope.current.key === projectId)
-        setRuns((shown) => (same(shown, list) ? shown : list));
-    } catch {
-      // The run list is secondary; sessions still work without it.
-    }
-  }, [api, projectId]);
-  useEffect(() => {
-    setRuns([]);
-    void refreshRuns();
-  }, [refreshRuns]);
   async function startRun(body: Record<string, unknown>) {
     if (!projectId) return;
     setModalBusy(true);
@@ -500,7 +438,7 @@ export function App({ api }: { api: Api }) {
         body,
       );
       setDialog(null);
-      setRunView(run.id);
+      openRun(run.id);
       await refreshRuns();
       await refreshSessions();
     } catch (e) {
@@ -739,6 +677,7 @@ export function App({ api }: { api: Api }) {
     ++projectScope.current.request;
     setSessions((list) => [created, ...list]);
     setSessionId(created.id);
+    setRunView(null);
     setAgent(created.player);
     setModel(created.model ?? "");
     return created;
@@ -961,11 +900,13 @@ export function App({ api }: { api: Api }) {
     projects,
     current,
     refreshCurrent: () => Promise.all([refreshSessions(true), refreshRuns()]),
-    open: { session: sessionId, run: runView },
+    // Behind the page of a run nobody sees the session.
+    open: { session: onPage ? null : sessionId, run: runView },
     onNew: (need) => {
-      if (need.sessionId === sessionId) return; // the open session tells its own
+      // The open session tells its own.
+      if (need.sessionId === sessionId && !onPage) return;
       setSpoken(
-        `${needWords(need)}.${need.kind === "approval" && !dialog && !runView ? " Press F8 to open the request." : ""}`,
+        `${needWords(need)}.${need.kind === "approval" && !dialog && (!runView || onPage) ? " Press F8 to open the request." : ""}`,
       );
       if (
         notify &&
@@ -980,13 +921,15 @@ export function App({ api }: { api: Api }) {
   }).filter(
     (need) => need.kind !== "approval" || answered.get(need.key) !== need.since,
   );
+  const openedRun = runs.find((run) => run.id === runView),
+    openedTitle = openedRun ? runName(openedRun).title : "Run";
   function visit(need: Need) {
     lastNeed.current = need.key;
     rail.close();
     if (need.runId) {
       closePeek();
-      setRunView(need.runId);
-    } else if (need.sessionId === sessionId) {
+      openRun(need.runId);
+    } else if (need.sessionId === sessionId && !onPage) {
       closePeek();
       document
         .querySelector<HTMLElement>(
@@ -997,28 +940,44 @@ export function App({ api }: { api: Api }) {
       if (!peek) cameFrom.current = document.activeElement;
       setPeek(need);
     } else {
-      const lines = document.querySelector<HTMLElement>(".diff-view");
+      const lines = document.querySelector<HTMLElement>(".changes .diff-view");
       const place: Place | null =
         home ??
         (projectId && session
           ? {
               projectId,
               sessionId: session.id,
-              title: session.title,
+              title: onPage ? openedTitle : session.title,
               top: document.querySelector(".transcript")?.scrollTop ?? 0,
               file: lines?.dataset.file ?? "",
               diffTop: lines?.scrollTop ?? 0,
               focus: document.activeElement,
+              run: onPage ? runView : null,
             }
           : null);
       goTo(need.projectId, need.sessionId!);
       setHome(place);
     }
   }
+  /** The request of an entrant, also when the list doesn't have it yet. */
+  const requestOf = (run: Run, { session_id: sid, player }: RunMember) =>
+    visit(
+      attention.find((need) => need.key === sessionKey(sid)) ?? {
+        key: sessionKey(sid),
+        kind: "approval",
+        projectId: run.project_id,
+        sessionId: sid,
+        player,
+        title:
+          sessions.find((item) => item.id === sid)?.title ?? runName(run).title,
+        since: 0,
+      },
+    );
   function goBack() {
     if (!home) return;
     goTo(home.projectId, home.sessionId);
     setRestore(home);
+    if (home.run) openRun(home.run);
     if (home.focus instanceof HTMLElement && home.focus.isConnected)
       home.focus.focus({ preventScroll: true });
   }
@@ -1030,6 +989,8 @@ export function App({ api }: { api: Api }) {
     setPeek(null);
     if (cameFrom.current instanceof HTMLElement && cameFrom.current.isConnected)
       cameFrom.current.focus({ preventScroll: true });
+    // The button that opened it is gone when its request is answered.
+    else document.querySelector<HTMLElement>(".run-page")?.focus();
   }
   /** Every request waits for its own F8: after an answer the user is back where they were. */
   function afterAnswer(
@@ -1070,7 +1031,7 @@ export function App({ api }: { api: Api }) {
       }
       answerKey.current = null;
       // Escape and Enter belong to the input method while it composes text.
-      if (dialog || runView || event.isComposing) return;
+      if (dialog || (runView && !onPage) || event.isComposing) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") {
         event.preventDefault();
         newSession();
@@ -1086,7 +1047,8 @@ export function App({ api }: { api: Api }) {
       if (
         (event.ctrlKey || event.metaKey) &&
         event.shiftKey &&
-        event.key.toLowerCase() === "p"
+        event.key.toLowerCase() === "p" &&
+        !onPage
       ) {
         event.preventDefault();
         agentSelect.current?.focus();
@@ -1101,9 +1063,10 @@ export function App({ api }: { api: Api }) {
         if (next) visit(next);
         return;
       }
-      if (event.altKey && event.key === "ArrowLeft" && home) {
+      if (event.altKey && event.key === "ArrowLeft" && (onPage || home)) {
         event.preventDefault();
-        goBack();
+        if (onPage) setRunView(null);
+        else goBack();
         return;
       }
       if (event.key === "Escape" && rail.over) {
@@ -1114,6 +1077,11 @@ export function App({ api }: { api: Api }) {
       if (event.key === "Escape" && peek) {
         event.preventDefault();
         closePeek();
+        return;
+      }
+      if (event.key === "Escape" && onPage) {
+        event.preventDefault();
+        setRunView(null);
         return;
       }
       if (event.key === "Escape" && busy) {
@@ -1133,15 +1101,17 @@ export function App({ api }: { api: Api }) {
     ? [["Esc", "Close"]]
     : peek
       ? [["Esc", "Later"]]
-      : busy
-        ? [
-            ["Enter", "Queue"],
-            ["Esc", "Stop"],
-          ]
-        : [
-            ["Enter", "Send"],
-            ["/help", "Commands"],
-          ];
+      : onPage
+        ? [["Esc", "Back"]]
+        : busy
+          ? [
+              ["Enter", "Queue"],
+              ["Esc", "Stop"],
+            ]
+          : [
+              ["Enter", "Send"],
+              ["/help", "Commands"],
+            ];
   // The events end with the last turn; what came of the session after it, the list knows.
   const shownStatus =
     isNew &&
@@ -1172,6 +1142,7 @@ export function App({ api }: { api: Api }) {
         data-nav={rail.shown}
         data-over={rail.over || undefined}
         data-diff={diffOpen}
+        data-page={onPage ? "run" : undefined}
       >
         <Rail
           projects={projects}
@@ -1199,7 +1170,7 @@ export function App({ api }: { api: Api }) {
         >
           <SessionList
             sessions={listed}
-            sessionId={sessionId}
+            sessionId={onPage ? null : sessionId}
             status={shownStatus}
             runs={runs}
             runView={runView}
@@ -1220,7 +1191,7 @@ export function App({ api }: { api: Api }) {
             }}
             openRun={(id) => {
               leaveDrawer();
-              setRunView(id);
+              openRun(id);
             }}
             newSession={fromRail(newSession)}
             newRun={fromRail(newRun)}
@@ -1474,6 +1445,29 @@ export function App({ api }: { api: Api }) {
           )}
           {project && !loading && !startError && (
             <>
+              {onPage && (
+                <RunPage
+                  key={runView}
+                  runId={runView}
+                  title={openedTitle}
+                  covered={rail.over || peek !== null}
+                  returnTo={afterPage}
+                  changed={() => {
+                    void refreshRuns();
+                    void refreshSessions();
+                  }}
+                  context={{
+                    api,
+                    agentName,
+                    openSession: (run, member, review) => {
+                      if (review) setShowDiff(true);
+                      goTo(run.project_id, member.session_id);
+                      void refreshSessions();
+                    },
+                    answer: requestOf,
+                  }}
+                />
+              )}
               {peek && (
                 <RequestPeek
                   key={peek.key}
@@ -1495,8 +1489,8 @@ export function App({ api }: { api: Api }) {
                 needs={attention.filter((need) => need.key !== peek?.key)}
                 note={note}
                 open={visit}
-                home={home?.title ?? null}
-                back={goBack}
+                home={(onPage ? session : home)?.title ?? null}
+                back={onPage ? () => setRunView(null) : goBack}
                 keys={keys}
               />
             </>
@@ -1716,7 +1710,7 @@ export function App({ api }: { api: Api }) {
             />
           </Dialog>
         )}
-        {runView && (
+        {runView && !onPage && (
           <Dialog
             title={
               runs.find((r) => r.id === runView)?.kind === "relay"

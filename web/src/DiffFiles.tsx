@@ -79,7 +79,7 @@ function Line({ row, path }: { row: DiffRow; path: string }) {
 }
 
 /** All lines of a file. They are drawn again only when they changed. */
-const Lines = memo(function Lines({ file }: { file: FileDiff }) {
+export const DiffLines = memo(function DiffLines({ file }: { file: FileDiff }) {
   const rows = useMemo(() => diffRows(file.lines), [file.lines]);
   return (
     <pre
@@ -188,7 +188,7 @@ export function DiffFiles({
                 <span className="remove-count">−{file.removed}</span>
               </span>
             </header>
-            {open && <Lines file={file} />}
+            {open && <DiffLines file={file} />}
           </section>
         );
       })}

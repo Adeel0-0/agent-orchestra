@@ -1,0 +1,784 @@
+/* The page of a race or a relay in the new look, with the tokens of look.css. It stands in the
+   place of the conversation, which stays as it was behind it. */
+:root[data-look="new"] {
+  /* An answer in a column: between the text of the page and that of the conversation. */
+  --lane-text: 14px;
+  --lane-gap: 20px;
+  /* The least a column of code needs before the page scrolls instead. */
+  --lane-code: 240px;
+
+  .workspace[data-page]
+    .conversation
+    > :is(
+      .loading-screen,
+      .no-session,
+      .transcript-wrap,
+      .recovery-banner,
+      .composer-area
+    ),
+  .workspace[data-page] .workspace-header > :not(.rail-toggle),
+  .workspace[data-page] .changes {
+    visibility: hidden;
+  }
+  /* What went wrong, for example with an answer, is said over the page. */
+  .workspace[data-page] .conversation > .global-error {
+    position: absolute;
+    z-index: 26;
+    top: var(--bar);
+    left: var(--gut);
+    right: var(--end);
+    margin: 0;
+    background: var(--page);
+  }
+  .workspace[data-page] .peek {
+    right: 0;
+    padding-right: var(--end);
+  }
+
+  /* On the ground of the chosen row the quiet colour is too weak in light. */
+  .session-item.selected .row-state:not(.strong, .fault) {
+    color: var(--ink2);
+  }
+
+  .run-page {
+    position: absolute;
+    z-index: 3;
+    inset: 0 0 var(--footer);
+    display: flex;
+    flex-direction: column;
+    background: var(--page);
+    outline: none;
+  }
+  .run-head {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--s7);
+    height: var(--bar);
+    padding: 0 var(--end) 0 var(--gut);
+  }
+  .workspace[data-nav="false"] .run-head,
+  .workspace[data-over="true"] .run-head {
+    padding-left: calc(var(--s5) + 28px + var(--s6));
+  }
+  .run-head::after {
+    content: "";
+    position: absolute;
+    left: var(--gut);
+    right: var(--end);
+    bottom: 0;
+    border-top: var(--thin) solid var(--hard);
+  }
+  .run-head h1 {
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: 700 var(--title) / 28px var(--sans);
+    letter-spacing: -0.011em;
+  }
+  .run-state {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 7px;
+    padding-top: 3px;
+    color: var(--ink2);
+    white-space: nowrap;
+  }
+  .run-state[data-sign="fault"] {
+    color: var(--fail);
+  }
+  .run-head .button {
+    margin-left: auto;
+  }
+  .run-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    padding: calc(var(--s8) + var(--s1)) var(--end) 0 var(--gut);
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--edge) transparent;
+    container: run / inline-size;
+  }
+  .run-body > * {
+    flex: none;
+  }
+  .run-task {
+    max-width: 88ch;
+    /* A long task scrolls by itself, so that the work stays in view. */
+    max-height: 96px;
+    overflow: auto;
+    font-size: var(--read-wide);
+    font-weight: var(--bold);
+    line-height: 24px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+  }
+  .run-why,
+  .run-remarks {
+    max-width: 104ch;
+    margin: var(--s3) 0 0;
+    color: var(--ink2);
+    line-height: 22px;
+    text-wrap: pretty;
+  }
+  .run-why b {
+    margin-right: var(--s3);
+    color: var(--ink);
+  }
+  .run-quiet {
+    margin: 0;
+    color: var(--ink3);
+    line-height: 24px;
+  }
+  .run-why .run-quiet {
+    line-height: inherit;
+  }
+  .run-remarks {
+    padding: 0;
+    list-style: none;
+    overflow-wrap: anywhere;
+  }
+  .run-fault {
+    max-width: 104ch;
+    margin: var(--s3) 0 0;
+    color: var(--fail);
+    line-height: 22px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  /* The server starts them like the middle of a sentence. */
+  .run-fault::first-letter,
+  .run-remarks li::first-letter {
+    text-transform: uppercase;
+  }
+  .run-missing strong {
+    font-size: var(--read);
+  }
+  .run-missing p {
+    margin: var(--s2) 0 var(--s6);
+    color: var(--ink2);
+    overflow-wrap: anywhere;
+  }
+
+  /* ---------- what an entrant, or the result of a relay, is worth ---------- */
+  .run-check {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s2);
+    color: var(--ink2);
+    white-space: nowrap;
+  }
+  .run-check.passed {
+    color: var(--ink);
+  }
+  .run-check.failed {
+    color: var(--fail);
+  }
+  .run-check b {
+    font-weight: var(--half);
+  }
+  .run-check .link-button {
+    margin-left: var(--s4);
+    color: var(--ink2);
+  }
+  .run-page .verify-output {
+    margin: var(--s2) 0 var(--s4);
+    max-height: 200px;
+  }
+  .run-words {
+    overflow-wrap: anywhere;
+  }
+  .run-words :is(h1, h2, h3, h4) {
+    margin: var(--s4) 0 var(--s1);
+    font-size: inherit;
+    line-height: inherit;
+  }
+  .run-words :not(pre) > code {
+    font-size: var(--small);
+  }
+  .run-page .turn-line .line-usage {
+    display: none;
+  }
+
+  /* ---------- race: a line for each entrant, and the chosen one below ---------- */
+  .race {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+    margin-top: var(--s8);
+  }
+  .slips {
+    margin: 0;
+    padding: 0;
+    border-bottom: var(--thin) solid var(--rule);
+    list-style: none;
+  }
+  .slip {
+    display: flex;
+    align-items: center;
+    gap: var(--s4);
+    min-height: 44px;
+    border-top: var(--thin) solid var(--rule);
+  }
+  .slip[data-shown="true"] {
+    margin: 0 calc(-1 * var(--s4));
+    padding: 0 var(--s4);
+    background: var(--chosen);
+  }
+  .slip-open {
+    display: grid;
+    flex: 1;
+    grid-template-columns:
+      var(--icon) minmax(88px, 128px) minmax(96px, 140px)
+      minmax(0, 1fr);
+    align-items: center;
+    gap: var(--s4);
+    min-width: 0;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink2);
+    font-size: var(--text);
+    text-align: left;
+  }
+  .slip-sign,
+  .slip-state {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .slip-state.failed,
+  .slip-sign svg {
+    color: var(--fail);
+  }
+  .slip-state b {
+    color: var(--ink);
+  }
+  .slip-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .slip[data-shown="true"] .slip-name {
+    color: var(--ink);
+    font-weight: var(--bold);
+  }
+  .slip-open:hover .slip-name {
+    color: var(--ink);
+  }
+  .slip-open:focus-visible {
+    outline-offset: calc(-1 * var(--thick));
+  }
+  .slip > .button {
+    height: 28px;
+  }
+  .run-fate {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--s2);
+    color: var(--ink3);
+  }
+  .slip[data-shown="true"] .run-fate {
+    color: var(--ink2);
+  }
+  .slip[data-shown="true"] .run-fate.kept,
+  .run-fate.kept {
+    color: var(--ink);
+    font-weight: var(--half);
+  }
+
+  .lanes {
+    flex: 1;
+  }
+  .lane {
+    min-width: 0;
+    padding: var(--s6) 0 var(--s9);
+  }
+  .lane[data-shown="false"],
+  .lane-head,
+  .lane-facts > li:first-child .run-check:not(:has(.link-button)) {
+    display: none;
+  }
+  .lane-head {
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s4);
+    min-height: 46px;
+    padding-top: var(--s6);
+  }
+  .lane-head h2,
+  .relay-who h2 {
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: 700 var(--head) / 26px var(--sans);
+    letter-spacing: -0.008em;
+  }
+  .lane-facts {
+    margin: 0;
+    padding: 0;
+    color: var(--ink2);
+    line-height: 22px;
+    list-style: none;
+  }
+  .lane-facts > li {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 var(--s6);
+  }
+  .lane-facts > li:first-child {
+    justify-content: flex-start;
+  }
+  .lane-facts .verify-output {
+    width: 100%;
+  }
+  .lane-words {
+    max-width: 74ch;
+    padding: var(--s5) 0 var(--s6);
+    font-size: var(--lane-text);
+    line-height: 21px;
+  }
+  .lane-words:empty {
+    padding: var(--s3) 0 0;
+  }
+  .lane-words p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .lane-words .run-words p {
+    margin-bottom: var(--s4);
+  }
+  .lane-words .run-words > :last-child {
+    margin-bottom: 0;
+  }
+  .lane-line > p {
+    margin: 0;
+  }
+  .lane-files {
+    margin: 0;
+    padding: var(--s4) 0 var(--s5);
+    list-style: none;
+  }
+  .lane-files:empty {
+    padding: var(--s4) 0 0;
+  }
+  .lane-files button,
+  .lane-new {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s4);
+    width: 100%;
+    height: var(--row);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink2);
+    font-size: var(--text);
+    text-align: left;
+  }
+  .lane-new > span:last-child {
+    flex: none;
+    color: var(--ink3);
+  }
+  .lane-path {
+    display: flex;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  /* The folder gives way before the name does. */
+  .lane-path > .file-folder {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ink3);
+    text-overflow: ellipsis;
+  }
+  .lane-path > :last-child {
+    flex: 0 0 auto;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .lane-files button[aria-pressed="true"] .lane-path > :last-child {
+    color: var(--ink);
+    font-weight: var(--bold);
+  }
+  .lane-files button:hover .lane-path > :last-child {
+    color: var(--ink);
+    text-decoration: underline;
+    text-decoration-color: var(--edge);
+    text-underline-offset: 3px;
+  }
+  .lane-files button:focus-visible {
+    outline-offset: 0;
+  }
+  .lane-diff {
+    flex: none;
+    margin: 0;
+    overflow: visible;
+    border-top: var(--thin) solid var(--rule);
+  }
+  .lane-diff.diff-view:focus-visible {
+    outline: var(--thick) solid var(--ink);
+    outline-offset: calc(-1 * var(--thick));
+  }
+  .lane-diff.all pre {
+    padding: 0 0 var(--s9);
+  }
+  .lane-diff .diff-line {
+    grid-template-columns: minmax(28px, max-content) 18px minmax(0, 1fr);
+  }
+  .lane-diff .diff-hole {
+    padding-left: 46px;
+  }
+  .lane-none {
+    margin: 0;
+    padding: var(--s5) 0 0;
+    color: var(--ink3);
+    line-height: 20px;
+  }
+
+  /* Room for columns: every entrant always in the same place, their parts level. */
+  .race[data-count="1"] {
+    --lanes: 1;
+  }
+  .race[data-count="2"] {
+    --lanes: 2;
+  }
+  .race[data-count="3"] {
+    --lanes: 3;
+  }
+  .race[data-count="4"] {
+    --lanes: 4;
+  }
+  @container run (width >= 700px) {
+    .race:is([data-count="1"], [data-count="2"]) {
+      --columns: 1;
+    }
+  }
+  @container run (width >= 1000px) {
+    .race[data-count="3"] {
+      --columns: 1;
+    }
+  }
+  @container run (width >= 1300px) {
+    .race[data-count="4"] {
+      --columns: 1;
+    }
+  }
+  @container style(--columns: 1) {
+    .slips {
+      display: none;
+    }
+    .lanes {
+      display: grid;
+      grid-template: repeat(5, auto) minmax(var(--lane-code), 1fr) / repeat(
+          var(--lanes),
+          minmax(0, 1fr)
+        );
+      border-top: var(--thin) solid var(--rule);
+    }
+    .lane,
+    .lane[data-shown="false"] {
+      display: grid;
+      grid-row: 1 / 7;
+      grid-template-rows: subgrid;
+      padding: 0 var(--lane-gap);
+      border-left: var(--thin) solid var(--rule);
+    }
+    .lane:first-child {
+      padding-left: 0;
+      border: 0;
+    }
+    .lane:last-child {
+      padding-right: 0;
+    }
+    .lane-head {
+      display: flex;
+    }
+    .lane-facts > li:first-child .run-check:not(:has(.link-button)) {
+      display: inline-flex;
+    }
+    .lane-words {
+      max-height: 180px;
+      overflow: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--edge) transparent;
+    }
+    .lane-files {
+      max-height: 168px;
+      overflow: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--edge) transparent;
+    }
+    /* Its lines scroll by themselves. Their number doesn't make the row higher. */
+    .lane-diff {
+      margin: 0 calc(-1 * var(--lane-gap));
+      overflow: auto;
+      contain: size;
+    }
+    .lane:first-child .lane-diff {
+      margin-left: 0;
+    }
+    .lane:last-child .lane-diff {
+      margin-right: 0;
+    }
+    .lane-diff.lane-none {
+      padding-left: var(--lane-gap);
+    }
+    .lane:first-child .lane-diff.lane-none {
+      padding-left: 0;
+    }
+  }
+
+  /* ---------- relay: the pen changes column, and every part that is over is closed ---------- */
+  .relay-next {
+    margin-top: var(--s7);
+  }
+  .relay {
+    margin-top: var(--s10);
+  }
+  .relay > ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .relay-row {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1.25fr);
+    column-gap: var(--button);
+    padding: var(--s6) 0 var(--s8);
+    border-top: var(--thin) solid var(--rule);
+  }
+  .relay-head {
+    padding: 0 0 var(--s5);
+    border: 0;
+  }
+  .relay-row.now {
+    border-top-color: var(--hard);
+  }
+  .relay-who {
+    display: flex;
+    align-items: baseline;
+    gap: var(--s4);
+    min-width: 0;
+    color: var(--ink2);
+    white-space: nowrap;
+  }
+  .relay-who > h2 {
+    flex: none;
+    color: var(--ink);
+  }
+  .relay-who > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .relay-who > .link-button {
+    margin-left: auto;
+  }
+  .relay-round {
+    position: relative;
+    color: var(--ink3);
+    line-height: 24px;
+  }
+  .relay-row.now > .relay-round {
+    color: var(--ink);
+    font-weight: var(--bold);
+  }
+  .relay-cell {
+    min-width: 0;
+  }
+  .relay-cell > .button {
+    margin-top: var(--s4);
+  }
+  .relay-cell .run-words {
+    margin-top: var(--s3);
+    color: var(--ink2);
+    font-size: var(--text);
+    line-height: 22px;
+  }
+  .relay-cell .run-words p {
+    margin-bottom: var(--s3);
+  }
+  .relay .line-words b {
+    color: var(--ink);
+  }
+  .relay-check {
+    padding: var(--s6) 0;
+    border-top: var(--thin) solid var(--rule);
+  }
+  .run-body > :last-child {
+    margin-bottom: var(--s10);
+  }
+  .run-body > .race:last-child {
+    margin-bottom: 0;
+  }
+
+  /* ---------- a question the user opened: at the foot, where requests are ---------- */
+  .run-ask {
+    position: absolute;
+    z-index: 4;
+    inset: auto 0 0;
+    max-height: 100%;
+    padding: var(--s8) var(--end) var(--s9) var(--gut);
+    overflow: auto;
+    background: var(--page);
+    box-shadow: var(--lift);
+    outline: none;
+    animation: rise 0.16s var(--out);
+  }
+  .run-ask::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: var(--gut);
+    right: var(--end);
+    height: var(--thick);
+    background: var(--edge);
+  }
+  .run-ask:focus-within::before {
+    background: var(--ink);
+  }
+  .run-ask > strong {
+    display: inline-block;
+    font-size: var(--read);
+    line-height: 24px;
+  }
+  .run-ask p {
+    max-width: 82ch;
+    margin: var(--s3) 0 0;
+    color: var(--ink2);
+    line-height: 20px;
+  }
+  .run-ask .run-warning {
+    color: var(--ink);
+    font-weight: var(--half);
+  }
+  .run-ask .run-fault {
+    color: var(--fail);
+  }
+  .run-ask-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s4);
+    margin-top: var(--s7);
+  }
+  .run-ask-buttons .button {
+    gap: var(--s5);
+  }
+  /* The foot says Esc for the page; the question has its own. */
+  .workspace:has(.run-ask) .foot-keys {
+    visibility: hidden;
+  }
+
+  /* The one mark, on this page: a request on top, else the open question, else the foot. What
+     waits behind the page can't be seen, so it doesn't count. */
+  .workspace:not(:has(.peek)) .run-ask > strong,
+  .workspace[data-page]:not(:has(.peek, .run-ask))
+    .foot-need:is(.approval, .blocked)
+    > span {
+    margin: 0 calc(-1 * var(--s4));
+    padding: 0 var(--s4);
+    background: var(--mark);
+    color: var(--mark-ink);
+    font-weight: var(--bold);
+    clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+    animation: swipe 0.22s var(--out);
+  }
+  /* As exact as the rule in look.css, which doesn't know this question. */
+  .workspace[data-page][data-page][data-nav]:has(.run-ask)
+    .conversation
+    .foot
+    .foot-need:is(.approval, .blocked)
+    > span {
+    margin: 0;
+    padding: 0;
+    background: none;
+    color: inherit;
+    font-weight: inherit;
+    forced-color-adjust: auto;
+    clip-path: none;
+    animation: none;
+  }
+
+  @media (width <= 900px) {
+    .run-head h1 {
+      font-size: 17px;
+      line-height: 24px;
+    }
+    .run-head {
+      gap: var(--s6);
+    }
+    .run-state {
+      padding-top: 1px;
+    }
+    .relay-row {
+      grid-template-columns: 60px minmax(0, 1fr) minmax(0, 1.3fr);
+      column-gap: var(--s10);
+    }
+    .relay-who {
+      flex-wrap: wrap;
+      gap: 0 var(--s4);
+    }
+    .relay-who > .link-button {
+      margin-left: 0;
+    }
+  }
+  @media (height < 640px) {
+    .run-body {
+      padding-top: var(--s5);
+    }
+    .run-task {
+      max-height: 48px;
+    }
+    .race {
+      margin-top: var(--s4);
+    }
+    .slip,
+    .slip-open {
+      min-height: 0;
+      height: 38px;
+    }
+    .relay {
+      margin-top: var(--s6);
+    }
+  }
+  @media (forced-colors: active) {
+    .slip[data-shown="true"] {
+      outline: var(--thick) solid Highlight;
+      outline-offset: calc(-1 * var(--thick));
+    }
+    .run-ask:focus-within {
+      outline: var(--thick) solid Highlight;
+      outline-offset: calc(-1 * var(--thick));
+    }
+    .run-ask::before,
+    .run-ask:focus-within::before {
+      forced-color-adjust: none;
+      background: CanvasText;
+    }
+    .workspace:not(:has(.peek)) .run-ask > strong,
+    .workspace[data-page]:not(:has(.peek, .run-ask))
+      .foot-need:is(.approval, .blocked)
+      > span {
+      forced-color-adjust: none;
+      background: Mark;
+      color: MarkText;
+    }
+  }
+}

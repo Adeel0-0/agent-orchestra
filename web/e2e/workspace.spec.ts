@@ -1,4 +1,4 @@
-import { test, expect, type WebSocketRoute } from "@playwright/test";
+import { test, expect, type Page, type WebSocketRoute } from "@playwright/test";
 import {
   execFileSync,
   spawn,
@@ -81,6 +81,21 @@ test.beforeAll(async () => {
     project,
   } = ready);
 });
+/** The run that is open: a dialog in the old look, a page in the new one. */
+const openRun = (page: Page) =>
+  LOOK === "new"
+    ? page.getByRole("region", { name: /^(Race|Relay): / })
+    : page.getByRole("dialog");
+/** How the run stands. The page also says of each agent that it finished. */
+const runState = (page: Page, word: string) =>
+  LOOK === "new"
+    ? openRun(page).getByRole("status").first().getByText(word)
+    : openRun(page).getByText(word);
+async function closeRun(page: Page) {
+  if (LOOK === "new") await page.keyboard.press("Escape");
+  else await page.getByRole("button", { name: "Close run" }).click();
+  await expect(openRun(page)).toHaveCount(0);
+}
 test.afterAll(async () => {
   if (child?.pid && child.exitCode === null && child.signalCode === null) {
     const exit = new Promise<number | null>((resolve) =>
@@ -381,17 +396,19 @@ test("runs: a race keeps one entry, a relay finishes after an approving review",
   await page.getByLabel("Entrant 1 agent").selectOption("antigravity");
   await page.getByLabel("Entrant 2 agent").selectOption("antigravity");
   await page.getByRole("button", { name: "Start race" }).click();
-  const run = page.getByRole("dialog");
-  await expect(run.getByText("Finished")).toBeVisible();
+  const run = openRun(page);
+  await expect(runState(page, "Finished")).toBeVisible();
   await expect(run.getByRole("button", { name: "Keep this one" })).toHaveCount(
     2,
   );
   await run.getByRole("button", { name: "Keep this one" }).nth(1).click();
   await run.getByRole("button", { name: "Keep and merge" }).click();
-  await expect(run.getByText("Kept", { exact: true })).toBeVisible();
+  await expect(
+    run.getByText("Kept", { exact: true }).filter({ visible: true }),
+  ).toHaveCount(1);
   expect(greeting()).toBe('print("hi from antigravity")\n');
   await page.screenshot({ path: "test-results/run-race.png", fullPage: true });
-  await page.getByRole("button", { name: "Close run" }).click();
+  await closeRun(page);
 
   // Relay: the implementer edits, the reviewer approves in round 1.
   await page.getByRole("button", { name: "New run" }).click();
@@ -400,10 +417,11 @@ test("runs: a race keeps one entry, a relay finishes after an approving review",
   await page.getByLabel("Implementer agent").selectOption("antigravity");
   await page.getByLabel("Reviewer agent").selectOption("claude");
   await page.getByRole("button", { name: "Start relay" }).click();
-  await expect(run.getByText("Finished")).toBeVisible();
+  await expect(runState(page, "Finished")).toBeVisible();
   await expect(run.getByText("Round 1: approved")).toBeVisible();
   await page.screenshot({ path: "test-results/run-relay.png", fullPage: true });
   await run.getByRole("button", { name: "Open session" }).first().click();
+  await expect(run).toHaveCount(0);
   await expect(page.getByRole("dialog")).not.toBeVisible();
   await expect(page.getByText("Updated greeting.py.").first()).toBeVisible();
   expect(browserErrors).toEqual([]);
@@ -796,9 +814,11 @@ test("session search, slash commands and desktop notification setting", async ({
     .getByRole("button", { name: /^Race: / })
     .first()
     .click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(openRun(page)).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(openRun(page)).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(box).toBeVisible();
   await page.waitForTimeout(200);
   expect(stops).toEqual([]);
 
@@ -1075,6 +1095,181 @@ test("paste an image into the message and see it in the transcript", async ({
     LOOK === "new" ? 1 : 0,
   );
   await expect(box).toHaveValue("Not sent yet");
+
+  // A race in the other project: one agent waits for an answer, the other has finished.
+  const entrant = (session_id: string, slot: number, player: string) => ({
+    session_id,
+    role: "entrant",
+    slot,
+    player,
+    model: null,
+    worktree: `/${session_id}`,
+    active: true,
+  });
+  const race = {
+    id: "far-run",
+    project_id: "far",
+    kind: "race",
+    status: "running",
+    created: 1,
+    updated: 2,
+    state: {
+      prompt: "Limit the login",
+      members: [
+        entrant("far-session", 1, "codex"),
+        entrant("far-two", 2, "claude"),
+      ],
+      rounds: [],
+      verify: {},
+      notes: [],
+    } as Record<string, unknown>,
+  };
+  await page.route("**/api/projects/far/runs", (route) =>
+    route.fulfill({ json: [race] }),
+  );
+  const connected = new Set<WebSocketRoute>(),
+    diffs: string[] = [],
+    kept: unknown[] = [],
+    stops: string[] = [];
+  await page.route("**/api/runs/far-run", (route) =>
+    route.fulfill({ json: race }),
+  );
+  await page.route("**/api/runs/far-run/keep", (route) => {
+    kept.push(route.request().postDataJSON());
+    race.status = "kept";
+    race.state = { ...race.state, winner: "far-two" };
+    return route.fulfill({ json: race });
+  });
+  await page.route("**/cancel", (route) => {
+    stops.push(route.request().url());
+    return route.fulfill({ json: {} });
+  });
+  await page.route("**/api/sessions/far-*/diff", (route) => {
+    diffs.push(route.request().url().split("/").at(-2)!);
+    return route.fulfill({
+      json: {
+        base_commit: "a",
+        diff: "diff --git a/login.ts b/login.ts\n--- a/login.ts\n+++ b/login.ts\n@@ -1 +1 @@\n-old\n+limited\n",
+        untracked: [],
+        truncated: false,
+      },
+    });
+  });
+  const asking: WebSocketRoute[] = [];
+  await page.routeWebSocket(/far-session\/events/, (ws) => {
+    asking.push(ws);
+    ws.send(JSON.stringify({ seq: 1, type: "message.user", text: "limit" }));
+    ws.send(
+      JSON.stringify({
+        seq: 2,
+        type: "permission.requested",
+        request_id: "again",
+        tool: "edit_file",
+        input: { paths: ["login.ts"] },
+        reason: "",
+      }),
+    );
+  });
+  await page.routeWebSocket(/far-two\/events/, (ws) => {
+    connected.add(ws);
+    ws.onClose(() => connected.delete(ws));
+    const events = [
+      { type: "message.user", text: "Limit the login" },
+      { type: "text.delta", text: "Five tries for each address." },
+      { type: "turn.completed", stop_reason: "end_turn" },
+    ];
+    events.forEach((event, index) =>
+      ws.send(JSON.stringify({ seq: index + 1, timestamp: index, ...event })),
+    );
+  });
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "api-server", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Race: Limit the login" }).click();
+  const run = openRun(page),
+    keep = run.getByRole("button", { name: "Keep this one" });
+  await expect(run).toBeVisible();
+  if (LOOK === "new") {
+    await expect(box).not.toBeVisible();
+    await expect(runState(page, "1 of 2 finished")).toBeVisible();
+    const lane = (name: string) =>
+      run.getByRole("region", { name, exact: true });
+    await expect(lane("Claude Code")).toContainText(
+      "Five tries for each address.",
+    );
+    await expect(lane("Claude Code")).toContainText("Not checked by Orchestra");
+    await expect(lane("Claude Code").getByText("+limited")).toBeVisible();
+    // Nothing is read of an agent that isn't done, and nothing can be kept yet.
+    await expect(lane("Codex")).toContainText(
+      "Its changes show here when it finishes.",
+    );
+    expect(diffs.filter((sid) => sid === "far-two")).toHaveLength(1);
+    await expect(keep).toHaveCount(1);
+    await expect(keep).toBeDisabled();
+    // Its request opens over the page. Escape puts it off, and the page stays.
+    await lane("Codex").getByRole("button", { name: "Answer" }).click();
+    const waiting = page.getByRole("region", { name: /^Request from / });
+    await expect(
+      waiting.getByRole("region", { name: "Action approval" }),
+    ).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(waiting).toHaveCount(0);
+    await expect(run).toBeVisible();
+    // Answered: the button that opened it goes, and the focus stays on the page.
+    const answer = lane("Codex").getByRole("button", { name: "Answer" });
+    await answer.click();
+    await waiting.getByRole("button", { name: "Deny" }).click();
+    await expect(waiting).toHaveCount(0);
+    expect(granted.at(-1)).toEqual({
+      url: "/api/sessions/far-session/permissions/again",
+      body: { allow: false },
+    });
+    for (const ws of asking)
+      ws.send(
+        JSON.stringify({
+          seq: 3,
+          type: "permission.answered",
+          request_id: "again",
+          allow: false,
+        }),
+      );
+    await expect(answer).toHaveCount(0);
+    await expect(run).toBeFocused();
+  }
+  race.status = "done";
+  await expect(runState(page, "Finished")).toBeVisible();
+  await keep.last().click();
+  if (LOOK === "new") {
+    // The question lies on top: Escape closes only that.
+    const question = run.getByRole("alertdialog");
+    await expect(question).toBeFocused();
+    await expect(question).toContainText("Keep Claude Code’s work?");
+    await expect(question).toContainText("Orchestra didn’t check it.");
+    await page.keyboard.press("Escape");
+    await expect(question).toHaveCount(0);
+    await expect(keep.last()).toBeFocused();
+    await keep.last().click();
+  }
+  await expect(run).toContainText(
+    "Commit and merge this entry into your project, and discard the others?",
+  );
+  expect(kept).toEqual([]);
+  await run.getByRole("button", { name: "Keep and merge" }).click();
+  await expect(
+    run.getByText("Kept", { exact: true }).filter({ visible: true }),
+  ).toHaveCount(1);
+  expect(kept).toEqual([{ session_id: "far-two" }]);
+  await page.screenshot({ path: "test-results/run-kept.png" });
+  // Leaving closes the connections and stops nobody.
+  if (LOOK === "new") {
+    expect(connected.size).toBe(1);
+    await page.keyboard.press("Alt+ArrowLeft");
+    await expect(run).toHaveCount(0);
+  } else await closeRun(page);
+  await expect(box).toBeVisible();
+  await expect.poll(() => connected.size).toBe(0);
+  expect(stops).toEqual([]);
   expect(browserErrors).toEqual([]);
   await page.close();
 });
