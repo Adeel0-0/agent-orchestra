@@ -1,4 +1,4 @@
-name: Rust builds
+name: Builds
 
 # PR 1E: the build probe (bundled SQLite and HTTPS with rustls and the operating
 # system's certificate verifier) must build for all six targets and run on the real
@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rust-builds-${{ github.ref }}
+  group: builds-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

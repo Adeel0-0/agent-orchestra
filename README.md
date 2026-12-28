@@ -118,7 +118,7 @@ Latest Event: AGENT_CLAIM by claude
 ```bash
 orchestra release --agent claude --status complete --summary "Implemented JWT rotation and 12 unit tests"
 ```
-Emits `HANDOFF_REQUEST` with the status and the lock that was released, and removes the lock. The daemon ships a handoff only if it is `complete`, comes from the agent that held the lock, and arrives before the lease expired (`internal/policy`). `--status paused` and `--status failed` never ship; the daemon reports `PAUSED_CHECKPOINT` and leaves the work untouched.
+Emits `HANDOFF_REQUEST` with the status and the lock that was released, and removes the lock. The daemon ships a handoff only if it is `complete`, comes from the agent that held the lock, and arrives before the lease expired (`crates/orchestra/src/core/policy.rs`). `--status paused` and `--status failed` never ship; the daemon reports `PAUSED_CHECKPOINT` and leaves the work untouched.
 
 ### 5. Custom events and listening
 ```bash

@@ -273,9 +273,7 @@ pub enum FileProblem {
 impl fmt::Display for FileProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Yaml => f.write_str(
-                "YAML configuration is not supported by the Go binary; use orchestra.json",
-            ),
+            Self::Yaml => f.write_str("YAML configuration is not supported; use orchestra.json"),
             Self::Io(err) => err.fmt(f),
             Self::InvalidJson(message) => write!(f, "invalid JSON: {message}"),
             Self::NotObject => f.write_str("top level must be an object"),

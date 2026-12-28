@@ -275,8 +275,13 @@ fn a_real_command_never_sees_the_users_keys() {
         return;
     };
     let (sh, _dir) = new_shell();
-    let print_all = if cfg!(windows) { "set" } else { "env" };
-    let shown = run(&sh, print_all, None).unwrap();
+    // Only the names of this test: all of them could be cut at the output limit.
+    let print = if cfg!(windows) {
+        "Get-ChildItem Env:REVIEW* | ForEach-Object { $_.Name + '=' + $_.Value }"
+    } else {
+        "env | grep '^REVIEW'"
+    };
+    let shown = run(&sh, print, None).unwrap();
     // The messages must not show it: test logs are public.
     assert!(shown.ok);
     assert!(shown.output.contains("REVIEW_PUBLIC=visible"));

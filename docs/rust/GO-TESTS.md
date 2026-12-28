@@ -640,15 +640,15 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestBuiltUIIsEmbeddedWithEveryAssetItLoads` |  | pass | |
+| `TestBuiltUIIsEmbeddedWithEveryAssetItLoads` |  | pass | `app::ui::tests::the_built_in_page_has_every_file_it_loads` |
 
 ## `tools/release`
 
 | Go test | Cases | On Windows | Rust test |
 |---|---:|---|---|
-| `TestArtifactNames` |  | pass | |
-| `TestChecksumFileListsEveryArtifact` |  | pass | |
-| `TestVersionsMustBeTags` |  | pass | |
+| `TestArtifactNames` |  | pass | Go's release tool is gone. `package.sh` names the packages, and CI builds and starts all six |
+| `TestChecksumFileListsEveryArtifact` |  | pass | Go's release tool is gone. `packages.yml` runs `sha256sum` on exactly six files |
+| `TestVersionsMustBeTags` |  | pass | Go's release tool is gone. `package.sh` checks the version with one pattern; no test of its own |
 
 ## Skipped on Windows
 

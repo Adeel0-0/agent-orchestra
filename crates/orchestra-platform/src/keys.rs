@@ -29,7 +29,7 @@ pub const SERVICE: &str = "agent-orchestra";
 /// The keyring account the app saves its key under (Go: `KeyringAccount`).
 pub const ACCOUNT: &str = "openrouter";
 
-/// Why a key couldn't be read, saved or deleted. The text is Go's `CredentialError`
+/// Why a key couldn't be read or saved. The text is Go's `CredentialError`
 /// message; the operating system's reason is left out, as in Go.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyError {
@@ -41,8 +41,6 @@ pub enum KeyError {
     Read,
     /// The keyring failed while saving.
     Save,
-    /// The keyring failed while deleting (test tools only), with the system's reason.
-    Delete(String),
 }
 
 impl fmt::Display for KeyError {
@@ -52,7 +50,6 @@ impl fmt::Display for KeyError {
             Self::Unavailable => "The OS keyring is unavailable.",
             Self::Read => "Unable to read the OpenRouter key from the OS keyring.",
             Self::Save => "Unable to save the OpenRouter key in the OS keyring.",
-            Self::Delete(reason) => reason,
         })
     }
 }
@@ -340,7 +337,17 @@ mod keyring_tests {
             Some("sk-or-v1-made-up-again")
         );
         assert_eq!(native_get(SERVICE, "two").unwrap(), None);
+        // Windows keeps the first key under another name when a second user has one.
+        set_with(&Native, SERVICE, "two", "sk-or-v1-made-up-two").unwrap();
+        for (account, key) in [
+            ("one", "sk-or-v1-made-up-again"),
+            ("two", "sk-or-v1-made-up-two"),
+        ] {
+            assert_eq!(native_get(SERVICE, account).unwrap().as_deref(), Some(key));
+        }
         native_delete(SERVICE, "one").unwrap();
+        native_delete(SERVICE, "two").unwrap();
         assert_eq!(native_get(SERVICE, "one").unwrap(), None);
+        assert_eq!(native_get(SERVICE, "two").unwrap(), None);
     }
 }

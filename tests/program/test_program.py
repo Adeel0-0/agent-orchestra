@@ -81,6 +81,7 @@ class Case(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.home = Path(folder.name)
+        self.agents = set()  # every one that was seen, to end what a failed test leaves
         self.project, self.tools = self.home / "project", self.home / "tools"
         self.project.mkdir()
         self.tools.mkdir()
@@ -106,6 +107,7 @@ class Case(unittest.TestCase):
 
         def stop():
             late.cancel()
+            self.agent()
             process.kill()
             process.wait()
             for stream in (process.stdin, process.stdout, process.stderr):
@@ -114,8 +116,13 @@ class Case(unittest.TestCase):
                         stream.close()
                 except OSError:
                     pass  # its reader is gone
-            if (pid := self.agent()) and alive(pid):
-                os.killpg(os.getpgid(pid), signal.SIGKILL)
+            for pid in self.agents:
+                if alive(pid):
+                    group = os.getpgid(pid)
+                    if group == os.getpgrp():  # never this test itself
+                        os.kill(pid, signal.SIGKILL)
+                    else:
+                        os.killpg(group, signal.SIGKILL)
 
         self.addCleanup(stop)
         return process
@@ -123,9 +130,11 @@ class Case(unittest.TestCase):
     def agent(self):
         """The process id of the agent or the Verify command, or 0."""
         try:
-            return int((self.home / "pid").read_text())
+            pid = int((self.home / "pid").read_text())
         except (OSError, ValueError):
             return 0
+        self.agents.add(pid)
+        return pid
 
     def wait_for_agent(self):
         return until(self.agent, "the agent")

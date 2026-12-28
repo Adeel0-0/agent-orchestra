@@ -32,7 +32,7 @@ fn run_args(args: &[&str]) -> Outcome {
 const USAGE: &str = "\
 usage: orchestra {status,claim,release,emit,listen,run,start,init,doctor,serve,ui,chat,version,shortcut,openrouter-key,models} ...
 
-Autonomous Multi-Agent Orchestration & IPC Event Bus (Go binary)
+Autonomous Multi-Agent Orchestration & IPC Event Bus
 
 commands:
   status    Show current state and lock information

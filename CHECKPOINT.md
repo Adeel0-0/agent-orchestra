@@ -1708,7 +1708,8 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 
 ## 2026-12-28 Claude: Rust replaces Go
 
-- **Status / writer:** done, not reviewed yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `f85da0c` (#93 merged).
+- **Status / writer:** done and reviewed (`security-reviewer` and `code-reviewer`; all points fixed); the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `f85da0c` (#93 merged).
+- **Found by the reviews:** a new test used `set`, which PowerShell reads differently; `--help` and the message about YAML files still said "Go binary"; the test with the real keyring covers two accounts now, as Windows keeps the first under another name.
 - **Owner's decision (2026-12-28):** finish, switch to Rust and delete the Go code, after making sure that everything is in Rust. The owner skipped the rest of the trial: closing the terminal window during a turn, denying an edit, the comparison with their own data, and two weeks of daily use. On Windows they had tried chat, a permission, creating a file and Ctrl+C with Codex.
 - **The last Go code is `f85da0c` on `main`.** GitHub's comparison of both programs was green there on Windows and Linux.
 - **Checked before deleting:** the help of all 16 commands is the same; all 540 Go tests were looked up again (`docs/rust/GO-TESTS.md`, with four that had a Rust test but no line there); every environment variable. Checks that only the comparison suite made are Rust tests now, or in `tests/program/test_program.py` (19 tests: signals, `nohup`, the hidden key prompt, chat on a terminal), which passed on Go and on Rust. Programs broken on purpose are caught.
@@ -1716,4 +1717,4 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Changed for users:** installing is `cargo install --locked --path crates/orchestra`; `shortcut` no longer warns about `go run`. Nothing else; saved data stays as it is.
 - **Not carried over:** comparing whole answers with Go's word for word. The entries above this one still name Go files; they are in `f85da0c`.
 - **Known:** in this container `verify_stops_what_its_command_left_running` fails, and one step of the browser tests in each look, before and after this change alike.
-- **Next:** review and pull request when the owner asks; the first release (the owner publishes it).
+- **Next:** GitHub's checks (Windows above all) and the owner's merge; then the first release (the owner publishes it).

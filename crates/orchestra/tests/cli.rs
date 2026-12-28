@@ -915,8 +915,8 @@ fn a_killed_server_frees_its_data_folder() {
     let args = ["serve", "--data-dir", "data"];
     let mut first = Running::spawn(temp.path(), &args);
     assert_eq!(read_lines(&first.lines, 1).len(), 1);
-    let refused = cli(temp.path(), &args);
-    assert_ne!(refused.code, 0, "two servers use one folder: {refused:?}");
+    let (code, _, err) = Running::spawn(temp.path(), &args).finish();
+    assert_eq!(code, Some(2), "two servers use one folder: {err}");
     first.child.0.kill().unwrap();
     first.child.0.wait().unwrap();
     let next = Running::spawn(temp.path(), &args);

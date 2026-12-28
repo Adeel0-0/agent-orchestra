@@ -1,5 +1,8 @@
 # Agent Orchestra → a simple, self-owned coding-agent app
 
+> **2026-12-28:** the backend is Rust now and the Go code was removed (`docs/rust/`). Where this plan
+> says Go or Python, it tells the history.
+
 Status (2026-11-29): **Phases 0-5 are done (Phase 5 merged in PR #12); Phase 6 (race, relay, quota fallback) is implemented on branch `claude/phase6-orchestra`, not yet merged; Phase 7 is next.** Earlier status (2026-11-23): Phases 0-4 were first built in Python (PRs #1-#8), then the whole backend was ported to Go (engine in PR #9, everything else in PR #10) and the Python implementation was removed. **The Python implementation stopped after Phase 4**: Phase 5 (worktrees and review) was never started in Python and is to be built in Go. Live checks: Codex, Claude and Antigravity verified from the terminal (2026-11-21); Codex verified through the Go CLI and Go server, and the browser workspace verified against the Go server with a fake agent (2026-11-23). Still pending: OpenRouter live (needs the owner's key) and Claude/Antigravity through the server. Owner decisions since: backend in Go; browser workspace instead of a native window for now; strict config validation halted; Claude edit = auto mode. See `CHECKPOINT.md`.
 
 ## 1. The goal in one paragraph

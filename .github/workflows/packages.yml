@@ -106,7 +106,7 @@ jobs:
           mv ../SHA256SUMS .
           cat SHA256SUMS
           {
-            echo "### Rust packages $VERSION"
+            echo "### Packages $VERSION"
             echo
             echo "Built from $GITHUB_SHA ($GITHUB_REF_NAME, $GITHUB_EVENT_NAME). Publish only packages from a run started by hand on main."
             echo

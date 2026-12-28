@@ -145,7 +145,7 @@ fn yaml_config_fails_clearly() {
     assert_eq!(
         text,
         format!(
-            "{}: YAML configuration is not supported by the Go binary; use orchestra.json",
+            "{}: YAML configuration is not supported; use orchestra.json",
             dir.join("orchestra.yaml")
         )
     );
@@ -252,7 +252,7 @@ fn candidates_are_searched_in_go_order() {
     assert_eq!(
         text,
         format!(
-            "{}: YAML configuration is not supported by the Go binary; use orchestra.json",
+            "{}: YAML configuration is not supported; use orchestra.json",
             dir.join("orchestra.yml")
         )
     );
