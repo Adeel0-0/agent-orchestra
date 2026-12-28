@@ -34,8 +34,8 @@ const PIPE_GRACE: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// The pauses between two looks at a running program: very short at first, as git is often done
-/// within 2 ms, then a quarter longer each time. So the end is noticed late by at most about a
-/// quarter of the time the program ran, and never by more than the longest pause.
+/// within 2 ms, then a quarter longer each time. So a pause is at most a quarter of the time
+/// waited so far plus the first one, and never more than the longest.
 pub(crate) struct Pauses {
     next: Duration,
     longest: Duration,
@@ -55,29 +55,6 @@ impl Pauses {
         let pause = self.next;
         self.next = (pause + pause / 4).min(self.longest);
         pause
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pauses_grow_with_the_time_waited_up_to_the_longest() {
-        let mut pauses = Pauses::up_to(POLL_INTERVAL);
-        let mut waited = Duration::ZERO;
-        for _ in 0..100 {
-            let pause = pauses.next();
-            assert!(pause <= POLL_INTERVAL);
-            assert!(
-                pause <= Pauses::FIRST + waited / 4,
-                "{pause:?} after {waited:?}"
-            );
-            waited += pause;
-        }
-        assert_eq!(pauses.next(), POLL_INTERVAL);
-        let short = Duration::from_micros(100);
-        assert_eq!(Pauses::up_to(short).next(), short);
     }
 }
 
@@ -295,5 +272,28 @@ fn exit_code(status: std::process::ExitStatus) -> i64 {
         #[cfg(not(windows))]
         Some(code) => i64::from(code),
         None => -1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pauses_grow_with_the_time_waited_up_to_the_longest() {
+        let mut pauses = Pauses::up_to(POLL_INTERVAL);
+        let mut waited = Duration::ZERO;
+        for _ in 0..100 {
+            let pause = pauses.next();
+            assert!(pause <= POLL_INTERVAL);
+            assert!(
+                pause <= Pauses::FIRST + waited / 4,
+                "{pause:?} after {waited:?}"
+            );
+            waited += pause;
+        }
+        assert_eq!(pauses.next(), POLL_INTERVAL);
+        let short = Duration::from_micros(100);
+        assert_eq!(Pauses::up_to(short).next(), short);
     }
 }

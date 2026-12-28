@@ -1,6 +1,8 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { FileDiff, ChevronRight, RefreshCw, X } from "lucide-react";
-import { splitDiff } from "./timeline";
+import { DiffFiles } from "./DiffFiles";
+import { useNewLook } from "./look";
+import type { FileDiff as ChangedFile } from "./timeline";
 import type { DiffResult } from "./types";
 /** Loading, failed, finished and really empty are different things. */
 function emptyText(
@@ -31,6 +33,8 @@ function emptyText(
 
 export function DiffPane({
   diff,
+  files,
+  session,
   error,
   status,
   isolated,
@@ -40,6 +44,9 @@ export function DiffPane({
   children,
 }: {
   diff: DiffResult | null;
+  /** The files in `diff`. */
+  files: readonly ChangedFile[];
+  session: string | null;
   /** Why the last request failed, if it did. */
   error: string;
   /** The session's status, or null without a session. */
@@ -51,8 +58,11 @@ export function DiffPane({
   restore: { file: string; diffTop: number } | null;
   children?: ReactNode;
 }) {
-  const files = useMemo(() => splitDiff(diff?.diff ?? ""), [diff?.diff]);
-  const [chosen, setChosen] = useState("");
+  const isNew = useNewLook();
+  const [chosen, setChosen] = useState(""),
+    // By session and path, so that a file is still folded when the user comes back.
+    [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  const foldKey = (path: string) => `${session} ${path}`;
   const selected = files.find((file) => file.path === chosen) ?? files[0];
   const lines = useRef<HTMLDivElement>(null),
     restored = useRef<object | null>(null);
@@ -110,6 +120,30 @@ export function DiffPane({
             </button>
           )}
         </div>
+      ) : isNew ? (
+        <DiffFiles
+          // Not the bare id: the review bar beside it has that key.
+          key={`files ${session}`}
+          files={files}
+          untracked={diff?.untracked ?? []}
+          selected={selected?.path ?? ""}
+          onSelect={setChosen}
+          isFolded={(path) => folded.has(foldKey(path))}
+          onFold={(path, fold) =>
+            setFolded((now) => {
+              const next = new Set(now);
+              if (fold) next.add(foldKey(path));
+              else next.delete(foldKey(path));
+              return next;
+            })
+          }
+          scroller={lines}
+          restoring={
+            restore !== null &&
+            restored.current !== restore &&
+            files.some((file) => file.path === restore.file)
+          }
+        />
       ) : (
         <>
           <div className="file-list">
@@ -158,7 +192,7 @@ export function DiffPane({
           client.
         </p>
       )}
-      <footer className="changes-footer">
+      <footer className={`changes-footer ${isolated ? "own" : ""}`}>
         {isolated
           ? "Changes in this session’s own copy"
           : "All changes in the project folder since this session began, also those of other sessions and your own"}

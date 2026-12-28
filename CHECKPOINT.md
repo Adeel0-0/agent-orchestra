@@ -1662,10 +1662,20 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **From the review, older and not checked:** after closing a dialog, the message box may not get the focus; and the panel may take it when its request is answered elsewhere while the user types.
 - **Seen once on #88, cause not proven (probably a slow disk):** Rust's `a_coordinator_that_fell_behind_misses_nothing` ran into its 20 s limit on Windows.
 
+## 2026-12-27 Claude: D's look behind a setting (step 3 of design D, first part)
+
+- **Status / writer:** done and reviewed; writer Claude, released. Branch `claude/new-look`, `main` with #86 merged in, its own pull request into `main`.
+- **Changed (only `web/`, `dist`, one CI step, `docs/WINDOW.md`):** the setting "New look (preview)", off by default (`orchestra-look` in localStorage, `data-look="new"`), with `look.css`. Shell, conversation, message box, approvals and Changes have D's layout; new session, runs, settings and search only its type, colours and controls. Parts of `App.tsx`, `Transcript.tsx` and `DiffPane.tsx` moved into files of their own. Two fonts, 111 KB, loaded only in the new look; the page grew from 463 to about 533 KB. No new packages. CI runs the Rust browser tests in both looks.
+- **Faults of step 2 found here and fixed, in both looks:** after a request opened with F8 was answered, the cursor could be lost instead of going back to the message box (a race with the server's reply; the test forces it now); in the old look a long sidebar pushed the line at the foot below the window; the open session said "running" with a second request still open (`activity`).
+- **Review (`code-reviewer`):** no high, 3 medium, 4 low, all fixed. Older and left: a file that changes its type gives two entries with one React key.
+- **Checks:** 138 unit tests; all 6 browser tests on Rust and on Go in both looks, one run each, normal limits; 38 scenes measured (contrast, text size, overflow, exactly one yellow mark); 55 pictures of the old look equal before and after the builder's work, except Settings. Not tested: real agents, the desktop window, a screen reader, macOS and Linux.
+- **Pull requests:** #84 and #86 are in `main` (#85 went into #84's branch by mistake of stacking; aim every pull request at `main`). #87 (server: a session waits until its last request is answered, Rust only) is open, 20 of 20 checks green; worktree `agent-a7545fb5402775521`.
+- **Next:** second part of the look (new session, race and relay, first run, settings, search), one screen group per pull request; then the owner decides whether the new look becomes the default. Open owner decisions: separate copies by default, commit together with merge, `remark-gfm` for tables. Brief and report: `D:\orchestra-design\BUILD-3A.md`, `BUILD-3A-REPORT.md` (that repository has uncommitted files).
+
 ## 2026-12-28 Claude: speed of Go and Rust compared, and Rust no longer waits for git
 
-- **Status / writer:** done, not reviewed yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `6467de5` (#90 merged). Go reference unchanged.
-- **Measured (step before the switch, `docs/rust/README.md`):** Rust starts faster, uses less than half the memory and replays a long session twice as fast. Linux only so far.
+- **Status / writer:** done and reviewed (`security-reviewer`: approved, only wording); the owner asked for the review and the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `e31788f` (#89 and #90 merged). Go reference unchanged.
+- **Measured (step before the switch, `docs/rust/README.md`):** Rust starts faster, uses half the memory (less than half at its highest) and replays a long session twice as fast. Go is a little faster at the first replayed event (3.4 against 5.6 ms) and at a session's changes (4.4 against 5.1 ms). Linux only so far.
 - **Found and fixed:** Rust looked only every 5 or 10 ms whether a git command had finished, so `status` in a Git project took 43.5 ms (Go 10.1). It now looks often at first and then less and less (`runner::Pauses`, also in `app/gitread.rs` and `app/gitrun.rs`): 8.2 ms.
 - **Left as it is:** `tools/shell.rs`, `runner/stream.rs` and `proctree` still check every 10 ms; they wait for agents and longer commands.
 - **Next:** the same measurements on Windows; the owner's comparison on copies of real data; the rest of the trial (Ctrl+C, closing the terminal, denying an edit); the switch.

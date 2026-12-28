@@ -16,6 +16,16 @@ let child: ChildProcessWithoutNullStreams,
   prUrl: string,
   project: string;
 const fixtureErrors: string[] = [];
+// All tests run in the look that ORCHESTRA_E2E_LOOK names: "old" (when it isn't set) or "new".
+const LOOK = process.env.ORCHESTRA_E2E_LOOK ?? "old";
+if (LOOK !== "old" && LOOK !== "new") throw new Error(`No such look: ${LOOK}`);
+test.beforeEach(async ({ page }) => {
+  // As the setting keeps it: only the new look is stored.
+  if (LOOK === "new")
+    await page.addInitScript(() =>
+      localStorage.setItem("orchestra-look", "new"),
+    );
+});
 test.beforeAll(async () => {
   test.setTimeout(180000); // first `go run` compiles the fixture server
   // The fixture server: real app server and embedded UI, fake agent. ORCHESTRA_E2E_FIXTURE is
@@ -246,7 +256,10 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByLabel("Appearance").selectOption("dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.locator("body")).toHaveCSS("color", "rgb(227, 234, 244)");
+  await expect(page.locator("body")).toHaveCSS(
+    "color",
+    LOOK === "new" ? "rgb(233, 234, 230)" : "rgb(227, 234, 244)",
+  );
   await page.getByRole("button", { name: "Close settings" }).click();
   await page.screenshot({
     path: "test-results/workspace-dark.png",
@@ -264,10 +277,14 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
     fullPage: true,
   });
   const storage = await page.evaluate(() => ({
-    local: Object.keys(localStorage),
+    local: Object.keys(localStorage).sort(),
     session: Object.keys(sessionStorage),
   }));
-  expect(storage.local).toEqual(["orchestra-theme"]);
+  expect(storage.local).toEqual(
+    LOOK === "new"
+      ? ["orchestra-look", "orchestra-theme"]
+      : ["orchestra-theme"],
+  );
   expect(storage.session).toEqual([]);
   await page.reload();
   await expect(
@@ -610,6 +627,12 @@ test("session search, slash commands and desktop notification setting", async ({
   await expect(listed).toHaveCount(0);
   await page.mouse.move(700, 300);
   await expect(listed).toBeVisible();
+  // In a low window the lists scroll, and the line at the foot stays in view.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 1360, height: 560 });
+  const line = (await foot.boundingBox())!;
+  expect(line.y + line.height).toBeLessThanOrEqual(560);
+  await page.setViewportSize(size);
   const answers: string[] = [];
   page.on("request", (request) => {
     if (/\/permissions\//.test(request.url())) answers.push(request.url());
@@ -974,6 +997,89 @@ test("paste an image into the message and see it in the transcript", async ({
   await expect(page.getByRole("img", { name: "Attached image 1" })).toHaveCount(
     0,
   );
+
+  // The look changes in the middle of a turn: at once, and nothing is lost.
+  await page
+    .getByRole("button", { name: "New session", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Session agent").selectOption("codex");
+  await page.getByRole("button", { name: "Create session" }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  await box.fill("Change the look");
+  await box.press("Enter");
+  const request = page
+    .locator(".transcript")
+    .getByRole("region", { name: "Action approval" });
+  await expect(request).toBeVisible();
+  const card = page.locator(".tool-card");
+  await card.locator("summary").click();
+  await box.fill("Queued before the change");
+  await box.press("Enter");
+  await box.fill("Not sent yet");
+  await page.evaluate(() => {
+    const kept = [".transcript .approval", ".tool-card", "textarea"].map(
+      (part) => document.querySelector(part),
+    );
+    Object.assign(window, { kept });
+  });
+  const html = page.locator("html");
+  const setting = page.getByRole("checkbox", { name: /New look \(preview\)/ });
+  const stored = () =>
+    page.evaluate(() => localStorage.getItem("orchestra-look"));
+  async function choose(look: "old" | "new") {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await setting.setChecked(look === "new");
+    if (look === "new") await expect(html).toHaveAttribute("data-look", "new");
+    else await expect(html).not.toHaveAttribute("data-look");
+    expect(await stored()).toBe(look === "new" ? "new" : null);
+    await page.getByRole("button", { name: "Close settings" }).click();
+    await expect(box).toHaveValue("Not sent yet");
+    await expect(
+      page
+        .getByRole("region", { name: "Queued messages" })
+        .getByRole("listitem"),
+    ).toHaveText("Queued before the change");
+    await expect(card).toHaveAttribute("open");
+    await expect(request.getByRole("button", { name: "Deny" })).toBeEnabled();
+    // The same parts of the page, not new ones that look like them.
+    expect(
+      await page.evaluate(() =>
+        (window as unknown as { kept: Element[] }).kept.map(
+          (part) => part.isConnected,
+        ),
+      ),
+    ).toEqual([true, true, true]);
+    // The line under a turn, and one mark for all that waits: only in the new look.
+    const marks = () =>
+      page.evaluate(
+        () =>
+          [...document.querySelectorAll("body *")].filter(
+            (part) =>
+              getComputedStyle(part).clipPath.startsWith("polygon") &&
+              part.checkVisibility(),
+          ).length,
+      );
+    await expect(page.locator(".turn-line.waiting")).toHaveCount(
+      look === "new" ? 1 : 0,
+    );
+    expect(await marks()).toBe(look === "new" ? 1 : 0);
+  }
+  await expect(setting).toHaveCount(0);
+  await choose(LOOK === "new" ? "old" : "new");
+  await page.screenshot({ path: "test-results/other-look.png" });
+  await choose(LOOK);
+  await page
+    .getByRole("button", { name: "Remove queued message", exact: false })
+    .click();
+  await request.getByRole("button", { name: "Deny" }).click();
+  await expect(
+    page.getByText("No files changed.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".turn-line.done")).toHaveCount(
+    LOOK === "new" ? 1 : 0,
+  );
+  await expect(box).toHaveValue("Not sent yet");
   expect(browserErrors).toEqual([]);
   await page.close();
 });

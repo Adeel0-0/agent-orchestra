@@ -152,7 +152,9 @@ check that Rust can open Go's database.
 
 **Done on Linux on 2026-12-28; Windows and macOS are still to do, as is the time to the first
 event of a turn.** Release builds (Go 1.27.5 `-s -w`; Rust musl package) took turns in the same
-cloud container, with made-up data: one session with 50,000 events. Median / p90:
+cloud container (4 processors), with made-up data: one session with 50,000 events, or a Git
+project with 200 files, 5 of them changed. Each value comes from 6 to 240 runs per program.
+Median / p90, or only the median where it says so:
 
 | | Go | Rust |
 |---|---|---|

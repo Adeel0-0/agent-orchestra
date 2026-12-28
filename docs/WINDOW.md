@@ -33,6 +33,11 @@ it every 3 seconds while an agent works, else every 20, and when the window gets
 Nothing in the sidebar moves while the pointer or the keyboard is in it. Text and images that
 weren't sent stay with their session, in this window only.
 
+**New look (preview)** in Settings, Appearance, changes the type, the colours and the layout. It is
+off by default, changes at once and loses nothing. New session, runs and settings still have
+the old layout in it. Its two typefaces (Schibsted Grotesk and Martian Mono, SIL Open Font
+License 1.1) are in `web/src/fonts` and are only loaded in the new look.
+
 | Shortcut | Action |
 | --- | --- |
 | Ctrl+O | Open folder |

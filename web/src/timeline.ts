@@ -26,6 +26,9 @@ export type Entry = {
   tone?: "good" | "info" | "warning";
   url?: string;
   data?: StreamEvent;
+  /** When a tool started and ended, in seconds. */
+  from?: number;
+  until?: number;
 };
 export function mergeEvents(
   current: StreamEvent[],
@@ -73,6 +76,7 @@ export function timeline(events: StreamEvent[]): Entry[] {
         input: e.input,
         output: "",
         status: "running",
+        from: moment(e),
       };
       tools.set(String(e.id), row);
       rows.push(row);
@@ -81,7 +85,10 @@ export function timeline(events: StreamEvent[]): Entry[] {
       if (row) row.output += String(e.chunk ?? "");
     } else if (e.type === "tool.finished") {
       const row = tools.get(String(e.id));
-      if (row) row.status = e.ok ? "done" : row.denied ? "denied" : "failed";
+      if (row) {
+        row.status = e.ok ? "done" : row.denied ? "denied" : "failed";
+        row.until = moment(e);
+      }
     } else if (e.type === "permission.requested") {
       const row: Entry = {
         key,
@@ -157,6 +164,8 @@ export function timeline(events: StreamEvent[]): Entry[] {
   }
   return rows;
 }
+const moment = (event: StreamEvent) =>
+  typeof event.timestamp === "number" ? event.timestamp : undefined;
 /** Only addresses a browser may open; others would start something else. */
 const webAddress = (url: unknown) =>
   typeof url === "string" && /^https?:\/\//i.test(url) ? url : undefined;
@@ -187,17 +196,25 @@ export function splitDiff(diff: string): FileDiff[] {
 export function activity(events: StreamEvent[], fallback: string): string {
   let state = fallback,
     failed = false;
+  // The requests that this turn still needs an answer to. The next turn has its own.
+  const open = new Set<string>();
   for (const e of events) {
     if (e.type === "message.user") {
       state = "running";
       failed = false;
+      open.clear();
     }
     // The server calls such a turn failed too, even when it then ends normally.
     if (e.type === "error") failed = true;
     // The answer is recorded after the agent gets it, so a quick turn may have ended before.
-    if (e.type === "permission.answered" && state === "waiting_permission")
-      state = "running";
-    if (e.type === "permission.requested") state = "waiting_permission";
+    if (e.type === "permission.answered") {
+      open.delete(String(e.request_id));
+      if (state === "waiting_permission" && !open.size) state = "running";
+    }
+    if (e.type === "permission.requested") {
+      open.add(String(e.request_id));
+      state = "waiting_permission";
+    }
     if (e.type === "turn.completed")
       state =
         e.stop_reason !== "end_turn"
