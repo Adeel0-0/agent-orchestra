@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { connect } from "./api";
+import { showTheme, storedTheme } from "./hooks";
 import { showLook, storedLook } from "./look";
 import "./styles.css";
 import "./look.css";
@@ -8,6 +9,7 @@ import "./look-runs.css";
 import "./look-start.css";
 
 showLook(storedLook());
+showTheme(storedTheme());
 const root = createRoot(document.getElementById("root")!);
 root.render(
   <div className="boot-screen" role="status">

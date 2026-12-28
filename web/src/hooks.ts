@@ -57,7 +57,10 @@ export function useSessionEvents(
           const event = JSON.parse(message.data) as StreamEvent;
           if (Number.isInteger(event.seq) && typeof event.type === "string") {
             pending.push(event);
-            if (event.type === "turn.completed" || event.type === "file.changed") {
+            if (
+              event.type === "turn.completed" ||
+              event.type === "file.changed"
+            ) {
               flush();
               callback.current();
             }
@@ -92,20 +95,26 @@ export function useSessionEvents(
     : { events: NO_EVENTS, connection: "connecting" };
 }
 
+export function storedTheme(): Theme {
+  try {
+    const kept = localStorage.getItem("orchestra-theme");
+    return kept === "light" || kept === "dark" ? kept : "system";
+  } catch {
+    return "system";
+  }
+}
+const darkSystem = () => matchMedia("(prefers-color-scheme: dark)");
+/** Also called before the first paint, so that a dark window doesn't start with a white one. */
+export function showTheme(theme: Theme) {
+  document.documentElement.dataset.theme =
+    theme === "system" ? (darkSystem().matches ? "dark" : "light") : theme;
+}
+
 export function useTheme() {
-  const [theme, setTheme] = useState<Theme>(() => {
-    try {
-      return (localStorage.getItem("orchestra-theme") as Theme) || "system";
-    } catch {
-      return "system";
-    }
-  });
+  const [theme, setTheme] = useState<Theme>(storedTheme);
   useEffect(() => {
-    const query = matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      document.documentElement.dataset.theme =
-        theme === "system" ? (query.matches ? "dark" : "light") : theme;
-    };
+    const query = darkSystem();
+    const apply = () => showTheme(theme);
     apply();
     query.addEventListener("change", apply);
     try {

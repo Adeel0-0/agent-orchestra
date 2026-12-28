@@ -4,7 +4,7 @@ import { AgentTable } from "./AgentTable";
 import { AGENTS, agentName } from "./agents";
 import { shortcut } from "./composer";
 import { Dialog } from "./Dialog";
-import { chooseLook, useNewLook } from "./look";
+import { chooseLook, OLD_LOOK_ABOUT, useNewLook } from "./look";
 import { NOTIFY_ABOUT } from "./notify";
 import { startsHere } from "./startsHere";
 import type { Health, Settings, Theme } from "./types";
@@ -147,11 +147,11 @@ function NewSettings({
           </span>
         </Line>
         <Check
-          name="New look (preview)"
-          about="Changes at once, and nothing you wrote or opened is lost."
-          on
+          name="Old look"
+          about={OLD_LOOK_ABOUT}
+          on={false}
           box={look}
-          set={(on) => chooseLook(on ? "new" : "old")}
+          set={(on) => chooseLook(on ? "old" : "new")}
         />
         <Check
           name="Desktop notifications"
@@ -246,14 +246,12 @@ function OldSettings({
         <input
           type="checkbox"
           ref={look}
-          checked={false}
-          onChange={(event) => chooseLook(event.target.checked ? "new" : "old")}
+          checked
+          onChange={(event) => chooseLook(event.target.checked ? "old" : "new")}
         />
         <span>
-          <strong>New look (preview)</strong>
-          <small>
-            Changes at once, and nothing you wrote or opened is lost.
-          </small>
+          <strong>Old look</strong>
+          <small>{OLD_LOOK_ABOUT}</small>
         </span>
       </label>
       <label className="check-field">

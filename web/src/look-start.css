@@ -319,6 +319,39 @@
     margin: 0 auto;
     padding: min(11vh, 84px) 0 var(--button);
   }
+  /* Before there is a connection: the same place and words of the same size. */
+  .boot-screen {
+    display: block;
+    padding: min(20vh, 170px) max(var(--gut), (100% - 720px) / 2) 0;
+    background: var(--page);
+    color: var(--ink2);
+    font-size: var(--read-wide);
+    line-height: 24px;
+    text-align: left;
+  }
+  .boot-mark {
+    display: none;
+  }
+  .boot-error p {
+    max-width: 60ch;
+    margin: var(--s4) 0 22px;
+    font-size: var(--read-wide);
+    line-height: 24px;
+  }
+  .boot-error code {
+    margin: 0;
+    padding: 0;
+    background: none;
+    color: var(--ink);
+    font-size: var(--read);
+  }
+  .boot-error small {
+    display: block;
+    margin-top: 22px;
+    font-size: var(--text);
+    line-height: 20px;
+  }
+  .boot-error h1,
   .first-run h1 {
     margin: 0;
     font: 700 var(--first) / 38px var(--sans);

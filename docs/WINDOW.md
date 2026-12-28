@@ -33,13 +33,13 @@ it every 3 seconds while an agent works, else every 20, and when the window gets
 Nothing in the sidebar moves while the pointer or the keyboard is in it. Text and images that
 weren't sent stay with their session, in this window only.
 
-**New look (preview)** in Settings, Appearance, changes the type, the colours and the layout. It is
-off by default, changes at once and loses nothing. In it, a new session, a race and a relay
-are pages instead of dialogs: write the task, press **Start**, and the session begins with it.
-A page is left with Escape, which never stops an agent. **Search** (Ctrl+K) finds sessions and
-runs of all projects, projects and actions; the search in the list looks inside the sessions.
-Its two typefaces (Schibsted Grotesk and Martian Mono, SIL Open Font
-License 1.1) are in `web/src/fonts` and are only loaded in the new look.
+**The look:** a new session, a race and a relay are pages: write the task, press **Start**, and
+the session begins with it. A page is left with Escape, which never stops an agent. **Search**
+(Ctrl+K) finds sessions and runs of all projects, projects and actions; the search in the list
+looks inside the sessions. The two typefaces (Schibsted Grotesk and Martian Mono, SIL Open Font
+License 1.1) are in `web/src/fonts`. **Old look** in Settings goes back to the look before it,
+until Orchestra is started again: what the page keeps in the browser (look, theme,
+notifications) belongs to one port, and every start has another one.
 
 | Shortcut | Action |
 | --- | --- |
@@ -48,7 +48,7 @@ License 1.1) are in `web/src/fonts` and are only loaded in the new look.
 | F8 | The next thing that needs you, in any project. A request opens over the chat |
 | A / D | Allow / deny the request that has the focus. A lasting or unknown one has no key |
 | Alt+Left | Back to where you were, after F8 went to another session |
-| Ctrl+K | Switch project |
+| Ctrl+K | Search sessions, projects and actions |
 | Ctrl+Shift+P | Focus agent selection |
 | Ctrl+, | Settings |
 | Escape | Close a dialog, or stop a running turn |
