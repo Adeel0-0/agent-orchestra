@@ -1735,3 +1735,11 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Not carried over:** comparing whole answers with Go's word for word. The entries above this one still name Go files; they are in `f85da0c`.
 - **Known:** in this container `verify_stops_what_its_command_left_running` fails, and one step of the browser tests in each look, before and after this change alike.
 - **Next:** GitHub's checks (Windows above all) and the owner's merge; then the first release (the owner publishes it).
+
+## 2026-12-28 Claude: first release, and a README for users
+
+- **Status / writer:** README done, not in a pull request yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `d5819a1` (#96 merged: Go is gone).
+- **Released by the owner:** `v0.1.0`, a pre-release, from `d5819a1`. The published files match `SHA256SUMS`. The license texts of the libraries inside (`THIRD-PARTY-LICENSES.txt`) were collected by hand for it; the next release needs them again. The repository has no `LICENSE` file yet, although README and release say MIT: the owner decides.
+- **README:** for people who want to use the app: pictures, download, first steps, what an agent may do. The rest moved to `docs/COMMAND-LINE.md`, `docs/COORDINATION.md` and `docs/DEVELOPMENT.md`; the part about images is in `docs/WINDOW.md`.
+- **Pictures (`docs/images/`):** the real app with a made-up agent and project, light and dark. Take them again when the look changes.
+- **Next:** the installer for the desktop window (owner, 2026-12-28).
