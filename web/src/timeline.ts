@@ -182,8 +182,11 @@ export function splitDiff(diff: string): FileDiff[] {
   for (const line of diff.split("\n")) {
     if (line.startsWith("diff --git ")) {
       const path = line.match(/ b\/(.+)$/)?.[1] ?? line;
-      file = { path, lines: [], added: 0, removed: 0 };
-      files.push(file);
+      // A file that changes its type comes twice, one after the other: it is one file.
+      if (file?.path !== path) {
+        file = { path, lines: [], added: 0, removed: 0 };
+        files.push(file);
+      }
     }
     if (file) {
       file.lines.push(line);

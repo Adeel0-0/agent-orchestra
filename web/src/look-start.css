@@ -1,0 +1,769 @@
+/* The new look: the first run, the page of a new session, the search, the settings and the
+   questions. Like look.css, on its tokens, and only with data-look="new" on the page. */
+
+:root[data-look="new"] {
+  /* Two sizes that only these pages have: a task is written large, a first page is a title. */
+  --task: 28px;
+  --task-line: 38px;
+  --first: 30px;
+
+  /* ---------- a page over the conversation: that stays as it is, but isn't there ---------- */
+  .workspace[data-page]
+    .conversation
+    > :is(.transcript-wrap, .no-session, .recovery-banner, .composer-area),
+  .workspace[data-page] .changes {
+    visibility: hidden;
+  }
+  /* The hidden parts keep their place and size, so that nothing in them moves meanwhile. */
+  .page {
+    position: absolute;
+    inset: var(--bar) 0 var(--footer);
+    display: flex;
+    flex-direction: column;
+    container: page / inline-size;
+    background: var(--page);
+  }
+  .page-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: var(--s8);
+    scrollbar-width: thin;
+    scrollbar-color: var(--edge) transparent;
+  }
+  /* A request lies over the whole page: there are no changes beside it. */
+  .workspace[data-page="new"] .peek {
+    right: 0;
+    padding-right: var(--end);
+  }
+  .workspace-header h1 {
+    display: flex;
+    align-items: baseline;
+    gap: 0 var(--s2);
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: 700 var(--title) / 28px var(--sans);
+    letter-spacing: -0.011em;
+  }
+  .rail-command.here {
+    background: var(--chosen);
+  }
+  .rail-command.here kbd {
+    color: var(--ink2);
+  }
+  /* The conversation behind the page has no mark, so the foot has it. */
+  .workspace[data-page]:not(:has(.peek, .question))
+    .foot-need:is(.approval, .blocked)
+    > span,
+  .dialog:has(> .question) .dialog-heading h2 {
+    margin: 0 calc(-1 * var(--s4));
+    padding: 0 var(--s4);
+    background: var(--mark);
+    color: var(--mark-ink);
+    font-weight: var(--bold);
+    clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+    animation: swipe 0.22s var(--out);
+  }
+
+  /* The first word of the row stands under the first letter of the list. */
+  .rail-bottom > .settings-link:first-child {
+    margin-left: calc(-1 * var(--s6));
+  }
+
+  /* ---------- a choice that is a word: it opens the list of the others ---------- */
+  .chip {
+    display: inline-flex;
+    min-width: 0;
+  }
+  .chip select {
+    appearance: none;
+    field-sizing: content;
+    min-width: 0;
+    max-width: 100%;
+    height: 28px;
+    padding: 0 18px 0 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: 0;
+    background: var(--chevron) no-repeat right center / var(--icon);
+    color: var(--ink);
+    font-size: var(--text);
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  .chip.strong select {
+    font-weight: var(--half);
+  }
+  .chip select:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--edge);
+    text-underline-offset: 4px;
+  }
+  .chip option {
+    background: var(--raised);
+    font-weight: var(--plain);
+  }
+  .chip.in-title select {
+    font: inherit;
+    letter-spacing: inherit;
+    text-decoration: underline;
+    text-decoration-thickness: var(--thin);
+    text-decoration-color: var(--edge);
+    text-underline-offset: 5px;
+  }
+  .chip.in-title select:hover {
+    text-decoration-color: var(--ink);
+  }
+  .chip.in-title option {
+    font-size: var(--text);
+    letter-spacing: 0;
+  }
+
+  /* ---------- a new session: the task is the page ---------- */
+  .page-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+    width: min(676px, 100cqw - var(--gut) - var(--end));
+    min-height: 100%;
+    margin-left: var(--gut);
+  }
+  .kinds {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 28px;
+  }
+  .kinds label {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s1);
+    padding: var(--s8) 0 0;
+    color: var(--ink2);
+    line-height: 20px;
+    cursor: pointer;
+  }
+  .kinds b {
+    font-size: var(--head);
+    font-weight: 700;
+    line-height: 26px;
+    letter-spacing: -0.008em;
+  }
+  .kinds label:is(:hover, :has(:checked)) b {
+    color: var(--ink);
+  }
+  /* It lies on the rule of the header. */
+  .kinds label:has(:checked)::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: var(--thick);
+    background: var(--ink);
+  }
+  .kinds input,
+  .seg input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: inherit;
+  }
+  :is(.kinds, .seg) label:has(:focus-visible) {
+    outline: var(--thick) solid var(--ink);
+    outline-offset: 3px;
+  }
+  .kinds label:has(:focus-visible) {
+    outline-offset: -2px;
+  }
+  .task textarea {
+    display: block;
+    width: 100%;
+    min-height: 150px;
+    padding: 44px 0 var(--s8);
+    resize: none;
+    field-sizing: content;
+    border: 0;
+    outline: none;
+    background: none;
+    color: var(--ink);
+    font-size: var(--task);
+    line-height: var(--task-line);
+    letter-spacing: -0.014em;
+  }
+  .task textarea.long {
+    font-size: var(--head);
+    line-height: 28px;
+    letter-spacing: -0.005em;
+  }
+  .task .pending-images {
+    padding: 0 0 var(--s8);
+  }
+  .choices {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    column-gap: var(--gut);
+    padding: var(--s6) 0 var(--s4);
+  }
+  .choice {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0 var(--s6);
+    min-width: 0;
+    min-height: 28px;
+  }
+  .choice > span:first-child {
+    flex: none;
+    width: 64px;
+    color: var(--ink3);
+  }
+  .choice .chip {
+    flex: none;
+  }
+  .choice .model-picker {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+  /* Any name can be typed, and the list under it has the known ones. */
+  .choice .model-picker input {
+    padding-right: 18px;
+    background: var(--chevron) no-repeat right center / var(--icon);
+    color: var(--ink);
+    text-overflow: ellipsis;
+  }
+  .choice .model-picker input::placeholder {
+    color: var(--ink);
+  }
+  .choice .chip + .model-picker input,
+  .choice .chip + .model-picker input::placeholder {
+    color: var(--ink2);
+  }
+  /* The list is as wide as the row, so that it ends inside the page. */
+  .choice .model-picker {
+    position: static;
+  }
+  .choice .model-picker ul {
+    top: auto;
+    right: 0;
+    bottom: calc(100% + var(--s1));
+    left: 76px;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    max-height: 240px;
+  }
+  .choice .icon-button {
+    margin-left: auto;
+    color: var(--ink3);
+  }
+  .page-dock {
+    flex: none;
+    margin: 0 var(--end) 0 var(--gut);
+  }
+  .page-write {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0 var(--gut);
+    max-width: 676px;
+    padding: var(--s7) 0 var(--s8);
+    border-top: var(--thin) solid var(--field);
+  }
+  .new-session:has(.task textarea:focus) .page-write::before {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--thin)) 0 auto;
+    height: var(--thick);
+    background: var(--ink);
+  }
+  .task-words {
+    max-width: 78ch;
+    line-height: 20px;
+  }
+  .task-words p {
+    margin: 0 0 var(--s4);
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+  }
+  .task-words .task-tell {
+    margin: 0;
+    color: var(--ink2);
+  }
+  .task-words code,
+  .fix code {
+    font-weight: 440;
+  }
+  .page-write .button {
+    gap: var(--s5);
+  }
+
+  /* ---------- the first run ---------- */
+  .workspace[data-page="first"] .workspace-header::after {
+    display: none;
+  }
+  .workspace[data-page="first"] .header-right {
+    gap: var(--s5);
+    color: var(--ink2);
+  }
+  .first-run {
+    width: min(720px, 100% - 2 * var(--gut));
+    margin: 0 auto;
+    padding: min(11vh, 84px) 0 var(--button);
+  }
+  .first-run h1 {
+    margin: 0;
+    font: 700 var(--first) / 38px var(--sans);
+    letter-spacing: -0.018em;
+  }
+  .first-lead {
+    margin: var(--s4) 0 22px;
+    color: var(--ink2);
+    font-size: var(--read-wide);
+    line-height: 24px;
+  }
+  .first-open {
+    display: flex;
+    align-items: center;
+    gap: var(--s8);
+    color: var(--ink2);
+  }
+  .first-open .button {
+    gap: var(--s5);
+  }
+  .first-run .agents {
+    margin-top: 56px;
+  }
+  .first-note,
+  .settings-note {
+    max-width: 66ch;
+    margin: var(--s8) 0 0;
+    color: var(--ink2);
+    line-height: 20px;
+    text-wrap: pretty;
+  }
+  .first-note strong {
+    color: var(--ink);
+    font-weight: var(--half);
+  }
+
+  /* ---------- the agents of this computer ---------- */
+  .agents-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 36px;
+  }
+  .agents-heading h2 {
+    margin: 0;
+    font-size: var(--read);
+    font-weight: var(--bold);
+  }
+  .agents-heading [aria-disabled="true"] {
+    color: var(--off-ink);
+    text-decoration: none;
+    cursor: default;
+  }
+  .agents table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+  }
+  .agents tbody tr {
+    height: 48px;
+    border-top: var(--thin) solid var(--rule);
+  }
+  .agents tbody tr:last-child {
+    border-bottom: var(--thin) solid var(--rule);
+  }
+  .agents .agent-name {
+    width: 132px;
+  }
+  .agents .agent-word {
+    width: 148px;
+  }
+  .agents tbody th {
+    padding: 0;
+    font-size: var(--read);
+    font-weight: var(--bold);
+    text-align: left;
+  }
+  .agents tbody td {
+    padding: var(--s2) 0;
+    line-height: 20px;
+  }
+  .agents tbody .agent-state {
+    color: var(--ink2);
+  }
+  .agent-state svg {
+    margin: 0 5px 0 -3px;
+    color: var(--ink);
+    vertical-align: -2px;
+  }
+  .agent-about {
+    color: var(--ink3);
+  }
+  .fix {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--s7);
+    overflow-wrap: anywhere;
+  }
+  .fix-copy {
+    flex: none;
+    min-width: 54px;
+    text-align: right;
+  }
+
+  /* ---------- finding things ---------- */
+  .dialog:has(> .finder-field) {
+    top: 0;
+    bottom: auto;
+    width: min(640px, 100vw - 40px);
+    max-height: min(540px, 100vh - min(14vh, 116px) - 64px);
+    margin: min(14vh, 116px) auto 0;
+    padding: 0;
+    overflow: hidden;
+  }
+  .dialog:has(> .finder-field)[open] {
+    display: flex;
+    flex-direction: column;
+  }
+  /* The line at the foot stays lit: what needs you, and the keys of this list. */
+  .workspace:not([data-page="first"])
+    > .dialog:has(> :is(.finder-field, .settings-page))::backdrop {
+    bottom: var(--footer);
+  }
+  .finder-field,
+  .finder-field:focus {
+    flex: none;
+    height: 56px;
+    margin: 0 var(--s9);
+    padding: 0 var(--button) 0 0;
+    border: 0;
+    border-bottom: var(--thin) solid var(--hard);
+    border-radius: 0;
+    outline: none;
+    background: none;
+    color: var(--ink);
+    font-size: var(--head);
+    letter-spacing: -0.005em;
+  }
+  .finder-list {
+    min-height: 0;
+    padding: var(--s2) 0 var(--s5);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--edge) transparent;
+  }
+  /* Its title is only said; the way out stands at the end of the field. */
+  .dialog:has(> .finder-field) .dialog-heading {
+    position: absolute;
+    z-index: 1;
+    top: 14px;
+    right: var(--s7);
+    margin: 0;
+  }
+  .dialog:has(> .finder-field) h2 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .dialog:has(> .finder-field) h3 {
+    margin: 0;
+    padding: var(--s6) var(--s9) var(--s2);
+    color: var(--ink3);
+    font-size: var(--small);
+    font-weight: var(--plain);
+    line-height: 16px;
+  }
+  .finder-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--s8);
+    height: var(--button);
+    padding: 0 var(--s9);
+    cursor: pointer;
+  }
+  .finder-row[aria-selected="true"] {
+    background: var(--chosen);
+  }
+  /* A long title leaves room for where it is. */
+  .finder-title {
+    display: grid;
+    grid-template-columns: fit-content(72%) minmax(0, 1fr);
+    align-items: baseline;
+    gap: 9px;
+  }
+  .finder-title > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: var(--half);
+  }
+  .finder-title small {
+    color: var(--ink3);
+    font-size: var(--text);
+    font-weight: var(--plain);
+  }
+  .finder-row[aria-selected="true"] small {
+    color: var(--ink2);
+  }
+  .finder-title mark {
+    background: none;
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-thickness: var(--thick);
+    text-underline-offset: 3px;
+  }
+  .finder-state {
+    color: var(--ink2);
+    font-size: var(--small);
+  }
+  .finder-state.fault {
+    color: var(--fail);
+  }
+  .finder-more,
+  .finder-none,
+  .finder-fresh {
+    margin: 0;
+    padding: var(--s3) var(--s9);
+    color: var(--ink2);
+    line-height: 20px;
+  }
+  .finder-none {
+    padding-block: var(--s6);
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+  }
+  .finder-fresh {
+    flex: none;
+    border-top: var(--thin) solid var(--rule);
+  }
+
+  /* ---------- settings: a name, and its control at the end of the line ---------- */
+  .dialog:has(> .settings-page) {
+    width: min(640px, 100vw - 40px);
+    max-height: calc(100vh - min(9vh, 72px) - var(--footer) - var(--s8));
+    margin-top: min(9vh, 72px);
+    overflow-y: auto;
+  }
+  .settings-page > section {
+    margin-bottom: var(--s10);
+  }
+  .settings-page h3,
+  .settings-page .agents-heading h2 {
+    margin: 0;
+    font-size: var(--read);
+    font-weight: var(--bold);
+    line-height: 36px;
+  }
+  .line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 var(--gut);
+    min-height: 46px;
+    padding: var(--s2) 0;
+    border-top: var(--thin) solid var(--rule);
+  }
+  .settings-page > section .line:last-child {
+    border-bottom: var(--thin) solid var(--rule);
+  }
+  .line small {
+    grid-column: 1;
+    max-width: 62ch;
+    padding-bottom: var(--s3);
+    color: var(--ink2);
+    font-size: var(--text);
+    line-height: 20px;
+    text-wrap: pretty;
+  }
+  .line-name {
+    padding: var(--s3) 0;
+    line-height: 20px;
+  }
+  .line input[type="checkbox"] {
+    width: var(--s8);
+    height: var(--s8);
+    margin: 0;
+    accent-color: var(--solid);
+  }
+  .seg {
+    display: flex;
+    gap: var(--s8);
+  }
+  .seg label {
+    position: relative;
+    padding: 3px 0;
+    border-bottom: var(--thick) solid transparent;
+    color: var(--ink2);
+    line-height: 20px;
+    cursor: pointer;
+  }
+  .seg label:hover {
+    color: var(--ink);
+  }
+  .seg label:has(:checked) {
+    border-color: var(--ink);
+    color: var(--ink);
+    font-weight: var(--bold);
+  }
+  .settings-page .agent-word {
+    width: 120px;
+  }
+  .settings-page .settings-note {
+    margin: var(--s6) 0 var(--s10);
+  }
+  .keys {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 var(--button);
+    margin: 0;
+  }
+  .keys > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s6);
+    min-height: 34px;
+    border-top: var(--thin) solid var(--rule);
+  }
+  .keys dd {
+    flex: none;
+    margin: 0;
+  }
+  .keys kbd {
+    color: var(--ink2);
+    font-weight: var(--half);
+  }
+
+  /* ---------- the folder and the question ---------- */
+  .folder input {
+    font-family: var(--mono);
+    font-size: var(--text);
+  }
+  .dialog-actions {
+    justify-content: flex-start;
+    margin-top: var(--s9);
+  }
+  .dialog > .global-error {
+    margin: 0 0 var(--s6);
+    padding-top: 0;
+    overflow-wrap: anywhere;
+  }
+
+  /* ---------- window sizes ---------- */
+  @container page (width >= 1000px) {
+    .page-grid {
+      grid-template-columns: var(--column) minmax(0, var(--margin));
+      grid-template-rows: auto 1fr;
+      column-gap: var(--s12);
+      width: auto;
+      margin-right: var(--end);
+    }
+    .choices {
+      grid-area: 1 / 2 / span 2;
+      grid-template-columns: minmax(0, 1fr);
+      position: sticky;
+      top: 0;
+      align-self: start;
+      padding: var(--s8) 0;
+    }
+    .choice .model-picker ul {
+      top: calc(100% + var(--s1));
+      bottom: auto;
+    }
+    .page-write {
+      grid-template-columns: var(--column) minmax(0, var(--margin));
+      gap: 0 var(--s12);
+      justify-items: start;
+      max-width: none;
+    }
+    .page-write .button {
+      margin-top: var(--s4);
+    }
+  }
+  @media (width <= 900px) {
+    --task: 22px;
+    --task-line: 30px;
+    .task textarea {
+      min-height: 110px;
+      padding-top: var(--s10);
+    }
+    .workspace-header h1 {
+      font-size: 17px;
+      line-height: 24px;
+    }
+  }
+  @media (height < 640px) {
+    --first: 24px;
+    .first-run {
+      padding-top: var(--s9);
+    }
+    .first-run h1 {
+      line-height: 32px;
+    }
+    .first-lead {
+      margin: var(--s2) 0 var(--s6);
+    }
+    .first-run .agents {
+      margin-top: var(--s10);
+    }
+    .agents tbody tr {
+      height: 38px;
+    }
+    .kinds label {
+      padding-top: var(--s5);
+    }
+    .dialog:has(> .finder-field) {
+      max-height: calc(100vh - 100px);
+      margin-top: 44px;
+    }
+    .dialog:has(> .settings-page) {
+      max-height: calc(100vh - var(--footer) - 2 * var(--s6));
+      margin-top: var(--s6);
+    }
+  }
+
+  /* Contrast themes: the system's colours carry what tints carry elsewhere. */
+  @media (forced-colors: active) {
+    .finder-row[aria-selected="true"],
+    .rail-command.here {
+      outline: var(--thick) solid Highlight;
+      outline-offset: calc(-1 * var(--thick));
+    }
+    .kinds label:has(:checked)::before,
+    .new-session:has(.task textarea:focus) .page-write::before {
+      forced-color-adjust: none;
+      background: Highlight;
+    }
+    .seg label:not(:has(:checked)) {
+      border-color: Canvas;
+    }
+    .chip:not(.in-title) select {
+      border-bottom: var(--thin) solid ButtonText;
+    }
+    .workspace[data-page]:not(:has(.peek, .question))
+      .foot-need:is(.approval, .blocked)
+      > span,
+    .dialog:has(> .question) .dialog-heading h2 {
+      forced-color-adjust: none;
+      background: Mark;
+      color: MarkText;
+    }
+  }
+}

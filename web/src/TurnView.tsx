@@ -18,7 +18,7 @@ import {
 const NO_PART: Part = { key: "none", steps: [], rest: [] };
 
 /** A time that runs. It keeps the room of its widest value, so nothing beside it moves. */
-function Clock({ since }: { since: number }) {
+export function Clock({ since }: { since: number }) {
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now() / 1000), 1000);
@@ -83,7 +83,7 @@ function EndWords({
 }
 
 /** The line every turn ends in: open while the agent works, closed when it is done. */
-function TurnLine({
+export function TurnLine({
   end,
   turn,
   agent,

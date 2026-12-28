@@ -2,7 +2,7 @@
 export type Sign = "pen" | "end" | "fault";
 export type Words = { text: string; sign?: Sign };
 
-const OTHERS = new Map([
+export const OTHERS: ReadonlyMap<string, string> = new Map([
   ["cancelling", "Stopping"],
   ["interrupted", "Interrupted"],
   ["cleanup_failed", "Needs attention"],

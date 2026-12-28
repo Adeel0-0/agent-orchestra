@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ChevronDown, PanelLeft, PanelRight, Plus } from "lucide-react";
 import { shortcut } from "./composer";
 import { useNewLook } from "./look";
@@ -75,6 +76,18 @@ function Amount({
   );
 }
 
+/** In the new look it isn't part of the header: it works while the page behind an open drawer
+ * doesn't, and comes before the list for the Tab key. */
+export const RailToggle = ({ toggle }: { toggle: () => void }) => (
+  <button
+    className="icon-button rail-toggle"
+    aria-label="Toggle projects"
+    onClick={toggle}
+  >
+    <PanelLeft size={17} />
+  </button>
+);
+
 export function WorkspaceHeader({
   project,
   title,
@@ -85,6 +98,8 @@ export function WorkspaceHeader({
   toggleRail,
   toggleDiff,
   newSession,
+  page = null,
+  openSettings = null,
 }: {
   /** The open project's name, or null before one is open. */
   project: string | null;
@@ -96,18 +111,38 @@ export function WorkspaceHeader({
   toggleRail: () => void;
   toggleDiff: () => void;
   newSession: () => void;
+  /** The title of a page that stands over the conversation; what belongs to that isn't shown. */
+  page?: ReactNode;
+  /** On the first run there is no list yet to open the settings from, and no title. */
+  openSettings?: (() => void) | null;
 }) {
   const isNew = useNewLook(),
     state = session && <State {...session} />;
+  if (page || openSettings)
+    return (
+      <header className="workspace-header">
+        {page && (
+          <div className="header-context">
+            <h1>{page}</h1>
+          </div>
+        )}
+        {openSettings && (
+          <div className="header-right">
+            <button
+              className="link-button"
+              aria-label="Settings"
+              onClick={openSettings}
+            >
+              Settings
+            </button>
+            <kbd aria-hidden="true">{shortcut(",").replace("+", " ")}</kbd>
+          </div>
+        )}
+      </header>
+    );
   return (
     <header className="workspace-header">
-      <button
-        className="icon-button rail-toggle"
-        aria-label="Toggle projects"
-        onClick={toggleRail}
-      >
-        <PanelLeft size={17} />
-      </button>
+      {!isNew && <RailToggle toggle={toggleRail} />}
       <div className="header-context">
         {isNew ? (
           <>

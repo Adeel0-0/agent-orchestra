@@ -41,6 +41,7 @@ export function DiffPane({
   refresh,
   close,
   restore,
+  behind = false,
   children,
 }: {
   diff: DiffResult | null;
@@ -56,6 +57,8 @@ export function DiffPane({
   close: () => void;
   /** The file and place the user was reading, when they come back. */
   restore: { file: string; diffTop: number } | null;
+  /** An open drawer lies over it. */
+  behind?: boolean;
   children?: ReactNode;
 }) {
   const isNew = useNewLook();
@@ -78,7 +81,7 @@ export function DiffPane({
   }, [files, restore, selected?.path]);
   const empty = emptyText(diff, error, status);
   return (
-    <aside className="changes" aria-label="Changes">
+    <aside className="changes" aria-label="Changes" inert={behind}>
       <div className="pane-heading">
         <FileDiff size={16} />
         <h2>Changes</h2>

@@ -1689,6 +1689,17 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Checks:** its tests with Go and with Rust (`parity.sh` now runs them with both programs), three Go programs broken on purpose, and 50,000 made-up events.
 - **Next:** the owner runs it on their PC; the speed on Windows; the rest of the trial; the switch.
 
+## 2026-12-28 Claude: the rest of D's look (step 3, second part)
+
+- **Status / writer:** done and reviewed; writer Claude, released. Branch `claude/new-look-2`, `main` with #92 merged in, its own pull request into `main`. The new look stays behind its setting, off by default.
+- **Changed (only `web/`, `dist`, `docs/WINDOW.md`):** in the new look, first run, new session (one agent, race or relay on one page; Start makes the session and sends), one search for sessions, projects and actions (Ctrl+K), settings, and race and relay as pages. Built by two agents in two worktrees and joined by hand: the page of a new session lies over a run page, and leaving it comes back to the run (`paged`, `onRun`, `away` in `App.tsx`). `App.tsx` 1,928 to about 1,850 lines. No new packages, no server code. JS and CSS 533 to 616 KB.
+- **Old look:** 75 pictures against `main`: 65 equal; Settings (the help text of the notifications was wrong) and "Switch project" (the cursor starts in the search field, no longer on the close button) differ on purpose. The focus comes back when a dialog closes.
+- **Correction:** #89 said at first that the help text of "Desktop notifications" was corrected. It was not; it is now.
+- **Reviews (`code-reviewer`, two):** run pages 1 high, 4 medium, 4 low; start pages and join 1 medium, 4 low; all fixed. The high one: Cancel worked while "Keep and merge" ran, so the question closed although the merge and the deletions went on, and an error was lost. **Seen only by eye after the join:** the run page's rules hid the title of the new session page and the Settings link of the first run; a test has them now.
+- **Checks:** 188 unit tests; all 6 browser tests in both looks on Rust and on Go, one run each, normal limits; 67 scenes measured (contrast, text size, overflow, one yellow mark, none on the first run). On Go the commit step can still fail with the known index lock (fixed in Rust only); it did in some of the runs before. Not tested: real agents, the desktop window, a screen reader, macOS and Linux.
+- **Next:** the owner tries the new look with real work and decides whether it becomes the default; then the old look can go. Open owner decisions: separate copies by default, commit together with merge, `remark-gfm` for tables. Known and small: a run's title is cut in the middle of a word after 48 characters; a race can't say what an agent's own tests gave (the server doesn't tell).
+- **Design:** `D:\orchestra-design` (`BUILD-3B.md`, both reports, `preview/app-*.png`), uncommitted there.
+
 ## 2026-12-28 Claude: the speed on Windows
 
 - **Status / writer:** done, documents only; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `6fb84fc` (#92 merged, all 20 checks green).

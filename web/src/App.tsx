@@ -1,24 +1,14 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
   type FormEvent,
-  type ReactNode,
 } from "react";
-import {
-  AudioLines,
-  FolderOpen,
-  Plus,
-  X,
-  MessageSquare,
-  Check,
-  ArrowUpRight,
-  ShieldCheck,
-} from "lucide-react";
+import { flushSync } from "react-dom";
+import { FolderOpen, Plus, X, MessageSquare } from "lucide-react";
+import { AGENTS, agentName } from "./agents";
 import { ConfirmError, type Api } from "./api";
 import type {
   Project,
@@ -28,27 +18,58 @@ import type {
   DiffResult,
   ReviewState,
   Run,
+  RunMember,
 } from "./types";
 import { useSessionEvents, useTheme } from "./hooks";
 import { activity, latestVerify, splitDiff } from "./timeline";
-import { WorkspaceHeader } from "./Header";
-import { chooseLook, useNewLook } from "./look";
+import { Dialog, Speaker, Spoken } from "./Dialog";
+import {
+  FolderDialog,
+  ProjectsDialog,
+  RecoverDialog,
+  SessionDialog,
+} from "./Dialogs";
+import { ErrorLine } from "./ErrorLine";
+import { Finder, type Action } from "./Finder";
+import { RailToggle, WorkspaceHeader } from "./Header";
+import { useNewLook } from "./look";
 import { MessageBox } from "./MessageBox";
+import { NewSession, NewSessionTitle } from "./NewSession";
+import {
+  cleared,
+  freshTask,
+  onPage,
+  runBody,
+  taskProblem,
+  written,
+  type Kind,
+  type Task,
+} from "./newTask";
 import { Rail } from "./Rail";
 import { SessionList } from "./SessionList";
+import { SettingsDialog } from "./SettingsDialog";
 import { Transcript } from "./Transcript";
+import { useFocusBack } from "./useFocusBack";
 import { useRail } from "./useRail";
+import { useRuns } from "./useRuns";
+import { Welcome } from "./Welcome";
 import { DiffPane } from "./DiffPane";
 import { ReviewBar } from "./ReviewBar";
+import { RunPage } from "./RunPage";
 import { RunForm, RunView } from "./Runs";
-import { nextNeed, stableOrder, type Need } from "./attention";
+import { runName } from "./runWords";
+import { nextNeed, sessionKey, stableOrder, type Need } from "./attention";
 import { Foot, needWords, RequestPeek } from "./Needs";
 import { useAttention } from "./useAttention";
-import { COMMANDS, parseCommand, type Command } from "./commands";
+import {
+  commandHelp,
+  parseCommand,
+  unknownCommand,
+  type Command,
+} from "./commands";
 import { isFresh, notificationFor } from "./notify";
-import { imageProblem, readBase64, type PendingImage } from "./images";
+import { readImages, type PendingImage } from "./images";
 import { shortcut } from "./composer";
-import { ACCESS_LEVELS, accessName, accessText } from "./access";
 import { QueueList } from "./QueueList";
 import {
   enqueue,
@@ -70,81 +91,13 @@ function storedNotify(): boolean {
   }
 }
 
-const AGENTS = [
-  { id: "codex", name: "Codex" },
-  { id: "claude", name: "Claude Code" },
-  { id: "antigravity", name: "Antigravity" },
-  { id: "openrouter", name: "OpenRouter" },
-];
-const agentName = (id: string) =>
-  AGENTS.find((agent) => agent.id === id)?.name ?? id;
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
-/** What a screen reader should say. A dialog hides everything outside it, so an open one
- * repeats it. */
-const Spoken = createContext("");
-const Speaker = () => (
-  <p className="unseen" aria-live="polite">
-    {useContext(Spoken)}
-  </p>
-);
-
 /** A second press of the answer key within this time belongs to the answer before. */
 const SECOND_PRESS_MS = 700,
   NOTE_MS = 9000;
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
-
-function Dialog({
-  title,
-  children,
-  close,
-  label,
-  error,
-  wide,
-}: {
-  title: string;
-  children: ReactNode;
-  close: () => void;
-  label?: string;
-  error?: string;
-  wide?: boolean;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
-  return (
-    <dialog
-      ref={dialog}
-      className={wide ? "dialog wide" : "dialog"}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-    >
-      <div className="dialog-heading">
-        <h2>{title}</h2>
-        <button
-          className="icon-button"
-          aria-label={label ?? `Close ${title.toLowerCase()}`}
-          onClick={close}
-        >
-          <X size={18} />
-        </button>
-      </div>
-      {error && (
-        <p className="global-error" role="alert">
-          {error}
-        </p>
-      )}
-      {children}
-      <Speaker />
-    </dialog>
-  );
-}
 
 const dropImages = (images: PendingImage[]) =>
   images.forEach((image) => URL.revokeObjectURL(image.url));
@@ -152,12 +105,16 @@ const dropImages = (images: PendingImage[]) =>
 /** Where the user was before a jump to another session. */
 type Place = {
   projectId: string;
-  sessionId: string;
+  sessionId: string | null;
+  /** The page of a new session was open over it. */
+  page: boolean;
   title: string;
   top: number;
   file: string;
   diffTop: number;
   focus: Element | null;
+  /** The page of a run that lay over it. */
+  run: string | null;
 };
 
 export function App({ api }: { api: Api }) {
@@ -185,25 +142,35 @@ export function App({ api }: { api: Api }) {
     [starting, setStarting] = useState(false),
     [submitting, setSubmitting] = useState(false);
   const [dialog, setDialog] = useState<
-      "folder" | "session" | "settings" | "projects" | "run" | "recover" | null
+      "folder" | "settings" | "projects" | "recover" | null
     >(null),
     [folder, setFolder] = useState(""),
-    [sessionAgent, setSessionAgent] = useState("codex"),
-    [sessionModel, setSessionModel] = useState(""),
-    [permission, setPermission] = useState("edit"),
-    [isolated, setIsolated] = useState(false),
     [modalBusy, setModalBusy] = useState(false);
+  // The next session, while it is only a task. In the new look it is a page over the
+  // conversation, which stays as it is behind it; in the old look it is a dialog.
+  const [task, setTask] = useState<Task>(() => freshTask("codex", "", "edit")),
+    [taskOpen, setTaskOpen] = useState(false),
+    [taskHint, setTaskHint] = useState("");
+  const taskBox = useRef<HTMLTextAreaElement>(null),
+    taskAgent = useRef<HTMLSelectElement>(null),
+    beforeTask = useRef<Element | null>(null);
   const [diff, setDiff] = useState<DiffResult | null>(null),
     [diffError, setDiffError] = useState(""),
     [review, setReview] = useState<ReviewState | null>(null),
     [showDiff, setShowDiff] = useState(innerWidth >= 1150),
     [filter, setFilter] = useState("");
   const composer = useRef<HTMLTextAreaElement>(null),
-    projectSearch = useRef<HTMLInputElement>(null),
     agentSelect = useRef<HTMLSelectElement>(null),
     submittedSeq = useRef(0);
   const { theme, setTheme } = useTheme(),
     isNew = useNewLook();
+  // A run is a page in the new look, in the place of the conversation; else a dialog. The page
+  // of a new session lies over it, and leaving that one comes back to the run.
+  const [runView, setRunView] = useState<string | null>(null),
+    paged = isNew && taskOpen,
+    onRun = isNew && runView !== null && !paged,
+    away = paged || onRun,
+    afterPage = useRef<Element | null>(null);
   // Each selection has its own request generation, including A -> B -> A.
   // A slow response from an earlier selection must never replace this view.
   const projectScope = useRef({ key: projectId, request: 0 });
@@ -217,10 +184,10 @@ export function App({ api }: { api: Api }) {
     session = sessions.find((item) => item.id === sessionId);
   const modelsOf = (id: string) =>
     health.find((item) => item.id === id)?.models ?? [];
-  const allModels = modelsOf("openrouter");
   // Before a project is open there is nothing to compare.
   const diffOpen = showDiff && Boolean(project);
-  const rail = useRail(isNew, diffOpen);
+  useFocusBack(dialog !== null || (taskOpen && !isNew));
+  const rail = useRail(isNew, diffOpen && !away);
   const files = useMemo(() => splitDiff(diff?.diff ?? ""), [diff?.diff]);
 
   useEffect(() => {
@@ -254,8 +221,6 @@ export function App({ api }: { api: Api }) {
         setProjects(list);
         setSettings(preferences);
         setAgent(preferences.default_player);
-        setSessionAgent(preferences.default_player);
-        setPermission(preferences.permission);
         setNativePicker(capabilities.native_folder_picker);
         if (list.length) setProjectId(list[0].id);
       })
@@ -296,7 +261,7 @@ export function App({ api }: { api: Api }) {
         if (goal) {
           setSessionId(goal.id);
           takeDraft(goal.id);
-        }
+        } else if (isNew) openTask(); // nothing to read here yet
       })
       .catch((e) => {
         if (!abort.signal.aborted) setError(message(e));
@@ -310,30 +275,11 @@ export function App({ api }: { api: Api }) {
     }
     setStarting(false);
   }, [sessionId]);
-  const [runs, setRuns] = useState<Run[]>([]),
-    [runView, setRunView] = useState<string | null>(null);
+  const [runs, refreshRuns] = useRuns(api, projectId);
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
   async function addImages(files: File[]) {
-    setError("");
-    let count = pendingImages.length;
-    const added: PendingImage[] = [];
-    for (const file of files) {
-      const problem = imageProblem(file, count);
-      if (problem) {
-        setError(problem);
-        continue;
-      }
-      try {
-        added.push({
-          media_type: file.type,
-          data: await readBase64(file),
-          url: URL.createObjectURL(file),
-        });
-        count++;
-      } catch {
-        setError("That image could not be read.");
-      }
-    }
+    const { added, problem } = await readImages(files, pendingImages.length);
+    setError(problem);
     if (added.length) setPendingImages((list) => [...list, ...added]);
   }
   function removeImage(index: number) {
@@ -347,9 +293,12 @@ export function App({ api }: { api: Api }) {
   const drafts = useRef(
     new Map<string, { text: string; images: PendingImage[] }>(),
   );
+  const unsent = useRef({ text: "", images: pendingImages });
+  unsent.current = { text: prompt, images: pendingImages };
   function putDraftAway() {
-    if (sessionId && (prompt || pendingImages.length))
-      drafts.current.set(sessionId, { text: prompt, images: pendingImages });
+    const { text, images } = unsent.current;
+    if (sessionId && (text || images.length))
+      drafts.current.set(sessionId, { text, images });
     setPrompt("");
     setPendingImages([]);
     setRecalled(null);
@@ -380,6 +329,7 @@ export function App({ api }: { api: Api }) {
     lastNeed = useRef<string | null>(null),
     cameFrom = useRef<Element | null>(null),
     answerKey = useRef<{ key: string; at: number } | null>(null),
+    closedAt = useRef(0),
     order = useRef<string[]>([]);
   const [hint, setHint] = useState(""),
     [notify, setNotify] = useState(storedNotify),
@@ -390,7 +340,15 @@ export function App({ api }: { api: Api }) {
     setHint("");
     setRecalled(null);
   }, [sessionId]);
+  /** Opens a race or relay. After it, the focus is where it was, or in the message box. */
+  function openRun(id: string) {
+    setTaskOpen(false);
+    afterPage.current = composer.current;
+    setRunView(id);
+  }
   function pickSession(id: string) {
+    setRunView(null);
+    setTaskOpen(false);
     setHome(null);
     setRestore(null);
     setPeek(null);
@@ -399,8 +357,11 @@ export function App({ api }: { api: Api }) {
     setSessionId(id);
     takeDraft(id);
   }
-  function openProject(id: string) {
+  /** Opens a project; with `page` the page of a new session stays, and is about this one. */
+  function openProject(id: string, page = false) {
+    setTaskOpen(page);
     if (id === projectId) return;
+    setRunView(null);
     setHome(null);
     setRestore(null);
     setPeek(null);
@@ -409,6 +370,9 @@ export function App({ api }: { api: Api }) {
   }
   /** Opens a session of any project, and leaves the keyboard in the message box. */
   function goTo(project: string, id: string) {
+    afterPage.current = composer.current;
+    // The message box can take the focus only when the page is gone.
+    if (paged) flushSync(() => setTaskOpen(false));
     if (project === projectId) pickSession(id);
     else {
       wanted.current = id;
@@ -472,23 +436,6 @@ export function App({ api }: { api: Api }) {
     }
     setNotify(on);
   }
-  const refreshRuns = useCallback(async () => {
-    if (!projectId) {
-      setRuns([]);
-      return;
-    }
-    try {
-      const list = await api.request<Run[]>(`/api/projects/${projectId}/runs`);
-      if (projectScope.current.key === projectId)
-        setRuns((shown) => (same(shown, list) ? shown : list));
-    } catch {
-      // The run list is secondary; sessions still work without it.
-    }
-  }, [api, projectId]);
-  useEffect(() => {
-    setRuns([]);
-    void refreshRuns();
-  }, [refreshRuns]);
   async function startRun(body: Record<string, unknown>) {
     if (!projectId) return;
     setModalBusy(true);
@@ -499,8 +446,8 @@ export function App({ api }: { api: Api }) {
         "POST",
         body,
       );
-      setDialog(null);
-      setRunView(run.id);
+      setTask((now) => cleared(now, String(body.prompt), []));
+      openRun(run.id);
       await refreshRuns();
       await refreshSessions();
     } catch (e) {
@@ -672,7 +619,7 @@ export function App({ api }: { api: Api }) {
         path: path.trim(),
       });
       setProjects(await api.request<Project[]>("/api/projects"));
-      openProject(added.id);
+      openProject(added.id, paged);
       setDialog(null);
       setFolder("");
       rail.chosen();
@@ -700,35 +647,128 @@ export function App({ api }: { api: Api }) {
       }
     } else setDialog("folder");
   }
-  function newSession() {
+  /** Starts a new session: the page, or in the old look its dialog. What was written there and
+   * not sent is still there. */
+  function openTask(kind?: Kind) {
     if (!projectId) {
       void openFolder();
       return;
     }
-    setSessionAgent(agent || settings.default_player);
-    setSessionModel(model);
-    setPermission(settings.permission);
-    setIsolated(false);
-    setDialog("session");
+    if (!paged) beforeTask.current = document.activeElement;
+    setPeek(null);
+    setError("");
+    setTaskHint("");
+    setTask((now) =>
+      paged || (isNew && written(now))
+        ? { ...now, kind: kind ?? now.kind }
+        : {
+            ...now,
+            kind: kind ?? "one",
+            agent: agent || settings.default_player,
+            model,
+            access: settings.permission,
+            separate: false,
+          },
+    );
+    setTaskOpen(true);
+    taskBox.current?.focus(); // when it was open already
   }
-  async function createSession(
-    chosenAgent: string,
-    chosenModel: string,
-    chosenPermission: string,
-    chosenIsolated = false,
-  ): Promise<Session> {
+  /** Back to what is behind the page, and to the place the user came from. */
+  function leaveTask() {
+    flushSync(() => setTaskOpen(false));
+    const before = beforeTask.current;
+    if (
+      before instanceof HTMLElement &&
+      before !== document.body &&
+      before.checkVisibility({ checkVisibilityCSS: true })
+    )
+      before.focus({ preventScroll: true });
+    else composer.current?.focus();
+  }
+  // An empty page doesn't become a dialog when the look changes under it.
+  useEffect(() => {
+    if (!isNew) setTaskOpen((open) => open && written(task));
+  }, [isNew]);
+  /** Start: the session and its first message, or the run. */
+  async function startTask() {
+    setTaskHint("");
+    setError("");
+    const command = onPage(parseCommand(task.text), task);
+    if (command) {
+      setError(command.error ?? "");
+      setTaskHint(command.hint ?? "");
+      setTask((now) => ({ ...now, ...command.change }));
+      return;
+    }
+    const problem = taskProblem(task);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    if (task.kind !== "one") {
+      await startRun(runBody(task));
+      return;
+    }
+    const { text, images } = task;
+    await deliver(text, [...images], { ...task, leave: true }, () => {
+      setTaskOpen(false);
+      setTask((now) => cleared(now, text, images));
+    });
+  }
+  /** The old look's way: a session without a message. */
+  async function createEmpty() {
+    setModalBusy(true);
+    try {
+      await createSession(task);
+      setTaskOpen(false);
+      // Written in the new look: it goes on in the message box.
+      if (written(task) && !prompt && !pendingImages.length) {
+        setPrompt(task.text);
+        setPendingImages([...task.images]);
+        setTask((now) => cleared(now, task.text, task.images));
+      }
+      composer.current?.focus();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setModalBusy(false);
+    }
+  }
+  async function addTaskImages(files: File[]) {
+    const { added, problem } = await readImages(files, task.images.length);
+    setError(problem);
+    if (added.length)
+      setTask((now) => ({ ...now, images: [...now.images, ...added] }));
+  }
+  function removeTaskImage(index: number) {
+    URL.revokeObjectURL(task.images[index].url);
+    setTask((now) => ({
+      ...now,
+      images: now.images.filter((_, at) => at !== index),
+    }));
+  }
+  async function createSession({
+    agent: player,
+    model: wantedModel,
+    access: permission,
+    separate,
+    leave,
+  }: Pick<Task, "agent" | "model" | "access" | "separate"> & {
+    /** What is written in the session that is open now stays there. */
+    leave?: boolean;
+  }): Promise<Session> {
     if (!projectId) throw new Error("Open a project first.");
-    if (chosenAgent === "openrouter" && !chosenModel.trim())
+    if (player === "openrouter" && !wantedModel.trim())
       throw new Error("Choose an OpenRouter model.");
     const scope = viewScope.current;
     const created = await api.request<Session>(
       `/api/projects/${projectId}/sessions`,
       "POST",
       {
-        player: chosenAgent,
-        model: chosenModel.trim() || null,
-        permission: chosenPermission,
-        ...(chosenIsolated ? { isolated: true } : {}),
+        player,
+        model: wantedModel.trim() || null,
+        permission,
+        ...(separate ? { isolated: true } : {}),
       },
     );
     if (viewScope.current !== scope)
@@ -737,8 +777,10 @@ export function App({ api }: { api: Api }) {
       );
     // Invalidate a list request started before this session was created.
     ++projectScope.current.request;
+    if (leave) putDraftAway();
     setSessions((list) => [created, ...list]);
     setSessionId(created.id);
+    setRunView(null);
     setAgent(created.player);
     setModel(created.model ?? "");
     return created;
@@ -748,7 +790,7 @@ export function App({ api }: { api: Api }) {
     setHint("");
     switch (command.kind) {
       case "new":
-        newSession();
+        openTask();
         break;
       case "stop":
         if (busy) void stop();
@@ -768,12 +810,10 @@ export function App({ api }: { api: Api }) {
         } else setHint("Usage: /model <model id>");
         break;
       case "help":
-        setHint(COMMANDS.map((c) => `${c.name}: ${c.help}`).join(" · "));
+        setHint(commandHelp());
         break;
       case "unknown":
-        setError(
-          `Unknown command ${command.arg}. Type /help for the list, or start the message with a space to send it to the agent as it is.`,
-        );
+        setError(unknownCommand(command.arg));
         break;
     }
   }
@@ -799,26 +839,45 @@ export function App({ api }: { api: Api }) {
       writePrompt("");
       return;
     }
+    const closed =
+      session?.status === "merged" || session?.status === "discarded";
+    await deliver(
+      text,
+      images,
+      !session || changedBackend || closed
+        ? {
+            agent,
+            model,
+            access: session?.permission ?? settings.permission,
+            separate: Boolean(session?.worktree),
+          }
+        : null,
+      () => {
+        // The box is free for the next message at once. What was added since stays.
+        setPrompt((now) => (now === text ? "" : now));
+        setRecalled(null);
+        setPendingImages((now) =>
+          now.filter((image) => !images.includes(image)),
+        );
+      },
+    );
+  }
+  /** Sends a message, to a new session when `fresh` says how it should be. What can't be sent
+   * is not lost: it goes into the message box, or waits in its own session. */
+  async function deliver(
+    text: string,
+    images: PendingImage[],
+    fresh: Parameters<typeof createSession>[0] | null,
+    taken: () => void,
+  ) {
     setError("");
     setHint("");
     setSubmitting(true);
-    let active = session;
     const scope = projectScope.current;
     try {
-      const closed =
-        active?.status === "merged" || active?.status === "discarded";
-      if (!active || changedBackend || closed)
-        active = await createSession(
-          agent,
-          model,
-          session?.permission ?? settings.permission,
-          Boolean(active?.worktree),
-        );
+      const active = fresh ? await createSession(fresh) : session!;
       if (projectScope.current !== scope) return;
-      // The box is free for the next message at once. What was added since stays.
-      setPrompt((now) => (now === text ? "" : now));
-      setRecalled(null);
-      setPendingImages((now) => now.filter((image) => !images.includes(image)));
+      taken();
       hold(active.id, false);
       const view = JSON.stringify([active.project_id, active.id]);
       try {
@@ -956,18 +1015,21 @@ export function App({ api }: { api: Api }) {
         : null,
     [projectId, loadedFor, sessions, runs],
   );
-  const attention = useAttention({
+  const { needs, lists } = useAttention({
     api,
     projects,
     current,
     refreshCurrent: () => Promise.all([refreshSessions(true), refreshRuns()]),
-    open: { session: sessionId, run: runView },
+    // Behind a page nobody sees the open session.
+    open: { session: away ? null : sessionId, run: paged ? null : runView },
     onNew: (need) => {
-      if (need.sessionId === sessionId) return; // the open session tells its own
+      const own = need.sessionId === sessionId;
+      if (own && !away) return; // the open session tells its own
       setSpoken(
-        `${needWords(need)}.${need.kind === "approval" && !dialog && !runView ? " Press F8 to open the request." : ""}`,
+        `${needWords(need)}.${need.kind === "approval" && !dialog && (!runView || isNew) ? " Press F8 to open the request." : ""}`,
       );
       if (
+        !own &&
         notify &&
         document.hidden &&
         typeof Notification !== "undefined" &&
@@ -976,17 +1038,20 @@ export function App({ api }: { api: Api }) {
         // Only the title: what an agent wants to do doesn't belong on a lock screen.
         new Notification(needWords(need), { tag: `${need.key}-${need.since}` });
     },
+  });
+  const attention = needs.filter(
     // An answer takes a moment to reach the list; until then it isn't asked again.
-  }).filter(
     (need) => need.kind !== "approval" || answered.get(need.key) !== need.since,
   );
+  const openedRun = runs.find((run) => run.id === runView),
+    openedTitle = openedRun ? runName(openedRun).title : "Run";
   function visit(need: Need) {
     lastNeed.current = need.key;
     rail.close();
     if (need.runId) {
       closePeek();
-      setRunView(need.runId);
-    } else if (need.sessionId === sessionId) {
+      openRun(need.runId);
+    } else if (need.sessionId === sessionId && !away) {
       closePeek();
       document
         .querySelector<HTMLElement>(
@@ -997,28 +1062,51 @@ export function App({ api }: { api: Api }) {
       if (!peek) cameFrom.current = document.activeElement;
       setPeek(need);
     } else {
-      const lines = document.querySelector<HTMLElement>(".diff-view");
+      const lines = document.querySelector<HTMLElement>(".changes .diff-view");
       const place: Place | null =
         home ??
-        (projectId && session
+        (projectId && (session || away)
           ? {
               projectId,
-              sessionId: session.id,
-              title: session.title,
+              sessionId: session?.id ?? null,
+              page: paged,
+              title: onRun
+                ? openedTitle
+                : paged || !session
+                  ? "New session"
+                  : session.title,
               top: document.querySelector(".transcript")?.scrollTop ?? 0,
               file: lines?.dataset.file ?? "",
               diffTop: lines?.scrollTop ?? 0,
               focus: document.activeElement,
+              run: isNew ? runView : null,
             }
           : null);
       goTo(need.projectId, need.sessionId!);
       setHome(place);
     }
   }
+  /** The request of an entrant, also when the list doesn't have it yet. */
+  const requestOf = (run: Run, { session_id: sid, player }: RunMember) =>
+    visit(
+      attention.find((need) => need.key === sessionKey(sid)) ?? {
+        key: sessionKey(sid),
+        kind: "approval",
+        projectId: run.project_id,
+        sessionId: sid,
+        player,
+        title:
+          sessions.find((item) => item.id === sid)?.title ?? runName(run).title,
+        since: 0,
+      },
+    );
   function goBack() {
     if (!home) return;
-    goTo(home.projectId, home.sessionId);
+    if (home.sessionId) goTo(home.projectId, home.sessionId);
+    else openProject(home.projectId);
     setRestore(home);
+    if (home.run) openRun(home.run);
+    if (home.page) setTaskOpen(true);
     if (home.focus instanceof HTMLElement && home.focus.isConnected)
       home.focus.focus({ preventScroll: true });
   }
@@ -1030,6 +1118,8 @@ export function App({ api }: { api: Api }) {
     setPeek(null);
     if (cameFrom.current instanceof HTMLElement && cameFrom.current.isConnected)
       cameFrom.current.focus({ preventScroll: true });
+    // The button that opened it is gone when its request is answered.
+    else document.querySelector<HTMLElement>(".run-page")?.focus();
   }
   /** Every request waits for its own F8: after an answer the user is back where they were. */
   function afterAnswer(
@@ -1070,10 +1160,32 @@ export function App({ api }: { api: Api }) {
       }
       answerKey.current = null;
       // Escape and Enter belong to the input method while it composes text.
-      if (dialog || runView || event.isComposing) return;
+      if (event.isComposing) return;
+      const over = dialog || (!isNew && (runView || taskOpen));
+      // The line at the foot shows beside these two, so its key works there too.
+      if (
+        event.key === "F8" &&
+        isNew &&
+        (dialog === "projects" || dialog === "settings")
+      )
+        closeDialog();
+      else if (
+        dialog === "projects" &&
+        isNew &&
+        (event.ctrlKey || event.metaKey) &&
+        event.key.toLowerCase() === "k"
+      ) {
+        // The key that opened the search closes it; the browser's own would open there.
+        event.preventDefault();
+        closeDialog();
+        return;
+      } else if (over) {
+        if (event.key === "Escape") closedAt.current = Date.now();
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") {
         event.preventDefault();
-        newSession();
+        openTask();
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -1086,10 +1198,11 @@ export function App({ api }: { api: Api }) {
       if (
         (event.ctrlKey || event.metaKey) &&
         event.shiftKey &&
-        event.key.toLowerCase() === "p"
+        event.key.toLowerCase() === "p" &&
+        !onRun
       ) {
         event.preventDefault();
-        agentSelect.current?.focus();
+        (paged ? taskAgent : agentSelect).current?.focus();
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") {
         event.preventDefault();
@@ -1101,23 +1214,40 @@ export function App({ api }: { api: Api }) {
         if (next) visit(next);
         return;
       }
-      if (event.altKey && event.key === "ArrowLeft" && home) {
+      if (event.altKey && event.key === "ArrowLeft" && (onRun || home)) {
         event.preventDefault();
-        goBack();
+        if (onRun) setRunView(null);
+        else goBack();
         return;
       }
       if (event.key === "Escape" && rail.over) {
         event.preventDefault();
+        closedAt.current = Date.now();
         rail.close();
         return;
       }
       if (event.key === "Escape" && peek) {
         event.preventDefault();
+        closedAt.current = Date.now();
         closePeek();
+        return;
+      }
+      if (event.key === "Escape" && away) {
+        event.preventDefault();
+        closedAt.current = Date.now();
+        if (paged) leaveTask();
+        else setRunView(null);
         return;
       }
       if (event.key === "Escape" && busy) {
         event.preventDefault();
+        // Escape has just closed what was on top. A second press in a hurry must not stop the
+        // agent behind it. The old look has always done that.
+        if (
+          isNew &&
+          (event.repeat || Date.now() - closedAt.current < SECOND_PRESS_MS)
+        )
+          return;
         void stop();
       }
     }
@@ -1125,23 +1255,85 @@ export function App({ api }: { api: Api }) {
     return () => window.removeEventListener("keydown", shortcut);
   });
   const available = health.filter((item) => item.ready).length;
-  function newRun() {
-    setError("");
-    setDialog("run");
-  }
+  /** At once, so that the browser has given the focus back before anything else asks for it. */
+  const closeDialog = () => flushSync(() => setDialog(null));
   const keys: [string, string][] = rail.over
     ? [["Esc", "Close"]]
-    : peek
-      ? [["Esc", "Later"]]
-      : busy
-        ? [
-            ["Enter", "Queue"],
-            ["Esc", "Stop"],
-          ]
+    : dialog === "projects"
+      ? [
+          ["Enter", "Open"],
+          ["Esc", "Close"],
+        ]
+      : dialog === "settings"
+        ? [["Esc", "Close"]]
+        : peek
+          ? [["Esc", "Later"]]
+          : paged
+            ? [
+                ["Esc", "Back"],
+                ["Shift Enter", "New line"],
+              ]
+            : onRun
+              ? [["Esc", "Back"]]
+              : busy
+                ? [
+                    ["Enter", "Queue"],
+                    ["Esc", "Stop"],
+                  ]
+                : [
+                    ["Enter", "Send"],
+                    ["/help", "Commands"],
+                  ];
+  /** What the page can do, for the search. */
+  const isDark = document.documentElement.dataset.theme === "dark";
+  const openFolderAction: Action = {
+      name: "Open folder",
+      keys: shortcut("O"),
+      run: () => void openFolder(),
+    },
+    pageActions: Action[] = [
+      { name: "New session", keys: shortcut("N"), run: () => openTask("one") },
+      { name: "Start a race", run: () => openTask("race") },
+      { name: "Start a relay", run: () => openTask("relay") },
+      openFolderAction,
+      ...(away
+        ? []
         : [
-            ["Enter", "Send"],
-            ["/help", "Commands"],
-          ];
+            {
+              name: showDiff ? "Hide changes" : "Show changes",
+              run: () => setShowDiff((value) => !value),
+            },
+          ]),
+      {
+        name: rail.shown
+          ? "Hide the list of sessions"
+          : "Show the list of sessions",
+        run: rail.toggle,
+      },
+    ];
+  const actions: Action[] = [
+    ...(project ? pageActions : [openFolderAction]),
+    {
+      name: isDark ? "Use the light theme" : "Use the dark theme",
+      run: () => setTheme(isDark ? "light" : "dark"),
+    },
+    { name: "Settings", keys: shortcut(","), run: () => setDialog("settings") },
+  ];
+  async function saveDefault(change: Partial<Settings>) {
+    try {
+      setSettings(await api.request<Settings>("/api/settings", "PUT", change));
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+  // These two say it themselves, and what was read there isn't said again behind them.
+  const saysError = dialog === "folder" || dialog === "settings",
+    pageError = isNew && saysError ? "" : error;
+  const leaveDialog = () => {
+    setDialog(null);
+    if (isNew && saysError) setError("");
+  };
+  const firstRun = isNew && !loading && !startError && !project;
   // The events end with the last turn; what came of the session after it, the list knows.
   const shownStatus =
     isNew &&
@@ -1169,10 +1361,14 @@ export function App({ api }: { api: Api }) {
     <Spoken.Provider value={spoken}>
       <div
         className="workspace"
-        data-nav={rail.shown}
+        data-page={
+          firstRun ? "first" : paged ? "new" : onRun ? "run" : undefined
+        }
+        data-nav={rail.shown && !firstRun}
         data-over={rail.over || undefined}
         data-diff={diffOpen}
       >
+        {isNew && !firstRun && <RailToggle toggle={rail.toggle} />}
         <Rail
           projects={projects}
           projectId={projectId}
@@ -1180,7 +1376,9 @@ export function App({ api }: { api: Api }) {
           needs={attention}
           inUse={railInUse}
           agents={available}
+          known={health.length}
           checking={healthLoading}
+          onNewSession={paged}
           projectName={projectName}
           agentName={agentName}
           onPointer={setPointerInRail}
@@ -1191,18 +1389,18 @@ export function App({ api }: { api: Api }) {
             rail.chosen();
           }}
           openNeed={visit}
-          newSession={fromRail(newSession)}
-          newRun={fromRail(newRun)}
+          newSession={fromRail(() => openTask())}
           findProject={fromRail(() => setDialog("projects"))}
           refreshAgents={() => void refreshHealth()}
           openSettings={fromRail(() => setDialog("settings"))}
         >
           <SessionList
             sessions={listed}
-            sessionId={sessionId}
+            sessionId={onRun ? null : sessionId}
             status={shownStatus}
+            shown={!paged}
             runs={runs}
-            runView={runView}
+            runView={paged ? null : runView}
             needs={attention}
             agentName={agentName}
             search={searchText}
@@ -1220,14 +1418,15 @@ export function App({ api }: { api: Api }) {
             }}
             openRun={(id) => {
               leaveDrawer();
-              setRunView(id);
+              openRun(id);
             }}
-            newSession={fromRail(newSession)}
-            newRun={fromRail(newRun)}
+            newSession={fromRail(() => openTask())}
+            newRun={fromRail(() => openTask("race"))}
           />
         </Rail>
         {rail.over && <div className="rail-veil" onClick={rail.close} />}
-        <main className="conversation">
+        {/* Behind the open drawer nothing takes the focus. */}
+        <main className="conversation" inert={rail.over}>
           <WorkspaceHeader
             project={project?.name ?? null}
             title={session?.title ?? null}
@@ -1245,19 +1444,20 @@ export function App({ api }: { api: Api }) {
             showDiff={showDiff}
             toggleRail={rail.toggle}
             toggleDiff={() => setShowDiff((value) => !value)}
-            newSession={newSession}
+            newSession={() => openTask()}
+            page={
+              paged && project ? (
+                <NewSessionTitle
+                  projects={projects}
+                  project={project}
+                  open={(id) => openProject(id, true)}
+                />
+              ) : null
+            }
+            openSettings={firstRun ? () => setDialog("settings") : null}
           />
-          {error && (
-            <div className="global-error" role="alert">
-              <span>{error}</span>
-              <button
-                className="icon-button"
-                aria-label="Dismiss error"
-                onClick={() => setError("")}
-              >
-                <X size={14} />
-              </button>
-            </div>
+          {!paged && (
+            <ErrorLine text={pageError} dismiss={() => setError("")} />
           )}
           {loading ? (
             <div className="loading-screen" role="status">
@@ -1279,64 +1479,14 @@ export function App({ api }: { api: Api }) {
               </button>
             </section>
           ) : !project ? (
-            <section className="welcome">
-              <div className="welcome-content">
-                <div className="welcome-symbol">
-                  <AudioLines size={36} />
-                </div>
-                <h1>Open a project to start</h1>
-                <p>
-                  A place for your code, your agents,
-                  <br />
-                  and the next thing you want to build.
-                </p>
-                <button
-                  className="button primary"
-                  onClick={() => void openFolder()}
-                  disabled={modalBusy}
-                >
-                  <FolderOpen size={17} />
-                  Open folder
-                </button>
-                <div className="agent-health">
-                  <div className="section-heading">
-                    <h2>Your agents</h2>
-                    <span>
-                      {healthLoading
-                        ? "Checking availability…"
-                        : "On this machine"}
-                    </span>
-                  </div>
-                  {health.map((item) => (
-                    <div className="health-row" key={item.id}>
-                      <span className={`agent-avatar ${item.id}`}>
-                        {agentName(item.id)[0]}
-                      </span>
-                      <div>
-                        <strong>{agentName(item.id)}</strong>
-                        <span>
-                          {item.ready
-                            ? "Ready to work"
-                            : item.path
-                              ? "Sign in or configure access"
-                              : "Not set up"}
-                        </span>
-                        {!item.ready && item.fix && <code>{item.fix}</code>}
-                      </div>
-                      {item.ready ? (
-                        <Check size={16} />
-                      ) : (
-                        <ArrowUpRight size={15} />
-                      )}
-                    </div>
-                  ))}
-                </div>
-                <p className="welcome-footer">
-                  <ShieldCheck size={13} />
-                  Your projects and conversations stay on your machine.
-                </p>
-              </div>
-            </section>
+            <Welcome
+              health={health}
+              checking={healthLoading}
+              check={() => void refreshHealth()}
+              openFolder={() => void openFolder()}
+              opening={modalBusy}
+              native={nativePicker}
+            />
           ) : (
             <>
               <div className="project-location" title={project.path}>
@@ -1387,17 +1537,42 @@ export function App({ api }: { api: Api }) {
                     Ask a question below, or create a session with your
                     preferred agent.
                   </p>
-                  <button className="button" onClick={newSession}>
+                  <button className="button" onClick={() => openTask()}>
                     <Plus size={15} />
                     New session
                   </button>
                 </div>
               )}
+              {paged && (
+                <NewSession
+                  task={task}
+                  change={(part) => setTask((now) => ({ ...now, ...part }))}
+                  project={project}
+                  sessions={sessions}
+                  runs={runs}
+                  health={health}
+                  check={() => void refreshHealth()}
+                  hint={taskHint}
+                  error={pageError}
+                  dismiss={() => setError("")}
+                  starting={submitting || modalBusy}
+                  box={taskBox}
+                  agentBox={taskAgent}
+                  addImages={(files) => void addTaskImages(files)}
+                  removeImage={removeTaskImage}
+                  start={() => void startTask()}
+                />
+              )}
               {["interrupted", "cleanup_failed"].includes(
                 session?.status ?? "",
               ) && (
                 <div className="recovery-banner">
-                  <strong>This session needs recovery.</strong>
+                  {/* The question that is open has the mark, and only one thing can. */}
+                  {isNew && dialog === "recover" ? (
+                    <b>This session needs recovery.</b>
+                  ) : (
+                    <strong>This session needs recovery.</strong>
+                  )}
                   <span>
                     Inspect and stop leftover processes before continuing.
                   </span>
@@ -1474,6 +1649,29 @@ export function App({ api }: { api: Api }) {
           )}
           {project && !loading && !startError && (
             <>
+              {onRun && runView !== null && (
+                <RunPage
+                  key={runView}
+                  runId={runView}
+                  title={openedTitle}
+                  covered={rail.over || peek !== null || dialog !== null}
+                  returnTo={afterPage}
+                  changed={() => {
+                    void refreshRuns();
+                    void refreshSessions();
+                  }}
+                  context={{
+                    api,
+                    agentName,
+                    openSession: (run, member, review) => {
+                      if (review) setShowDiff(true);
+                      goTo(run.project_id, member.session_id);
+                      void refreshSessions();
+                    },
+                    answer: requestOf,
+                  }}
+                />
+              )}
               {peek && (
                 <RequestPeek
                   key={peek.key}
@@ -1495,8 +1693,8 @@ export function App({ api }: { api: Api }) {
                 needs={attention.filter((need) => need.key !== peek?.key)}
                 note={note}
                 open={visit}
-                home={home?.title ?? null}
-                back={goBack}
+                home={(onRun ? session : home)?.title ?? null}
+                back={onRun ? () => setRunView(null) : goBack}
                 keys={keys}
               />
             </>
@@ -1515,6 +1713,7 @@ export function App({ api }: { api: Api }) {
             void refreshReview();
           }}
           close={() => setShowDiff(false)}
+          behind={rail.over}
         >
           <ReviewBar
             key={sessionId}
@@ -1525,198 +1724,53 @@ export function App({ api }: { api: Api }) {
           />
         </DiffPane>
         {dialog === "folder" && (
-          <Dialog
-            title="Open a project"
+          <FolderDialog
+            path={folder}
+            write={setFolder}
             error={error}
-            close={() => setDialog(null)}
-          >
-            <p className="dialog-copy">
-              Enter the full path to a folder on this machine. Your files stay
-              in place.
-            </p>
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                void addProject(folder);
-              }}
-            >
-              <label className="field">
-                Folder path
-                <input
-                  autoFocus
-                  value={folder}
-                  onChange={(event) => setFolder(event.target.value)}
-                  placeholder="D:\\projects\\my-project"
-                  required
-                />
-              </label>
-              <div className="dialog-actions">
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => setDialog(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  className="button primary"
-                  disabled={modalBusy || !folder.trim()}
-                >
-                  Open project
-                </button>
-              </div>
-            </form>
-          </Dialog>
+            busy={modalBusy}
+            open={() => void addProject(folder)}
+            close={leaveDialog}
+          />
         )}
         {dialog === "recover" && (
-          <Dialog
-            title="Are the leftover processes stopped?"
-            label="Close question"
+          <RecoverDialog
+            yes={() => void recover()}
             close={() => setDialog(null)}
-          >
-            <p className="dialog-copy">
-              Confirm that you inspected and stopped any leftover agent or
-              command processes. This confirmation does not stop them for you.
-            </p>
-            <div className="dialog-actions">
-              <button className="button" onClick={() => setDialog(null)}>
-                Cancel
-              </button>
-              <button className="button primary" onClick={() => void recover()}>
-                They are stopped
-              </button>
-            </div>
-          </Dialog>
+          />
         )}
-        {dialog === "session" && (
-          <Dialog
-            title="New session"
-            error={error}
-            close={() => setDialog(null)}
-          >
-            <p className="dialog-copy">
-              A fresh conversation in <strong>{project?.name}</strong>.
-            </p>
-            <form
-              onSubmit={async (event) => {
-                event.preventDefault();
-                setModalBusy(true);
-                try {
-                  await createSession(
-                    sessionAgent,
-                    sessionModel,
-                    permission,
-                    isolated,
-                  );
-                  setDialog(null);
-                  composer.current?.focus();
-                } catch (e) {
-                  setError(message(e));
-                } finally {
-                  setModalBusy(false);
-                }
-              }}
-            >
-              <label className="field">
-                Agent
-                <select
-                  aria-label="Session agent"
-                  value={sessionAgent}
-                  onChange={(event) => {
-                    setSessionAgent(event.target.value);
-                    setSessionModel("");
-                  }}
-                >
-                  {AGENTS.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                Model
-                <input
-                  aria-label="Session model"
-                  list="session-models"
-                  value={sessionModel}
-                  onChange={(event) => setSessionModel(event.target.value)}
-                  placeholder={
-                    sessionAgent === "openrouter"
-                      ? "Choose a model"
-                      : "Use agent default"
-                  }
-                />
-                <datalist id="session-models">
-                  {modelsOf(sessionAgent).map((item) => (
-                    <option key={item.id} value={item.id} />
-                  ))}
-                </datalist>
-              </label>
-              <label className="field">
-                Permissions
-                <select
-                  aria-label="Session permissions"
-                  value={permission}
-                  onChange={(event) => setPermission(event.target.value)}
-                >
-                  {ACCESS_LEVELS.map((level) => (
-                    <option key={level} value={level}>
-                      {accessName(level)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <p className="field-help">
-                {agentName(sessionAgent)}:{" "}
-                {accessText(sessionAgent, permission)}
-              </p>
-              <label className="check-field">
-                <input
-                  type="checkbox"
-                  checked={isolated}
-                  onChange={(event) => setIsolated(event.target.checked)}
-                />
-                <span>
-                  <strong>Isolated copy</strong>
-                  <small>
-                    Work on a new Git branch in a separate folder, then commit,
-                    merge or open a pull request. Needs a Git project.
-                  </small>
-                </span>
-              </label>
-              <div className="dialog-actions">
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => setDialog(null)}
-                >
-                  Cancel
-                </button>
-                <button className="button primary" disabled={modalBusy}>
-                  Create session
-                </button>
-              </div>
-            </form>
-          </Dialog>
-        )}
-        {dialog === "run" && (
-          <Dialog
-            title="New run"
-            error={error}
-            wide
-            close={() => setDialog(null)}
-          >
-            <RunForm
-              agents={AGENTS}
-              models={allModels}
+        {taskOpen &&
+          !isNew &&
+          !dialog &&
+          (task.kind === "one" ? (
+            <SessionDialog
+              task={task}
+              change={(part) => setTask((now) => ({ ...now, ...part }))}
+              project={project?.name ?? ""}
+              models={modelsOf(task.agent)}
+              error={error}
               busy={modalBusy}
-              submit={startRun}
-              cancel={() => setDialog(null)}
+              create={() => void createEmpty()}
+              close={() => setTaskOpen(false)}
             />
-          </Dialog>
-        )}
-        {runView && (
+          ) : (
+            <Dialog
+              title="New run"
+              error={error}
+              wide
+              close={() => setTaskOpen(false)}
+            >
+              <RunForm
+                agents={AGENTS}
+                models={modelsOf("openrouter")}
+                written={task.text}
+                busy={modalBusy}
+                submit={startRun}
+                cancel={() => setTaskOpen(false)}
+              />
+            </Dialog>
+          ))}
+        {runView && !isNew && !taskOpen && (
           <Dialog
             title={
               runs.find((r) => r.id === runView)?.kind === "relay"
@@ -1744,183 +1798,50 @@ export function App({ api }: { api: Api }) {
           </Dialog>
         )}
         {dialog === "settings" && (
-          <Dialog
-            title="Settings"
+          <SettingsDialog
             error={error}
-            label="Close settings"
-            close={() => setDialog(null)}
-          >
-            <label className="field">
-              Appearance
-              <select
-                aria-label="Appearance"
-                value={theme}
-                onChange={(event) =>
-                  setTheme(event.target.value as typeof theme)
-                }
-              >
-                <option value="system">Follow system</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
-            </label>
-            <label className="check-field">
-              <input
-                type="checkbox"
-                checked={isNew}
-                onChange={(event) =>
-                  chooseLook(event.target.checked ? "new" : "old")
-                }
-              />
-              <span>
-                <strong>New look (preview)</strong>
-                <small>
-                  Changes at once, and nothing you wrote or opened is lost. New
-                  session, runs and settings still have the old layout.
-                </small>
-              </span>
-            </label>
-            <label className="check-field">
-              <input
-                type="checkbox"
-                checked={notify}
-                onChange={(event) => void toggleNotify(event.target.checked)}
-              />
-              <span>
-                <strong>Desktop notifications</strong>
-                <small>
-                  When Orchestra is in the background, tell me when the open
-                  session needs an approval, finishes a turn or finishes
-                  verifying.
-                </small>
-              </span>
-            </label>
-            <label className="field">
-              Default agent
-              <select
-                value={settings.default_player}
-                onChange={async (event) => {
-                  try {
-                    setSettings(
-                      await api.request<Settings>("/api/settings", "PUT", {
-                        default_player: event.target.value,
-                      }),
-                    );
-                  } catch (e) {
-                    setError(message(e));
-                  }
-                }}
-              >
-                {AGENTS.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              Default permissions
-              <select
-                value={settings.permission}
-                onChange={async (event) => {
-                  try {
-                    setSettings(
-                      await api.request<Settings>("/api/settings", "PUT", {
-                        permission: event.target.value,
-                      }),
-                    );
-                  } catch (e) {
-                    setError(message(e));
-                  }
-                }}
-              >
-                {ACCESS_LEVELS.map((level) => (
-                  <option key={level} value={level}>
-                    {accessName(level)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="field-help">
-              {agentName(settings.default_player)}:{" "}
-              {accessText(settings.default_player, settings.permission)} Other
-              agents differ; each new session says how.
-            </p>
-            <div className="settings-section">
-              <h3>OpenRouter access</h3>
-              <p>
-                {settings.openrouter_key_present
-                  ? "A key is saved in your OS credential manager."
-                  : "No key is configured. Enter it privately in a terminal:"}
-              </p>
-              {!settings.openrouter_key_present && (
-                <code>orchestra openrouter-key</code>
-              )}
-              <p className="field-help">
-                API credits are separate from agent subscriptions. Keys are
-                never entered in this window.
-              </p>
-            </div>
-            <div className="settings-shortcuts">
-              <span>
-                Open folder<kbd>{shortcut("O")}</kbd>
-              </span>
-              <span>
-                New session<kbd>{shortcut("N")}</kbd>
-              </span>
-              <span>
-                What needs you<kbd>F8</kbd>
-              </span>
-              <span>
-                Switch project<kbd>{shortcut("K")}</kbd>
-              </span>
-              <span>
-                Choose agent<kbd>{shortcut("Shift+P")}</kbd>
-              </span>
-              <span>
-                Stop turn<kbd>Esc</kbd>
-              </span>
-            </div>
-          </Dialog>
+            close={leaveDialog}
+            theme={theme}
+            setTheme={setTheme}
+            notify={notify}
+            setNotify={(on) => void toggleNotify(on)}
+            settings={settings}
+            save={(change) => void saveDefault(change)}
+            health={health}
+            checking={healthLoading}
+            check={() => void refreshHealth()}
+          />
         )}
-        {dialog === "projects" && (
-          <Dialog title="Switch project" close={() => setDialog(null)}>
-            <label className="field">
-              Find a project
-              <input
-                ref={projectSearch}
-                autoFocus
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-                placeholder="Search by name or path"
-              />
-            </label>
-            <div className="project-search-results">
-              {projects
-                .filter((item) =>
-                  `${item.name} ${item.path}`
-                    .toLowerCase()
-                    .includes(filter.toLowerCase()),
-                )
-                .map((item) => (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      openProject(item.id);
-                      setDialog(null);
-                      setFilter("");
-                    }}
-                  >
-                    <FolderOpen size={17} />
-                    <span>
-                      <strong>{item.name}</strong>
-                      <small>{item.path}</small>
-                    </span>
-                  </button>
-                ))}
-            </div>
-          </Dialog>
-        )}
+        {dialog === "projects" &&
+          (isNew ? (
+            <Finder
+              states={lists}
+              needs={attention}
+              projects={projects}
+              actions={actions}
+              open={(key, home) => {
+                const id = key.slice(2);
+                if (key[0] === "r") {
+                  openProject(home); // as for a session: its list shows where it is
+                  openRun(id);
+                } else goTo(home, id);
+              }}
+              openProject={(id) => openProject(id)}
+              close={closeDialog}
+            />
+          ) : (
+            <ProjectsDialog
+              projects={projects}
+              filter={filter}
+              write={setFilter}
+              open={(id) => {
+                openProject(id);
+                setDialog(null);
+                setFilter("");
+              }}
+              close={() => setDialog(null)}
+            />
+          ))}
         <Speaker />
       </div>
     </Spoken.Provider>
