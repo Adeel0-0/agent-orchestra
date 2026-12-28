@@ -27,13 +27,13 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestLauncherFilesQuoteTheExecutablePath` |  | pass | `cli::shortcut::tests::launcher_files_quote_the_executable_path` |
 | `TestShortcutCreatesAndRemovesTheLauncher` |  | pass | `tests/cli.rs::shortcut_creates_and_removes_the_launcher` (extras: `cli::shortcut::tests::{the_launcher_goes_where_the_system_looks, a_folder_that_is_not_unicode_is_refused}`; the comparison suite's `TestShortcutMatches`) |
 | `TestVersionCommand` |  | pass | `cli::tests::version_command` (the version text differs: pending PORTING row) |
-| `TestASignalStopsTheAgentOfAChat` |  | not built | the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only) |
-| `TestASignalEndsAConversation` |  | not built | `chat::tests::an_ending_signal_ends_the_conversation_after_the_turn`; the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only) |
-| `TestAClosedOutputStopsTheAgentOfAChat` |  | not built | `chat::tests::a_closed_output_ends_the_chat`; the comparison suite's `TestAClosedOutputStopsTheAgent` (both real programs, Linux only) |
-| `TestNohupStillWorks` |  | not built | `interrupt::tests::ignored_signals_are_read_from_the_mask`; the comparison suite's `TestNohupStillWorks` (both real programs, Linux only) |
-| `TestASignalStopsTheAgentsOfTheServer` |  | not built | the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only) |
-| `TestASignalStopsTheDaemon` |  | not built | the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only) |
-| `TestASignalEndsABlockedPrompt` |  | not built | `chat::tests::an_ending_signal_ends_a_blocked_prompt`; the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only) |
+| `TestASignalStopsTheAgentOfAChat` |  | not built | the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only); without Go: `tests/program/test_program.py`, `SignalsStopWhatIsRunning.test_one_turn` |
+| `TestASignalEndsAConversation` |  | not built | `chat::tests::an_ending_signal_ends_the_conversation_after_the_turn`; the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only); without Go: `tests/program/test_program.py`, `SignalsStopWhatIsRunning.{test_a_turn_in_a_conversation, test_the_prompt}` |
+| `TestAClosedOutputStopsTheAgentOfAChat` |  | not built | `chat::tests::a_closed_output_ends_the_chat`; the comparison suite's `TestAClosedOutputStopsTheAgent` (both real programs, Linux only); without Go: `tests/program/test_program.py`, `SignalsStopWhatIsRunning.test_a_closed_output_stops_the_agent` |
+| `TestNohupStillWorks` |  | not built | `interrupt::tests::ignored_signals_are_read_from_the_mask`; the comparison suite's `TestNohupStillWorks` (both real programs, Linux only); without Go: `tests/program/test_program.py`, `SignalsStopWhatIsRunning.{test_nohup_still_works, test_other_ignored_signals_still_stop_the_agent}` |
+| `TestASignalStopsTheAgentsOfTheServer` |  | not built | the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only); without Go: `tests/program/test_program.py`, `SignalsStopWhatIsRunning.{test_a_servers_turn, test_a_servers_verify}` |
+| `TestASignalStopsTheDaemon` |  | not built | the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only); without Go: `tests/program/test_program.py`, `SignalsStopWhatIsRunning.test_the_daemons_verify` |
+| `TestASignalEndsABlockedPrompt` |  | not built | `chat::tests::an_ending_signal_ends_a_blocked_prompt`; the comparison suite's `TestSignalsStopWhatIsRunning` (both real programs, Linux only); without Go: `tests/program/test_program.py`, `SignalsStopWhatIsRunning.test_a_blocked_prompt` |
 
 ## `internal/app`
 
@@ -425,17 +425,17 @@ Write the Rust test before the Rust code, and put its name in the **Rust test** 
 | `TestSSEMidstreamErrorIsNotSuccess` |  | pass | `openrouter::client::tests::sse_midstream_error_is_not_success` |
 | `TestSSETruncatedOrInvalidStreamIsError` |  | pass | `openrouter::client::tests::sse_truncated_or_invalid_stream_is_error` |
 | `TestSaveKeyInteractive` |  | pass | `cli::key::tests::save_key_interactive` (extra: `a_key_that_cannot_be_saved_is_exit_2`) |
-| `TestHiddenPromptReadsOneLine` |  | not built | the comparison suite's `TestKeyPromptMatches` (`a key`) (both programs on a real terminal, Linux only) |
-| `TestCtrlDEndsTheLine` |  | not built | the comparison suite's `TestKeyPromptMatches` (`Ctrl+D after a key`) (both programs on a real terminal, Linux only) |
-| `TestCtrlZCancelsTheHiddenPrompt` |  | not built | the comparison suite's `TestKeyPromptMatches` (`Ctrl+Z after a key`) (both programs on a real terminal, Linux only) |
-| `TestASignalCancelsTheHiddenPrompt` |  | not built | the comparison suite's `TestKeyPromptMatches` (`Ctrl+C`, `terminated`, `hung up`, `Ctrl+\`, `stopped`) (both programs on a real terminal, Linux only) |
-| `TestAStoppedHiddenPromptIsCancelledWhenItGoesOn` |  | not built | the comparison suite's `TestKeyPromptMatches` (`going on after a stop`) (both programs on a real terminal, Linux only) |
-| `TestTheRestOfAPasteIsDropped` |  | not built | the comparison suite's `TestKeyPromptMatches` (`only the first line`) (both programs on a real terminal, Linux only) |
-| `TestWhatWasTypedBeforeThePromptIsDropped` |  | not built | the comparison suite's `TestKeyPromptMatches` (`typed before the prompt`) (both programs on a real terminal, Linux only) |
-| `TestAReaderThatIsGoneLeavesTheEchoOn` |  | not built | the comparison suite's `TestKeyPromptIntoAPipeMatches` (both programs on a real terminal, Linux only) |
-| `TestAHangupDoesNotSaveAPartOfTheKey` |  | not built | the comparison suite's `TestKeyPromptThatHangsUpSavesNothing` (both programs on a real terminal, Linux only) |
-| `TestAKeyPastedAgainWhileSavingIsDropped` |  | not built | the comparison suite's `TestKeyPastedAgainWhileSavingIsDropped` (both programs on a real terminal, Linux only) |
-| `TestAPasteWithCtrlCSavesNothing` |  | not built | the comparison suite's `TestKeyTypedAfterCtrlCIsNotSaved` (both programs on a real terminal, Linux only) |
+| `TestHiddenPromptReadsOneLine` |  | not built | the comparison suite's `TestKeyPromptMatches` (`a key`) (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_what_is_typed` |
+| `TestCtrlDEndsTheLine` |  | not built | the comparison suite's `TestKeyPromptMatches` (`Ctrl+D after a key`) (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_what_is_typed` |
+| `TestCtrlZCancelsTheHiddenPrompt` |  | not built | the comparison suite's `TestKeyPromptMatches` (`Ctrl+Z after a key`) (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_what_is_typed` |
+| `TestASignalCancelsTheHiddenPrompt` |  | not built | the comparison suite's `TestKeyPromptMatches` (`Ctrl+C`, `terminated`, `hung up`, `Ctrl+\`, `stopped`) (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_what_is_typed` |
+| `TestAStoppedHiddenPromptIsCancelledWhenItGoesOn` |  | not built | the comparison suite's `TestKeyPromptMatches` (`going on after a stop`) (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_what_is_typed` |
+| `TestTheRestOfAPasteIsDropped` |  | not built | the comparison suite's `TestKeyPromptMatches` (`only the first line`) (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_what_is_typed` |
+| `TestWhatWasTypedBeforeThePromptIsDropped` |  | not built | the comparison suite's `TestKeyPromptMatches` (`typed before the prompt`) (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_what_is_typed` |
+| `TestAReaderThatIsGoneLeavesTheEchoOn` |  | not built | the comparison suite's `TestKeyPromptIntoAPipeMatches` (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_a_reader_that_is_gone_leaves_the_echo_on` |
+| `TestAHangupDoesNotSaveAPartOfTheKey` |  | not built | the comparison suite's `TestKeyPromptThatHangsUpSavesNothing` (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_a_hangup_does_not_save_a_part_of_the_key` |
+| `TestAKeyPastedAgainWhileSavingIsDropped` |  | not built | the comparison suite's `TestKeyPastedAgainWhileSavingIsDropped` (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_a_key_pasted_again_while_saving_is_dropped` |
+| `TestAPasteWithCtrlCSavesNothing` |  | not built | the comparison suite's `TestKeyTypedAfterCtrlCIsNotSaved` (both programs on a real terminal, Linux only); without Go: `tests/program/test_program.py`, `TypingTheKey.test_a_paste_with_ctrl_c_saves_nothing` |
 | `TestSecurityAddLineQuotesEachField` |  | pass | `keys::keychain_text::tests::the_save_command_quotes_like_go` |
 | `TestSecurityAddLineRefusesLineBreaksAndNUL` |  | pass | `keys::keychain_text::tests::the_save_command_refuses_line_breaks_and_nul` |
 | `TestStepLimitFinishesWithError` |  | pass | `openrouter::player::tests::step_limit_finishes_with_error` |
