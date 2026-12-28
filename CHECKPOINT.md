@@ -1688,3 +1688,9 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Known limits:** on Linux and macOS a tool ended by `kill -9` leaves its server and copy behind. A search that runs out of time is counted, not compared.
 - **Checks:** its tests with Go and with Rust (`parity.sh` now runs them with both programs), three Go programs broken on purpose, and 50,000 made-up events.
 - **Next:** the owner runs it on their PC; the speed on Windows; the rest of the trial; the switch.
+
+## 2026-12-28 Claude: the speed on Windows
+
+- **Status / writer:** done, documents only; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, on `origin/main` `6fb84fc` (#92 merged, all 20 checks green).
+- **Measured on three Windows machines (`docs/rust/README.md`):** Rust replays a long session 3 to 4 times as fast, searches faster, is ready sooner and uses about half the memory at its highest. `status` and a session's changes take about the same (Rust up to 8 ms more), as git itself takes most of that time. The temporary workflow is removed.
+- **Next:** the owner runs `tests/parity/realdata` on their PC; the rest of the trial (denying an edit, Ctrl+C and closing the terminal during a turn); the owner's decision about the switch.
