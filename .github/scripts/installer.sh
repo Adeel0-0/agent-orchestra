@@ -44,13 +44,17 @@ if grep -aqF "$cargo_home" "$app"; then
   exit 1
 fi
 rm -rf "$built/bundle"
-npx tauri bundle --ci --target "$target" --bundles nsis --config "{
-  \"version\": \"${version#v}\",
-  \"bundle\": { \"resources\": {
-    \"$app\": \"orchestra-desktop.exe\",
-    \"THIRD-PARTY-LICENSES.txt\": \"THIRD-PARTY-LICENSES.txt\"
+# In a file: npm's npx.cmd would cut an argument at its first line break.
+cat > "$built/installer.json" << END
+{
+  "version": "${version#v}",
+  "bundle": { "resources": {
+    "$app": "orchestra-desktop.exe",
+    "THIRD-PARTY-LICENSES.txt": "THIRD-PARTY-LICENSES.txt"
   } }
-}"
+}
+END
+npx tauri bundle --ci --target "$target" --bundles nsis --config "$built/installer.json"
 setup=("$built"/bundle/nsis/*-setup.exe)
 test "${#setup[@]}" = 1
 mkdir -p "$root/dist-release"
