@@ -1,10 +1,9 @@
-# The local coding-agent workspace (Phase 4)
+# The app
 
 Run `orchestra` (or `orchestra ui`). The server starts on a random IPv4 loopback
 port and the workspace opens in your default browser. The built UI is embedded in
 the program; after changing `web/`, rebuild it with `cd web; npm ci; npm run build`
-(output goes to `web/dist`) and rebuild the binary. There is no native
-window yet (the Python version had one through pywebview); `--browser` is accepted
+(output goes to `web/dist`) and rebuild the binary. `--browser` is accepted
 and changes nothing. A prototype of a real window is in [`desktop/`](../desktop/README.md).
 
 Use **Open folder** to select a project and enter its full local path (there is no
@@ -21,6 +20,12 @@ cancels a turn. Messages written while the agent works wait above the message bo
 are sent one by one when a turn ends well; after **Stop** or a failed turn they wait for
 **Send now**. They are kept in this window only, for the open session: closing or
 reloading it loses them. Selecting another agent or model starts a fresh session on send.
+
+**Images:** paste or drop up to 4 pictures (PNG, JPEG, GIF or WebP, 5 MB each) into the message
+box. Codex, Claude Code and OpenRouter models that can see pictures receive them; Antigravity
+cannot, and says so. They are stored in Orchestra's data folder (`~/.orchestra/attachments/`),
+never in your project, and are not deleted automatically yet. OpenRouter gets only the newest
+message's pictures again on later requests.
 
 Settings provide appearance, default agent and default permissions. API keys are
 never entered into this window: use `orchestra openrouter-key` privately in a
