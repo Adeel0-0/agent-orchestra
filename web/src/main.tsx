@@ -5,6 +5,7 @@ import { showLook, storedLook } from "./look";
 import "./styles.css";
 import "./look.css";
 import "./look-runs.css";
+import "./look-start.css";
 
 showLook(storedLook());
 const root = createRoot(document.getElementById("root")!);

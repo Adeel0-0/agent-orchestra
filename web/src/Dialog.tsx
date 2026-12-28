@@ -41,6 +41,7 @@ export function Dialog({
     <dialog
       ref={dialog}
       className={wide ? "dialog wide" : "dialog"}
+      aria-label={title}
       onCancel={(event) => {
         event.preventDefault();
         close();

@@ -1,4 +1,10 @@
-import { test, expect, type Page, type WebSocketRoute } from "@playwright/test";
+import {
+  test,
+  expect,
+  type Locator,
+  type Page,
+  type WebSocketRoute,
+} from "@playwright/test";
 import {
   execFileSync,
   spawn,
@@ -19,6 +25,76 @@ const fixtureErrors: string[] = [];
 // All tests run in the look that ORCHESTRA_E2E_LOOK names: "old" (when it isn't set) or "new".
 const LOOK = process.env.ORCHESTRA_E2E_LOOK ?? "old";
 if (LOOK !== "old" && LOOK !== "new") throw new Error(`No such look: ${LOOK}`);
+/** What the looks do in different ways, and nothing else. The old one makes an empty session in
+ * a dialog, whose first message goes through the message box; in the new one a page does both at
+ * once, with the runs beside it. */
+const ways = {
+  box: (page: Page) => page.getByRole("textbox", { name: "Message" }),
+  /** Where a new session is set up. */
+  place: (page: Page) =>
+    LOOK === "new"
+      ? page.getByRole("form", { name: "New session" })
+      : page.getByRole("dialog"),
+  open: (page: Page) =>
+    page
+      .getByRole("button", { name: "New session", exact: true })
+      .first()
+      .click(),
+  /** Starts a session with its first message. `ready` is what must be true of a session that
+   * is there; `write` is done in the text field before the words. */
+  async start(
+    page: Page,
+    text: string,
+    how: {
+      agent: string;
+      access?: string;
+      says?: string;
+      separate?: boolean;
+      enter?: boolean;
+      write?: (box: Locator) => Promise<void>;
+      ready?: () => Promise<void>;
+    },
+  ) {
+    const isNew = LOOK === "new",
+      box = ways.box(page),
+      place = ways.place(page);
+    await ways.open(page);
+    await page.getByLabel("Session agent").selectOption(how.agent);
+    if (how.access)
+      await page.getByLabel("Session permissions").selectOption(how.access);
+    if (how.says) await expect(place).toContainText(how.says);
+    if (how.separate && isNew)
+      await page.getByLabel("Works in").selectOption("separate");
+    else if (how.separate)
+      await page.getByRole("checkbox", { name: /Isolated copy/ }).check();
+    if (!isNew) {
+      await page.getByRole("button", { name: "Create session" }).click();
+      await expect(place).not.toBeVisible();
+      await how.ready?.();
+    }
+    await how.write?.(box);
+    await box.fill(text);
+    await expect(box).toHaveValue(text);
+    const send = page.getByRole("button", {
+      name: isNew ? "Start" : "Send message",
+      exact: true,
+    });
+    await expect(send).toBeEnabled();
+    if (how.enter) await box.press("Enter");
+    else await send.click();
+    await expect(place).not.toBeVisible();
+    if (isNew) await how.ready?.();
+  },
+  async run(page: Page, kind: "Race" | "Relay") {
+    if (LOOK === "new") await ways.open(page);
+    else await page.getByRole("button", { name: "New run" }).click();
+    await page.getByRole("radio", { name: new RegExp(kind) }).check();
+  },
+  theme: (page: Page, name: "Light" | "Dark") =>
+    LOOK === "new"
+      ? page.getByRole("radio", { name }).check()
+      : page.getByLabel("Appearance").selectOption({ label: name }),
+};
 test.beforeEach(async ({ page }) => {
   // As the setting keeps it: only the new look is stored.
   if (LOOK === "new")
@@ -136,6 +212,12 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
   }));
   expect(edges.welcome).toBe(edges.main);
   await expect(page.locator(".sidebar .open-folder kbd")).not.toHaveText("⌘");
+  // Who is ready, and what the others need, in the server's own words.
+  const agents = page.locator(".welcome");
+  await expect(agents.getByText("Codex", { exact: true })).toBeVisible();
+  await expect(
+    agents.getByText("Configure a key privately in a terminal"),
+  ).toBeVisible();
   await page.screenshot({ path: "test-results/start.png" });
   await page
     .getByRole("button", { name: "Open folder", exact: true })
@@ -144,26 +226,12 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
   await expect(
     page.getByText("Sample project", { exact: true }).first(),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: "New session", exact: true })
-    .first()
-    .click();
-  await page.getByLabel("Session agent").selectOption("codex");
-  await page.getByLabel("Session permissions").selectOption("read-only");
   // No promise that Codex would ask: it never does at this level.
-  await expect(page.getByRole("dialog")).toContainText("never asks");
-  await page.getByRole("button", { name: "Create session" }).click();
-  await expect(page.getByRole("dialog")).not.toBeVisible();
-  await page
-    .getByRole("textbox", { name: "Message" })
-    .fill("Change the greeting to goodbye");
-  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue(
-    "Change the greeting to goodbye",
-  );
-  await expect(
-    page.getByRole("button", { name: "Send message" }),
-  ).toBeEnabled();
-  await page.getByRole("button", { name: "Send message" }).click();
+  await ways.start(page, "Change the greeting to goodbye", {
+    agent: "codex",
+    access: "read-only",
+    says: "never asks",
+  });
   await expect(page.getByRole("button", { name: "Allow edit" })).toBeVisible();
   await page.getByRole("button", { name: "Allow edit" }).click();
   await expect(
@@ -269,7 +337,7 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
   );
   await page.unroute(`**/api/sessions/${firstSession}/diff`);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByLabel("Appearance").selectOption("dark");
+  await ways.theme(page, "Dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator("body")).toHaveCSS(
     "color",
@@ -291,6 +359,27 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
     path: "test-results/workspace-narrow.png",
     fullPage: true,
   });
+  if (LOOK === "new") {
+    // Behind an open drawer nothing takes the focus, whichever way the user goes.
+    const list = page.getByRole("complementary", {
+      name: "Projects and sessions",
+    });
+    await page.getByRole("button", { name: "Toggle projects" }).click();
+    await expect(list).toBeVisible();
+    for (const key of ["Tab", "Shift+Tab"])
+      for (let step = 0; step < 25; step++) {
+        await page.keyboard.press(key);
+        expect(
+          await page.evaluate(() =>
+            Boolean(document.activeElement!.closest("main, .changes")),
+          ),
+        ).toBe(false);
+      }
+    await page.keyboard.press("Escape");
+    await expect(list).not.toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(page.locator("main :focus, .changes :focus")).toHaveCount(1);
+  }
   const storage = await page.evaluate(() => ({
     local: Object.keys(localStorage).sort(),
     session: Object.keys(sessionStorage),
@@ -325,20 +414,12 @@ test("isolated session: approve an edit, commit, verify state and merge back", a
   await expect(
     page.getByText("Sample project", { exact: true }).first(),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: "New session", exact: true })
-    .first()
-    .click();
-  await page.getByLabel("Session agent").selectOption("codex");
-  await page.getByRole("checkbox", { name: /Isolated copy/ }).check();
-  await page.getByRole("button", { name: "Create session" }).click();
-  await expect(page.getByRole("dialog")).not.toBeVisible();
   const review = page.getByRole("region", { name: "Review" });
-  await expect(review.getByText(/^orchestra\//)).toBeVisible();
-  await page
-    .getByRole("textbox", { name: "Message" })
-    .fill("Change the greeting in isolation");
-  await page.getByRole("button", { name: "Send message" }).click();
+  await ways.start(page, "Change the greeting in isolation", {
+    agent: "codex",
+    separate: true,
+    ready: () => expect(review.getByText(/^orchestra\//)).toBeVisible(),
+  });
   await page.getByRole("button", { name: "Allow edit" }).click();
   await expect(
     page.getByText("The file now prints", { exact: false }).last(),
@@ -391,7 +472,7 @@ test("runs: a race keeps one entry, a relay finishes after an approving review",
   ).toBeVisible();
 
   // Race: two agents edit the same file in their own copies; keep the second.
-  await page.getByRole("button", { name: "New run" }).click();
+  await ways.run(page, "Race");
   await page.getByLabel("Run task").fill("Change the greeting");
   await page.getByLabel("Entrant 1 agent").selectOption("antigravity");
   await page.getByLabel("Entrant 2 agent").selectOption("antigravity");
@@ -411,8 +492,7 @@ test("runs: a race keeps one entry, a relay finishes after an approving review",
   await closeRun(page);
 
   // Relay: the implementer edits, the reviewer approves in round 1.
-  await page.getByRole("button", { name: "New run" }).click();
-  await page.getByRole("radio", { name: /Relay/ }).check();
+  await ways.run(page, "Relay");
   await page.getByLabel("Run task").fill("Tidy the greeting");
   await page.getByLabel("Implementer agent").selectOption("antigravity");
   await page.getByLabel("Reviewer agent").selectOption("claude");
@@ -454,15 +534,7 @@ test("session search, slash commands and desktop notification setting", async ({
   await expect(page.locator(".search-hit")).toHaveCount(0);
 
   // While the agent works, the next messages can be written and wait their turn.
-  const box = page.getByRole("textbox", { name: "Message" });
-  await page
-    .getByRole("button", { name: "New session", exact: true })
-    .first()
-    .click();
-  await page.getByLabel("Session agent").selectOption("codex");
-  await page.getByLabel("Session permissions").selectOption("read-only");
-  await page.getByRole("button", { name: "Create session" }).click();
-  await expect(page.getByRole("dialog")).not.toBeVisible();
+  const box = ways.box(page);
   const allow = page.getByRole("button", { name: "Allow edit" });
   const queue = page.getByRole("region", { name: "Queued messages" });
   // As the Go server does while it cleans up after a turn: refuse the first try.
@@ -479,8 +551,11 @@ test("session search, slash commands and desktop notification setting", async ({
       });
     } else await route.continue();
   });
-  await box.fill("Queue test one");
-  await box.press("Enter");
+  await ways.start(page, "Queue test one", {
+    agent: "codex",
+    access: "read-only",
+    enter: true,
+  });
   await expect(allow).toBeVisible();
   await expect(box).toHaveValue("");
   await box.fill("Queue test two");
@@ -602,8 +677,11 @@ test("session search, slash commands and desktop notification setting", async ({
   await page.unroute("**/api/sessions/*/cancel");
   await page.getByRole("button", { name: "Dismiss error" }).click();
 
-  // Notifications are opt-in and remembered.
+  // Notifications are opt-in and remembered, and they are about every project.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "any session or run, in any project",
+  );
   await page.getByRole("checkbox", { name: /Desktop notifications/ }).check();
   await expect(
     page.getByRole("checkbox", { name: /Desktop notifications/ }),
@@ -618,16 +696,11 @@ test("session search, slash commands and desktop notification setting", async ({
   await page.getByRole("button", { name: "Close settings" }).click();
 
   // Another session asks while the user reads and writes here.
-  await page
-    .getByRole("button", { name: "New session", exact: true })
-    .first()
-    .click();
-  await page.getByLabel("Session agent").selectOption("codex");
-  await page.getByRole("checkbox", { name: /Isolated copy/ }).check();
-  await page.getByRole("button", { name: "Create session" }).click();
-  await expect(page.getByRole("dialog")).not.toBeVisible();
-  await box.fill("Background task");
-  await box.press("Enter");
+  await ways.start(page, "Background task", {
+    agent: "codex",
+    separate: true,
+    enter: true,
+  });
   await expect(allow).toBeVisible();
   const reading = sessionList.getByRole("button", {
     name: "Another test on the selected model",
@@ -826,6 +899,43 @@ test("session search, slash commands and desktop notification setting", async ({
   await expect(box).toBeVisible();
   await page.waitForTimeout(200);
   expect(stops).toEqual([]);
+  // The same where a new session is set up.
+  await ways.open(page);
+  await expect(ways.place(page)).toBeVisible();
+  if (LOOK === "new") await box.fill("For later");
+  await page.keyboard.press("Escape");
+  await expect(ways.place(page)).toHaveCount(0);
+  // Pressed twice in a hurry; the old look has always taken the second one for "stop".
+  if (LOOK === "new") await page.keyboard.press("Escape");
+  await page.waitForTimeout(200);
+  expect(stops).toEqual([]);
+  // It goes back to what was open, and what was written there waits.
+  await expect(card).toContainText("constructor");
+  await expect(box).toHaveValue("");
+  if (LOOK === "new") {
+    await ways.open(page);
+    await expect(box).toHaveValue("For later");
+    await box.fill("");
+    await page.keyboard.press("Escape");
+  }
+  // One key finds projects, and in the new look also sessions, wherever they are.
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type(LOOK === "new" ? "queue one" : "sample");
+  const finds = page.getByRole("dialog");
+  if (LOOK === "new") {
+    await expect(finds.getByRole("option")).toHaveCount(1);
+    await expect(finds.getByRole("option", { selected: true })).toContainText(
+      "Queue test one",
+    );
+    await page.keyboard.press("Enter");
+    await expect(finds).toHaveCount(0);
+    await expect(box).toBeFocused();
+    await expect(page.locator(".message.user")).toHaveCount(3);
+    await older.click();
+  } else {
+    await finds.getByRole("button", { name: /Sample project/ }).click();
+    await expect(finds).toHaveCount(0);
+  }
 
   // Failed is not empty, and a copy that can't be reviewed says why.
   const changes = page.getByRole("complementary", {
@@ -937,15 +1047,9 @@ test("paste an image into the message and see it in the transcript", async ({
   await expect(
     page.getByText("Sample project", { exact: true }).first(),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: "New session", exact: true })
-    .first()
-    .click();
-  await page.getByLabel("Session agent").selectOption("claude");
-  await page.getByRole("button", { name: "Create session" }).click();
-  const box = page.getByRole("textbox", { name: "Message" });
+  const box = ways.box(page);
   // Paste a 1x1 PNG the way a browser delivers a screenshot from the clipboard.
-  await box.evaluate((el) => {
+  const paste = (el: HTMLElement | SVGElement) => {
     const bytes = Uint8Array.from(
       atob(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
@@ -957,29 +1061,19 @@ test("paste an image into the message and see it in the transcript", async ({
     el.dispatchEvent(
       new ClipboardEvent("paste", { clipboardData: data, bubbles: true }),
     );
+  };
+  const attached = page.getByRole("img", { name: "Attached image 1" });
+  await ways.start(page, "What is in this screenshot?", {
+    agent: "claude",
+    write: async (field) => {
+      await field.evaluate(paste);
+      await expect(attached).toBeVisible();
+      await page.getByRole("button", { name: "Remove image 1" }).click();
+      await expect(attached).toHaveCount(0);
+      await field.evaluate(paste);
+      await expect(attached).toBeVisible();
+    },
   });
-  await expect(
-    page.getByRole("img", { name: "Attached image 1" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Remove image 1" }).click();
-  await expect(page.getByRole("img", { name: "Attached image 1" })).toHaveCount(
-    0,
-  );
-  await box.evaluate((el) => {
-    const bytes = Uint8Array.from(
-      atob(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
-      ),
-      (c) => c.charCodeAt(0),
-    );
-    const data = new DataTransfer();
-    data.items.add(new File([bytes], "shot.png", { type: "image/png" }));
-    el.dispatchEvent(
-      new ClipboardEvent("paste", { clipboardData: data, bubbles: true }),
-    );
-  });
-  await box.fill("What is in this screenshot?");
-  await page.getByRole("button", { name: "Send message" }).click();
   await expect(page.getByText("I can see 1 image(s).")).toBeVisible();
   // It is listed with its project, and a single key can't grant it.
   await expect(page.getByRole("region", { name: "Needs you" })).toContainText(
@@ -1019,15 +1113,7 @@ test("paste an image into the message and see it in the transcript", async ({
   );
 
   // The look changes in the middle of a turn: at once, and nothing is lost.
-  await page
-    .getByRole("button", { name: "New session", exact: true })
-    .first()
-    .click();
-  await page.getByLabel("Session agent").selectOption("codex");
-  await page.getByRole("button", { name: "Create session" }).click();
-  await expect(page.getByRole("dialog")).not.toBeVisible();
-  await box.fill("Change the look");
-  await box.press("Enter");
+  await ways.start(page, "Change the look", { agent: "codex", enter: true });
   const request = page
     .locator(".transcript")
     .getByRole("region", { name: "Action approval" });
@@ -1089,6 +1175,22 @@ test("paste an image into the message and see it in the transcript", async ({
   await choose(LOOK === "new" ? "old" : "new");
   await page.screenshot({ path: "test-results/other-look.png" });
   await choose(LOOK);
+  // A task that was written in the new look and not started outlives the change, too.
+  if (LOOK === "old") await choose("new");
+  const task = page.getByRole("form", { name: "New session" });
+  await page.keyboard.press("Control+n");
+  await task.getByRole("textbox", { name: "Message" }).fill("A task for later");
+  await task.getByRole("radio", { name: "Race" }).check();
+  await page.keyboard.press("Escape");
+  await choose("old");
+  await choose("new");
+  await page.keyboard.press("Control+n");
+  await expect(task.getByRole("radio", { name: "Race" })).toBeChecked();
+  await expect(task.getByLabel("Run task")).toHaveValue("A task for later");
+  await task.getByLabel("Run task").fill("");
+  await page.keyboard.press("Escape");
+  await expect(task).toHaveCount(0);
+  if (LOOK === "old") await choose("old");
   await page
     .getByRole("button", { name: "Remove queued message", exact: false })
     .click();
@@ -1100,6 +1202,19 @@ test("paste an image into the message and see it in the transcript", async ({
     LOOK === "new" ? 1 : 0,
   );
   await expect(box).toHaveValue("Not sent yet");
+
+  // When the first message can't be sent, the session is there and the words are not lost.
+  await box.fill("");
+  await page.route("**/api/sessions/*/messages", (route) =>
+    route.fulfill({ status: 409, json: { error: "The folder is in use" } }),
+  );
+  await ways.start(page, "Keep these words", { agent: "claude" });
+  await expect(page.getByRole("alert")).toContainText("The folder is in use");
+  await expect(box).toHaveValue("Keep these words");
+  await page.unroute("**/api/sessions/*/messages");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(page.locator(".message.user")).toHaveText(/Keep these words/);
+  await expect(box).toHaveValue("");
 
   // A race in the other project: one agent waits for an answer, the other has finished.
   const entrant = (session_id: string, slot: number, player: string) => ({
@@ -1219,6 +1334,15 @@ test("paste an image into the message and see it in the transcript", async ({
     expect(diffs.slice(before)).toEqual(["far-two"]);
     await expect(keep).toHaveCount(1);
     await expect(keep).toBeDisabled();
+    // A new session lies over the race, and Escape comes back to it.
+    await page.keyboard.press("Control+n");
+    await expect(ways.place(page)).toBeVisible();
+    await expect(ways.box(page)).toBeFocused();
+    await expect(run).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(ways.place(page)).toHaveCount(0);
+    await expect(run).toBeFocused();
+    await expect(box).not.toBeVisible();
     // Its request opens over the page. Escape puts it off, and the page stays.
     await lane("Codex").getByRole("button", { name: "Answer" }).click();
     const waiting = page.getByRole("region", { name: /^Request from / });
@@ -1331,17 +1455,12 @@ test("pull request: an address changed by an agent has to be confirmed", async (
   await expect(
     page.getByText("Sample project", { exact: true }).first(),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: "New session", exact: true })
-    .first()
-    .click();
-  await page.getByLabel("Session agent").selectOption("antigravity");
-  await page.getByRole("checkbox", { name: /Isolated copy/ }).check();
-  await page.getByRole("button", { name: "Create session" }).click();
   const review = page.getByRole("region", { name: "Review" });
-  await expect(review.getByText(/^orchestra\//)).toBeVisible();
-  await page.getByRole("textbox", { name: "Message" }).fill(`Push to ${other}`);
-  await page.getByRole("button", { name: "Send message" }).click();
+  await ways.start(page, `Push to ${other}`, {
+    agent: "antigravity",
+    separate: true,
+    ready: () => expect(review.getByText(/^orchestra\//)).toBeVisible(),
+  });
   await expect(
     page.getByText(/changed during this turn: remote\.origin\.url/),
   ).toBeVisible();

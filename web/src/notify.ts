@@ -1,5 +1,10 @@
 import type { StreamEvent } from "./types";
 
+/** What the setting says. The page tells about every session and run it watches
+ * (`useAttention`), and only while `document.hidden`; a check only of the open session. */
+export const NOTIFY_ABOUT =
+  "While this window is hidden or minimized, tell me when any session or run, in any project, needs an approval, is blocked, finishes or fails. For the open session, also when verifying ends.";
+
 export type DesktopNotice = { title: string; body: string };
 
 /** Whether an event is news: newer than what was already announced, and recorded

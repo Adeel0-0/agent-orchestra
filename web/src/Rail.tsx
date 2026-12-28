@@ -17,16 +17,23 @@ import type { Project } from "./types";
 function Command({
   name,
   keys,
+  here = false,
   run,
 }: {
   name: string;
-  keys?: string;
+  keys: string;
+  /** Its page is open. */
+  here?: boolean;
   run: () => void;
 }) {
   return (
-    <button className="rail-command" onClick={run}>
+    <button
+      className={`rail-command ${here ? "here" : ""}`}
+      aria-current={here ? "page" : undefined}
+      onClick={run}
+    >
       {name}
-      {keys && <kbd aria-hidden="true">{shortcut(keys).replace("+", " ")}</kbd>}
+      <kbd aria-hidden="true">{shortcut(keys).replace("+", " ")}</kbd>
     </button>
   );
 }
@@ -39,7 +46,9 @@ export function Rail({
   needs,
   inUse,
   agents,
+  known,
   checking,
+  onNewSession,
   projectName,
   agentName,
   onPointer,
@@ -48,7 +57,6 @@ export function Rail({
   openProject,
   openNeed,
   newSession,
-  newRun,
   findProject,
   refreshAgents,
   openSettings,
@@ -62,7 +70,11 @@ export function Rail({
   inUse: boolean;
   /** How many agents are ready, and whether that is being checked again. */
   agents: number;
+  /** Of how many, once the first check is done. */
+  known: number;
   checking: boolean;
+  /** The page of a new session is open. */
+  onNewSession: boolean;
   projectName: (id: string) => string;
   agentName: (id: string) => string;
   onPointer: (inside: boolean) => void;
@@ -71,7 +83,6 @@ export function Rail({
   openProject: (id: string) => void;
   openNeed: (need: Need) => void;
   newSession: () => void;
-  newRun: () => void;
   findProject: () => void;
   refreshAgents: () => void;
   openSettings: () => void;
@@ -101,9 +112,13 @@ export function Rail({
       </div>
       {isNew && projectId && (
         <>
-          <Command name="New session" keys="N" run={newSession} />
-          <Command name="New run" run={newRun} />
-          <Command name="Find project" keys="K" run={findProject} />
+          <Command
+            name="New session"
+            keys="N"
+            here={onNewSession}
+            run={newSession}
+          />
+          <Command name="Search" keys="K" run={findProject} />
         </>
       )}
       <button
@@ -161,19 +176,30 @@ export function Rail({
         )}
       </nav>
       <div className="rail-bottom">
-        <div className="agent-summary">
-          <span className={`status-dot ${agents ? "ready" : "unknown"}`} />
-          {checking
-            ? "Checking agents…"
-            : `${agents} agent${agents === 1 ? "" : "s"} ready`}
-          <button
-            className="icon-button"
-            aria-label="Refresh agents"
-            onClick={refreshAgents}
-          >
-            <RefreshCw size={13} />
+        {isNew ? (
+          // Who is ready, and what the others need, is in the settings.
+          <button className="settings-link" onClick={openSettings}>
+            {known
+              ? `${agents} of ${known} agents ready`
+              : checking
+                ? "Checking agents…"
+                : "Agents not checked"}
           </button>
-        </div>
+        ) : (
+          <div className="agent-summary">
+            <span className={`status-dot ${agents ? "ready" : "unknown"}`} />
+            {checking
+              ? "Checking agents…"
+              : `${agents} agent${agents === 1 ? "" : "s"} ready`}
+            <button
+              className="icon-button"
+              aria-label="Refresh agents"
+              onClick={refreshAgents}
+            >
+              <RefreshCw size={13} />
+            </button>
+          </div>
+        )}
         <button
           className="settings-link"
           aria-label="Settings"

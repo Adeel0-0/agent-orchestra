@@ -90,6 +90,9 @@ export type Health = {
   name: string;
   ready: boolean;
   path: string | null;
+  /** What the agent's program printed about itself; older servers may not send it. */
+  version?: string | null;
+  /** Null when the agent has no way to ask. */
   logged_in: boolean | null;
   fix: string | null;
   models: Model[];

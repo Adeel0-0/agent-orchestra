@@ -9,11 +9,16 @@ export function ModelPicker({
   onChange,
   models,
   disabled,
+  label = "Model",
+  placeholder = "Default model",
 }: {
   value: string;
   onChange: (value: string) => void;
   models: readonly Model[];
   disabled: boolean;
+  /** Its accessible name, where a page has more than one. */
+  label?: string;
+  placeholder?: string;
 }) {
   const [open, setOpen] = useState(false),
     [typed, setTyped] = useState(false),
@@ -42,7 +47,7 @@ export function ModelPicker({
     <div className="model-picker">
       <input
         role="combobox"
-        aria-label="Model"
+        aria-label={label}
         aria-expanded={visible}
         aria-controls={listId}
         aria-autocomplete="list"
@@ -51,7 +56,7 @@ export function ModelPicker({
         }
         autoComplete="off"
         spellCheck={false}
-        placeholder="Default model"
+        placeholder={placeholder}
         title={value || "The agent's default model"}
         value={value}
         disabled={disabled}

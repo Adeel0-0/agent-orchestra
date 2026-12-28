@@ -36,7 +36,7 @@ export function useAttention({
   refreshCurrent: () => Promise<unknown>;
   open: { session: string | null; run: string | null };
   onNew: (need: Need) => void;
-}): Need[] {
+}): { needs: Need[]; lists: ProjectState[] } {
   const [others, setOthers] = useState<Record<string, ProjectState>>({}),
     [seen, setSeen] = useState<Watch | null>(null);
   const ids = projects.map((project) => project.id).join("\n");
@@ -160,5 +160,5 @@ export function useAttention({
     if (before)
       for (const need of found) if (!before.has(name(need))) tell.current(need);
   }, [found, seen]);
-  return found;
+  return { needs: found, lists };
 }

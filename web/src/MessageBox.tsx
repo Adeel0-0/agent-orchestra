@@ -1,10 +1,11 @@
 import type { FormEvent, RefObject } from "react";
-import { Send, ShieldCheck, Square, X } from "lucide-react";
+import { Send, ShieldCheck, Square } from "lucide-react";
 import { accessName, accessText } from "./access";
 import { atEdge, recall } from "./composer";
 import type { PendingImage } from "./images";
 import { useNewLook } from "./look";
 import { ModelPicker } from "./ModelPicker";
+import { PendingImages, takesImages } from "./PendingImages";
 import type { Model } from "./types";
 
 /** The message box, with who gets the message and what they may do. */
@@ -64,41 +65,10 @@ export function MessageBox({
     <form
       className="composer"
       onSubmit={onSubmit}
-      onDragOver={(event) => {
-        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
-      }}
-      onDrop={(event) => {
-        if (!event.dataTransfer.files.length) return;
-        event.preventDefault();
-        onAddImages([...event.dataTransfer.files]);
-      }}
+      {...takesImages(onAddImages)}
     >
-      {images.length > 0 && (
-        <div className="pending-images" aria-label="Attached images">
-          {images.map((img, index) => (
-            <div key={img.url} className="pending-image">
-              <img src={img.url} alt={`Attached image ${index + 1}`} />
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={`Remove image ${index + 1}`}
-                onClick={() => onRemoveImage(index)}
-              >
-                <X size={13} />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      <PendingImages images={images} remove={onRemoveImage} />
       <textarea
-        onPaste={(event) => {
-          const files = [...event.clipboardData.files].filter((f) =>
-            f.type.startsWith("image/"),
-          );
-          if (!files.length) return;
-          event.preventDefault();
-          onAddImages(files);
-        }}
         ref={box}
         aria-label="Message"
         placeholder={placeholder}
