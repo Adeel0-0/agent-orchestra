@@ -34,8 +34,11 @@ Nothing in the sidebar moves while the pointer or the keyboard is in it. Text an
 weren't sent stay with their session, in this window only.
 
 **New look (preview)** in Settings, Appearance, changes the type, the colours and the layout. It is
-off by default, changes at once and loses nothing. New session, runs and settings still have
-the old layout in it. Its two typefaces (Schibsted Grotesk and Martian Mono, SIL Open Font
+off by default, changes at once and loses nothing. In it, a new session, a race and a relay
+are pages instead of dialogs: write the task, press **Start**, and the session begins with it.
+A page is left with Escape, which never stops an agent. **Search** (Ctrl+K) finds sessions and
+runs of all projects, projects and actions; the search in the list looks inside the sessions.
+Its two typefaces (Schibsted Grotesk and Martian Mono, SIL Open Font
 License 1.1) are in `web/src/fonts` and are only loaded in the new look.
 
 | Shortcut | Action |

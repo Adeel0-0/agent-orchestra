@@ -21,6 +21,7 @@ use orchestra_platform::find;
 use super::ApiError;
 use super::gitread::decode_replace;
 use crate::gitsync::hide_credentials;
+use crate::runner::Pauses;
 use crate::runner::exit_text;
 
 /// Go's `gitTimeout`.
@@ -329,6 +330,7 @@ fn keep(mut pipe: Pipe, limit: usize, done: mpsc::Sender<()>) -> Arc<Mutex<Vec<u
 /// the time ran out.
 fn wait(child: &mut Child, timeout: Duration) -> (Option<ExitStatus>, bool) {
     let deadline = Instant::now() + timeout;
+    let mut pauses = Pauses::up_to(POLL);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return (Some(status), false),
@@ -336,7 +338,7 @@ fn wait(child: &mut Child, timeout: Duration) -> (Option<ExitStatus>, bool) {
                 let _ = child.kill();
                 return (child.wait().ok(), true);
             }
-            Ok(None) => std::thread::sleep(POLL),
+            Ok(None) => std::thread::sleep(pauses.next()),
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
