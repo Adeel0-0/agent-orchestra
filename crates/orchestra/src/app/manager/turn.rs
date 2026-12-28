@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use super::gitsettings::Watch;
 use super::{
-    BLOCKED_LEASE_SECONDS, Latch, Lease, Manager, Outcome, Parked, Turn, WRITER_LEASE_SECONDS,
-    error_map, event, lock, panic_text, with_store,
+    BLOCKED_LEASE_SECONDS, Latch, Lease, Manager, Outcome, Parked, Request, Turn,
+    WRITER_LEASE_SECONDS, error_map, event, lock, panic_text, with_store,
 };
 use crate::gojson::Value;
 use crate::players::{
@@ -185,12 +185,19 @@ impl Manager {
         }
         match e.kind.as_str() {
             PERMISSION_REQUESTED => {
+                // Held until the status is saved, as in `answer` and `cancel`: otherwise
+                // an answer that just found no open request could save `running` over it.
+                let turn = self.state().turns.get(sid).cloned();
+                let _status = turn.as_ref().map(|turn| lock(&turn.ended));
+                if run.is_cancelled() {
+                    return; // while this waited for the lock
+                }
                 if let Some(Value::String(rid)) = e.data.get("request_id") {
                     self.state()
                         .permissions
                         .entry(sid.to_owned())
                         .or_default()
-                        .insert(rid.clone());
+                        .insert(rid.clone(), Request::Pending);
                 }
                 let owned = sid.to_owned();
                 if let Err(err) = with_store(&self.store, move |store| {
