@@ -64,6 +64,20 @@ describe("the lines of a diff", () => {
       text: "New file, can be run as a program",
     });
   });
+  it("shows both sides of a file that changes its type", () => {
+    expect(
+      rows(
+        "diff --git a/n b/n\ndeleted file mode 100644\n--- a/n\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-a\n-b\n" +
+          "diff --git a/n b/n\nnew file mode 120000\n--- /dev/null\n+++ b/n\n@@ -0,0 +1 @@\n+target\n",
+      ),
+    ).toEqual([
+      { kind: "note", text: "Deleted" },
+      { kind: "removed", line: 1, text: "a" },
+      { kind: "removed", line: 2, text: "b" },
+      { kind: "note", text: "New symbolic link" },
+      { kind: "added", line: 1, text: "target" },
+    ]);
+  });
   it("takes lines that look like headers for what they are", () => {
     expect(
       rows(`${HEAD}@@ -1,2 +1,2 @@\n--- a comment\n+++ b\n same\n`),

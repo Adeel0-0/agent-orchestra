@@ -125,6 +125,10 @@ export function diffRows(lines: readonly string[]): DiffRow[] {
       newLine = from;
       oldLeft = oldCount;
       newLeft = newCount;
+    } else if (line.startsWith("diff --git ")) {
+      // The other kind of a file that changed its type starts at its own first line.
+      oldLine = 1;
+      newLine = 1;
     } else if (line && !PLUMBING.test(line)) rows.push(note(line));
   }
   flush();

@@ -44,3 +44,6 @@ const UNKNOWN: Record<string, string> = {
 
 export const accessText = (agent: string, level: string) =>
   (TEXTS[agent] ?? UNKNOWN)[level] ?? "";
+/** The agents that can stop and wait for an answer while they may edit. */
+export const asksWhenEditing = (agent: string) =>
+  agent === "codex" || agent === "openrouter";

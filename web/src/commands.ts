@@ -35,3 +35,8 @@ export function parseCommand(text: string): Command {
       return { kind: "unknown", arg: "/" + match[1] };
   }
 }
+
+export const commandHelp = () =>
+  COMMANDS.map((c) => `${c.name}: ${c.help}`).join(" · ");
+export const unknownCommand = (name: string) =>
+  `Unknown command ${name}. Type /help for the list, or start the message with a space to send it to the agent as it is.`;

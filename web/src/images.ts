@@ -36,3 +36,29 @@ export function readBase64(file: Blob): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
+
+/** Reads the files that can be attached, and says why another one can't. */
+export async function readImages(
+  files: readonly File[],
+  alreadyAttached: number,
+): Promise<{ added: PendingImage[]; problem: string }> {
+  const added: PendingImage[] = [];
+  let problem = "";
+  for (const file of files) {
+    const wrong = imageProblem(file, alreadyAttached + added.length);
+    if (wrong) {
+      problem = wrong;
+      continue;
+    }
+    try {
+      added.push({
+        media_type: file.type,
+        data: await readBase64(file),
+        url: URL.createObjectURL(file),
+      });
+    } catch {
+      problem = "That image could not be read.";
+    }
+  }
+  return { added, problem };
+}

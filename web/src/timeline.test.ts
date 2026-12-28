@@ -55,6 +55,18 @@ describe("durable transcript presentation", () => {
     ]);
     expect(rows[0].status).toBe("cancelled");
   });
+  it("keeps a file that changes its type as one file", () => {
+    // Git writes it twice: the old kind deleted, the new one added.
+    const files = splitDiff(
+      "diff --git a/n b/n\ndeleted file mode 100644\n--- a/n\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n" +
+        "diff --git a/n b/n\nnew file mode 120000\n--- /dev/null\n+++ b/n\n@@ -0,0 +1 @@\n+target\n" +
+        "diff --git a/o b/o\n--- a/o\n+++ b/o\n@@ -1 +1 @@\n-x\n+y\n",
+    );
+    expect(files.map((f) => [f.path, f.added, f.removed])).toEqual([
+      ["n", 1, 1],
+      ["o", 1, 1],
+    ]);
+  });
   it("separates file diffs without treating +++ headers as added source", () => {
     const files = splitDiff(
       "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-old\n+new\n",

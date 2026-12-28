@@ -681,18 +681,6 @@
     height: var(--footer);
     padding: 0 var(--s2) 0 var(--s8);
   }
-  .agent-summary {
-    gap: var(--s2);
-    padding: 0;
-    color: var(--ink2);
-    font-size: var(--text);
-  }
-  .agent-summary .icon-button {
-    width: var(--row);
-    height: var(--row);
-    margin: 0;
-    color: var(--ink3);
-  }
   .settings-link {
     width: auto;
     height: var(--button);
@@ -701,8 +689,7 @@
     color: var(--ink2);
     font-size: var(--text);
   }
-  .settings-link :is(svg, span),
-  .agent-summary .status-dot {
+  .settings-link :is(svg, span) {
     display: none;
   }
 
@@ -1734,9 +1721,7 @@
     gap: var(--s4);
   }
   .review-form input,
-  .field input,
-  .field select,
-  .run-slot :is(select, input) {
+  .field input {
     min-height: var(--button);
     padding: 0;
     border: 0;
@@ -1745,19 +1730,10 @@
     background: none;
     font-size: var(--read);
   }
-  :is(.review-form, .field, .run-slot) :is(input, select):focus {
+  :is(.review-form, .field) input:focus {
     outline: none;
     border-color: var(--ink);
     box-shadow: 0 var(--thin) 0 var(--ink);
-  }
-  .field select,
-  .run-slot select {
-    appearance: none;
-    padding-right: var(--s9);
-    background: var(--chevron) no-repeat right var(--s1) center;
-  }
-  :is(.field, .run-slot) select option {
-    background: var(--raised);
   }
   .review-confirm {
     gap: var(--s4);
@@ -2006,8 +1982,8 @@
     color: var(--ink3);
   }
 
-  /* ---------- questions, settings, runs and the first page: their old layout in these
-     letters, colours and controls ---------- */
+  /* ---------- dialogs. What is in them, the first page and the page of a new session are in
+     look-start.css; a run keeps its old layout in these letters and colours ---------- */
   .dialog {
     padding: var(--s8) var(--s9) var(--s9);
     border-color: var(--edge);
@@ -2025,10 +2001,7 @@
     font: 700 var(--head) / 26px var(--sans);
     letter-spacing: -0.008em;
   }
-  .dialog-copy,
-  .field-help,
-  .settings-section > p,
-  .check-field small {
+  .dialog-copy {
     color: var(--ink2);
     font-size: var(--text);
     line-height: 20px;
@@ -2038,34 +2011,9 @@
     color: var(--ink2);
     font-weight: var(--plain);
   }
-  .check-field input,
-  .run-kind input {
-    accent-color: var(--solid);
-  }
-  .check-field strong,
-  .settings-section h3 {
-    font-weight: var(--half);
-  }
-  .settings-section > code,
-  .run-kind label,
-  .run-slot,
-  .run-form textarea,
   .run-member,
-  .run-prompt,
-  .project-search-results > button {
+  .run-prompt {
     border-radius: 0;
-  }
-  .run-kind label.selected {
-    background: none;
-    box-shadow: inset 0 3px 0 var(--ink);
-  }
-  .welcome-symbol,
-  .agent-avatar {
-    border-radius: 0;
-  }
-  .welcome h1 {
-    font-weight: 700;
-    letter-spacing: -0.018em;
   }
 
   .rail-veil {

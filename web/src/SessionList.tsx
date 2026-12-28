@@ -75,6 +75,7 @@ export function SessionList({
   sessions,
   sessionId,
   status,
+  shown,
   runs,
   runView,
   needs,
@@ -93,6 +94,8 @@ export function SessionList({
   sessionId: string | null;
   /** What the open session is doing, which its events tell first. */
   status: string;
+  /** The open session can be seen, and no page stands over it. */
+  shown: boolean;
   runs: readonly Run[];
   runView: string | null;
   needs: readonly Need[];
@@ -117,7 +120,7 @@ export function SessionList({
         <input
           className="session-search"
           aria-label="Search sessions"
-          placeholder="Search sessions"
+          placeholder={isNew ? "Search inside sessions" : "Search sessions"}
           value={search}
           onChange={(event) => onSearch(event.target.value)}
         />
@@ -159,7 +162,7 @@ export function SessionList({
               newsOf(sessionKey(item.id)),
             )}
             updated={item.updated}
-            selected={item.id === sessionId}
+            selected={shown && item.id === sessionId}
             open={() => openSession(item.id)}
           />
         ))}
