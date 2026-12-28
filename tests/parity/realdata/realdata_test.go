@@ -272,6 +272,15 @@ func TestErrorsShowNoPaths(t *testing.T) {
 	}
 }
 
+func TestAMissingProgramIsNamed(t *testing.T) {
+	for option, programs := range map[string][2]string{"-go": {"missing", os.Args[0]}, "-rust": {os.Args[0], "missing"}} {
+		_, err := run(context.Background(), programs[0], programs[1], t.TempDir(), new(bytes.Buffer))
+		if err == nil || !strings.HasSuffix(err.Error(), "given with "+option) {
+			t.Errorf("%s: got %v", option, err)
+		}
+	}
+}
+
 func TestRowsKeepTheirTypes(t *testing.T) {
 	seen := map[string]bool{}
 	for _, v := range []any{"1", []byte("1"), int64(1), 1.5, int64(-1), int64(5000000), int64(9000000), nil, ""} {

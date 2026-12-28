@@ -45,10 +45,10 @@ func run(ctx context.Context, goProgram, rustProgram, data string, out io.Writer
 	if goProgram == "" || rustProgram == "" || flag.NArg() > 0 {
 		return false, told("both -go and -rust are needed, and nothing else but -data")
 	}
-	if goProgram, err = programPath(goProgram); err != nil {
+	if goProgram, err = programPath("-go", goProgram); err != nil {
 		return false, err
 	}
-	if rustProgram, err = programPath(rustProgram); err != nil {
+	if rustProgram, err = programPath("-rust", rustProgram); err != nil {
 		return false, err
 	}
 	if data == "" {
@@ -120,13 +120,13 @@ func run(ctx context.Context, goProgram, rustProgram, data string, out io.Writer
 	return true, nil
 }
 
-func programPath(name string) (string, error) {
+func programPath(option, name string) (string, error) {
 	path, err := filepath.Abs(name)
 	if err == nil {
 		_, err = os.Stat(path)
 	}
 	if err != nil {
-		return "", told("there is no program at the place given with -go or -rust")
+		return "", told("there is no program at the place given with " + option)
 	}
 	return path, nil
 }
