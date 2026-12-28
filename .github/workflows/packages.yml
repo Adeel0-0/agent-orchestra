@@ -1,6 +1,6 @@
 name: Release packages
 
-# Builds the release packages for all six systems, tries each one on its
+# Builds the release packages and the Windows installer for all six systems, tries each one on its
 # own hardware, and keeps them with a SHA256SUMS file as an artifact of the run. Start it by
 # hand (Actions, Release packages, Run workflow). It publishes nothing: that stays a separate,
 # deliberate step.
@@ -18,6 +18,10 @@ on:
     paths:
       - .github/workflows/packages.yml
       - .github/scripts/package.sh
+      - .github/scripts/installer*
+      - .github/scripts/licenses*
+      - .github/scripts/licenses/**
+      - desktop/**
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
@@ -87,9 +91,40 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  installer:
+    name: Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain pinned by rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustup target add x86_64-pc-windows-msvc
+          cargo --version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build it
+        run: .github/scripts/installer.sh "$VERSION"
+      - name: Install it, start it, update it and remove it
+        shell: pwsh
+        run: .github/scripts/installer-test.ps1 -Setup (Get-ChildItem dist-release/*-setup.exe).FullName
+      - name: The licenses of what is inside go along with every package
+        run: cp desktop/THIRD-PARTY-LICENSES.txt dist-release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-installer
+          path: dist-release
+          if-no-files-found: error
+          retention-days: 1
+
   collect:
     name: All packages and SHA256SUMS
-    needs: package
+    needs: [package, installer]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -101,7 +136,7 @@ jobs:
       - name: Write SHA256SUMS
         working-directory: dist-release
         run: |
-          test "$(ls | wc -l)" = 6
+          test "$(ls | wc -l)" = 8 # six programs, the installer and the licenses
           sha256sum -- * > ../SHA256SUMS
           mv ../SHA256SUMS .
           cat SHA256SUMS

@@ -9,6 +9,9 @@ name: Builds
 # on runners that ci.yml does not use.
 on:
   pull_request:
+    paths-ignore: # nothing here reads them
+      - '**.md'
+      - docs/**
   push:
     branches: [main]
   workflow_dispatch:

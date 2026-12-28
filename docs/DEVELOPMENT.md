@@ -15,7 +15,7 @@ cargo build --release --locked                     # or only builds target/relea
 | `crates/orchestra` | The program: agents, sessions, local server, command line |
 | `crates/orchestra-platform` | What differs between Windows, Linux and macOS: processes, locks, keys |
 | `web/` | The page (React, TypeScript). Its built form in `web/dist` goes into the program |
-| `desktop/` | A window of its own, made with Tauri. A prototype |
+| `desktop/` | A window of its own, made with Tauri, and its Windows installer |
 | `docs/rust/` | Records of the move from Go to Rust |
 
 ## Test
@@ -47,7 +47,8 @@ npx playwright test      # browser tests against a server with a made-up agent
 
 ## Checks on GitHub
 
-**CI** (`.github/workflows/ci.yml`) runs all of this on every pull request and on `main`:
+**CI** (`.github/workflows/ci.yml`) runs all of this on every pull request and on `main`,
+except when only documents change:
 
 - the Rust checks and tests on Windows and Linux, and on Linux the whole program from outside. macOS is only checked from Linux and built, as GitHub's macOS runners kept cancelling jobs
 - a made-up key saved, read and deleted in the real keyring of Windows and Linux
@@ -60,9 +61,10 @@ Tests use throwaway repositories, recorded real CLI output and fake agents; they
 
 1. Start the workflow "Release packages" (Actions, Run workflow) on `main` with a version such as
    `v1.2.3`. It builds Orchestra for Windows, Linux and macOS, starts each package on its own system
-   when GitHub has one free, and keeps them with a `SHA256SUMS` file for 30 days. It publishes nothing.
+   when GitHub has one free, and does the same with the Windows installer. It keeps them with the
+   licenses of what is inside and a `SHA256SUMS` file for 30 days. It publishes nothing.
 2. Try the package for your system.
-3. Publish the files as a GitHub release, with the licenses of the libraries inside.
+3. Publish all the files as a GitHub release.
 
 For this computer's system only: `.github/scripts/package.sh v1.2.3 <Rust target>`, which writes to
 `dist-release/`. If the page changed, run `npm run build` in `web/` first.

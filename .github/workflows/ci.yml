@@ -2,10 +2,13 @@ name: CI
 
 # Runs the checks from .claude/rules/agent-orchestra.md on every pull request and on
 # main: the Rust tests on Windows and Linux, with the real keyring and, on Linux, the whole
-# program from outside; macOS build checks from Linux; the UI unit tests and build; and the
+# program from outside; macOS build checks from Linux; the desktop window; the UI unit tests and build; and the
 # browser tests.
 on:
   pull_request:
+    paths-ignore: # nothing here reads them
+      - '**.md'
+      - docs/**
   push:
     branches: [main]
 
@@ -101,6 +104,23 @@ jobs:
           fi
           # A renamed or skipped test would still pass.
           grep -q '^test result: ok. 1 passed' key.log
+
+  desktop:
+    name: Desktop window (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain pinned by rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          cargo --version
+      - run: cargo fmt -- --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
 
   ui:
     name: UI unit tests and build

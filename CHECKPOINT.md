@@ -1743,3 +1743,11 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **README:** for people who want to use the app: pictures, download, first steps, what an agent may do. The rest moved to `docs/COMMAND-LINE.md`, `docs/COORDINATION.md` and `docs/DEVELOPMENT.md`; the part about images is in `docs/WINDOW.md`.
 - **Pictures (`docs/images/`):** the real app with a made-up agent and project, light and dark. Take them again when the look changes.
 - **Next:** the installer for the desktop window (owner, 2026-12-28).
+
+## 2026-12-28 Claude: the Windows installer
+
+- **Status / writer:** written, not run on Windows yet; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, after the README (#97). The owner asked for the installer and approved `@tauri-apps/cli` 2.13.1.
+- **New:** `installer.sh`, `installer-test.ps1` and `licenses.py` in `.github/scripts`; the job "Windows installer" in `packages.yml`, whose result now also holds the licenses. CI checks `desktop/` (it had no job).
+- **Found while trying it on Linux with stand-in programs:** Tauri packs only the starter `Orchestra.exe`, so the app goes in as a file; and it only looks whether the starter runs, so `installer/hooks.nsh` looks for the app.
+- **Also:** `ci.yml` and `builds.yml` don't run when only documents change (the owner's remark on #97).
+- **Next:** run it on GitHub's Windows machine; security review; the owner tries it. Later: updates, signing, ARM.
