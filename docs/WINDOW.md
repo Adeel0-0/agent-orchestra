@@ -4,7 +4,8 @@ Run `orchestra` (or `orchestra ui`). The server starts on a random IPv4 loopback
 port and the workspace opens in your default browser. The built UI is embedded in
 the program; after changing `web/`, rebuild it with `cd web; npm ci; npm run build`
 (output goes to `web/dist`) and rebuild the binary. `--browser` is accepted
-and changes nothing. A prototype of a real window is in [`desktop/`](../desktop/README.md).
+and changes nothing. On Windows, the installer gives it a window of
+its own ([`desktop/`](../desktop/README.md)).
 
 Use **Open folder** to select a project and enter its full local path (there is no
 native folder dialog yet). Choose an installed agent and, for

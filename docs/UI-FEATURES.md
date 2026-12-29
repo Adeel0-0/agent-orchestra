@@ -3,8 +3,8 @@
 Researched 2026-12-27. The owner then asked for the basic fixes and a window to try.
 
 **Built so far:** F1 to F5, F7 in the message box, F14, and the queue half of C1. Of C6,
-the Up arrow works and drafts are not kept. A prototype of D1, D5 and F6 is in
-[`desktop/`](../desktop/README.md). Everything else is a proposal.
+the Up arrow works and drafts are not kept. D1, D5, F6 and the installer of D2
+are in [`desktop/`](../desktop/README.md), for Windows. Everything else is a proposal.
 
 **Goal:** a real desktop app that matches T3 Code and Claude Code Desktop in daily use,
 plus the things their users keep asking for.
@@ -26,7 +26,7 @@ D2 rejected Tauri only because Rust was not installed. That reason is gone.
 | `wry` + `tao` directly | Fewer crates | We build the tray, installer and updater ourselves |
 | Electron | Same browser everywhere. T3 Code uses it | Ships a whole browser. Hacker News users complain about this again and again |
 
-Checked: Tauri 2.13.1 needs Rust 1.92 and we pin 1.100.1, and the prototype in `desktop/`
+Checked: Tauri 2.13.1 needs Rust 1.92 and we pin 1.100.1, and the window in `desktop/`
 works on Windows. There it needs about 185 more crates than the 91 of the command line
 program. Five are MPL-2.0
 (`cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, `selectors`), which asks us

@@ -5,5 +5,20 @@
   "identifier": "cloud.adeel.orchestra",
   "build": { "frontendDist": "./assets" },
   "app": { "windows": [], "security": { "csp": "default-src 'none'", "capabilities": [] } },
-  "bundle": { "active": false, "icon": ["icons/icon.ico", "icons/icon.png"] }
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "publisher": "Syed Mohammad Adeel",
+    "homepage": "https://github.com/Adeel0-0/agent-orchestra",
+    "shortDescription": "Your coding agents in one app",
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "installer/hooks.nsh"
+      }
+    }
+  }
 }
