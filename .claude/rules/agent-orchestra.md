@@ -81,6 +81,9 @@ general toolkit; Agent Orchestra has its own design and owner decisions.
   185 more crates on Windows, five of them MPL-2.0. Other Tauri plugins (updater,
   notification, window state, ...) need the owner's OK. The page gets no Tauri
   permissions or commands without a security review.
+  Approved on 2026-12-28, to build the Windows installer and for nothing else:
+  `@tauri-apps/cli` `2.13.1` (npm, in `desktop/package.json`; MIT or Apache-2.0). It downloads
+  NSIS and Microsoft's WebView2 setup while building; nothing of it is in the app itself.
 - **Toolchain:** `rust-toolchain.toml` pins the Rust version. Don't change it without
   the owner's OK.
 - **Layout:** a workspace at the repository root, with `crates/orchestra` (the app)

@@ -1,10 +1,10 @@
-# A prototype of the desktop window (docs/UI-FEATURES.md, D1). It is a workspace of its
+# The desktop window (docs/UI-FEATURES.md, D1). It is a workspace of its
 # own, so its crates stay out of the main Cargo.lock.
 [workspace]
 
 [package]
 name = "orchestra-desktop"
-description = "Agent Orchestra in a window of its own (prototype)"
+description = "Agent Orchestra in a window of its own"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.100"
@@ -36,7 +36,11 @@ tauri-plugin-dialog = { version = "=2.9.0", default-features = false, features =
 tauri-plugin-single-instance = "=2.5.5"
 
 [build-dependencies]
-tauri-build = { version = "=2.8.1", default-features = false }
+tauri-build = { version = "=2.8.1", default-features = false , features = [] }
 
 [profile.dev]
 debug = false
+
+# The installer holds these programs, as small as the release packages.
+[profile.release]
+strip = true

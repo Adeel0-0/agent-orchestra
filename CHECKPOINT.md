@@ -1744,6 +1744,15 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Pictures (`docs/images/`):** the real app with a made-up agent and project, light and dark. Take them again when the look changes.
 - **Next:** the installer for the desktop window (owner, 2026-12-28).
 
+## 2026-12-28 Claude: the Windows installer
+
+- **Status / writer:** done and reviewed (`security-reviewer`: 3 low; `code-reviewer`: 3 medium, 4 low; all fixed); the owner tried it on their PC and it works, and asked for the PR; writer Claude (cloud session, Linux). Branch `claude/migration-efficiency-speed-4e3a5d-bymnz8`, after the README (#97). The owner asked for the installer and approved `@tauri-apps/cli` 2.13.1.
+- **New:** `installer.sh`, `installer-test.ps1` and `licenses.py` in `.github/scripts`; the job "Windows installer" in `packages.yml`, whose result now also holds the licenses. CI checks `desktop/` (it had no job).
+- **Found while trying it on Linux with stand-in programs:** Tauri packs only the starter `Orchestra.exe`, so the app goes in as a file; and it only looks whether the starter runs, so `installer/hooks.nsh` looks for the app.
+- **Also:** `ci.yml` and `builds.yml` don't run when only documents change (the owner's remark on #97).
+- **Tried on GitHub's Windows machine:** install, start, update while it runs, remove; all passed. Not tried: a PC without WebView2, the questions the installer asks (the test is silent), a running agent during an update.
+- **Next:** the owner's merge, then `v0.1.1` with the installer; the README's download part changes then. Later: updates, signing, ARM.
+
 ## 2026-12-28 Claude: UX overhaul, four parts (in progress)
 
 - **Status / writer:** resumed on 29 December, 15:00 (owner: "continue", server half of part 1 first); writer Claude (UI/UX chat). A builder agent works in `ux-server` on model lists, effort and `PATCH` (points 1 to 3 of the brief); the folder window (point 4) is built in this worktree, `claude/ux-pickers`. Part 2 waits. Nothing is committed or pushed yet.

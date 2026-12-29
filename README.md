@@ -62,7 +62,8 @@ reloading the page you have to start Orchestra again.
 
 > [!NOTE]
 > This is an early version. It was tried by hand on Windows with Codex and Claude Code. On Mac and Linux
-> only automatic checks were run. An installer and a window of its own are being worked on.
+> only automatic checks were run. An installer for Windows, with a window of its own, comes with
+> the next release.
 
 ## 🔐 What an agent may do
 

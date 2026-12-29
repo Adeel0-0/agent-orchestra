@@ -41,8 +41,9 @@ web/test-results/
 # Claude Code per-user settings (vendored ECC config in .claude/ is tracked)
 .claude/settings.local.json
 
-# Release packages (.github/scripts/package.sh)
+# Release packages (.github/scripts/package.sh, installer.sh)
 dist-release/
+/desktop/THIRD-PARTY-LICENSES.txt
 
 # Rust build output
 /target/

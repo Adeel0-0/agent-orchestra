@@ -1,0 +1,7 @@
+{
+  "name": "orchestra-desktop-installer",
+  "private": true,
+  "description": "Only builds the Windows installer; nothing of this is in the app.",
+  "scripts": { "tauri": "tauri" },
+  "devDependencies": { "@tauri-apps/cli": "2.13.1" }
+}
