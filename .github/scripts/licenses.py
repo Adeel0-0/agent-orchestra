@@ -29,7 +29,7 @@ OWN = Path(__file__).with_name("licenses")
 
 def run(*command, cwd):
     command = [shutil.which(command[0]) or command[0], *command[1:]]
-    return subprocess.run(command, cwd=cwd, capture_output=True, encoding="utf-8", check=True).stdout
+    return subprocess.run(command, cwd=cwd, stdout=subprocess.PIPE, encoding="utf-8", check=True).stdout
 
 
 def read(path):
@@ -76,6 +76,7 @@ def others():
     yield "Martian Mono", "", "OFL-1.1", "", [read(fonts / "martian-mono" / "OFL.txt")]
     yield "Rust's standard library", "", "MIT OR Apache-2.0", "https://www.rust-lang.org", [read(OWN / "rust.txt")]
     yield "Go's standard library, parts of which were ported to Rust", "", "BSD-3-Clause", "https://go.dev", [read(OWN / "go.txt")]
+    yield "Microsoft's WebView2 loader, in the Windows installer", "", "BSD-3-Clause", "https://www.nuget.org/packages/Microsoft.Web.WebView2", [read(OWN / "webview2.txt")]
     yield "musl, in the Linux packages", "", "MIT", "https://musl.libc.org", [read(OWN / "musl.txt")]
 
 
@@ -85,9 +86,13 @@ def main(target):
                             page_libraries(), others())
              for name, version, *rest in source}
     items = sorted(items.values(), key=lambda item: (item[0].lower(), item[1]))
-    missing = [item for item in items if not item[4] and "Apache-2.0" not in item[2] and "MPL-2.0" not in item[2]]
-    if missing or not any("Apache License" in text for item in items for text in item[4]):
-        sys.exit(f"no license text: {[item[:3] for item in missing]}")
+    # Without a text of its own, a part may use these: their texts are the same for everyone.
+    everything = "\n".join(text for item in items for text in item[4])
+    common = {name for name, title in (("Apache-2.0", "Apache License"), ("MPL-2.0", "Mozilla Public License"))
+              if title in everything}
+    missing = [item[:3] for item in items if not item[4] and not common & set(item[2].split(" OR "))]
+    if missing:
+        sys.exit(f"no license text: {missing}")
     out = ["Agent Orchestra contains the software below. Each part belongs to its authors and is used under",
            "its own license. The list covers all systems; a package holds only what its system needs. SQLite,",
            "which is in all of them, is in the public domain.", ""]

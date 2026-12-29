@@ -1,7 +1,7 @@
 name: Release packages
 
-# Builds the release packages and the Windows installer for all six systems, tries each one on its
-# own hardware, and keeps them with a SHA256SUMS file as an artifact of the run. Start it by
+# Builds the release packages for all six systems and the installer for 64-bit Windows, tries each
+# one on its own hardware, and keeps them with a SHA256SUMS file as an artifact of the run. Start it by
 # hand (Actions, Release packages, Run workflow). It publishes nothing: that stays a separate,
 # deliberate step.
 #
@@ -22,6 +22,7 @@ on:
       - .github/scripts/licenses*
       - .github/scripts/licenses/**
       - desktop/**
+      - web/package*.json # the page's libraries need their licenses in the packages
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml

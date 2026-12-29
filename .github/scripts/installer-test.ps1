@@ -1,8 +1,8 @@
 # Installs Orchestra from the given setup file, starts it, installs it again over the running app, and
-# removes it. For GitHub's machines only: it changes the current user's programs, and it refuses to
-# run where Orchestra is installed already.
+# removes it. For GitHub's machines only, as it changes the current user's programs.
 param([Parameter(Mandatory)] [string] $Setup)
 $ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This test installs and removes programs: only for GitHub''s machines.' }
 
 $folder = Join-Path $env:LOCALAPPDATA 'Orchestra'
 $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Orchestra'
@@ -49,6 +49,11 @@ Run $Setup @('/S')
 foreach ($file in 'Orchestra.exe', 'orchestra-desktop.exe', 'THIRD-PARTY-LICENSES.txt', 'uninstall.exe') {
     Check (Test-Path (Join-Path $folder $file)) "$file is installed"
 }
+$version = [regex]::Match($Setup, '-v(.+)-windows-').Groups[1].Value
+foreach ($file in 'Orchestra.exe', 'orchestra-desktop.exe') {
+    $shown = (Get-Item (Join-Path $folder $file)).VersionInfo.ProductVersion
+    Check ($shown -eq $version) "$file has the version $version (it shows $shown)"
+}
 Check (Test-Path $shortcut) 'it is in the Start menu'
 Check (Test-Path $entry) 'Windows lists it as installed'
 
@@ -68,3 +73,7 @@ Check (-not (Test-Path $shortcut)) 'the Start menu entry is removed'
 Check (-not (Test-Path $entry)) 'Windows no longer lists it'
 Check (Test-Path $data) "the user's data is still there"
 Remove-Item -Recurse -Force $data
+# Run in place (`_?=`, so that this test can wait for it), the uninstaller can't delete itself.
+$left = @(Get-ChildItem -Recurse -File $folder | ForEach-Object Name)
+Check (($left -join ' ') -eq 'uninstall.exe') "only the uninstaller is left ($left)"
+Remove-Item -Recurse -Force $folder

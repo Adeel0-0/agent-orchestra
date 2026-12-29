@@ -1,7 +1,7 @@
 name: CI
 
 # Runs the checks from .claude/rules/agent-orchestra.md on every pull request and on
-# main: the Rust tests on Windows and Linux, with the real keyring and, on Linux, the whole
+# main, unless only documents change: the Rust tests on Windows and Linux, with the real keyring and, on Linux, the whole
 # program from outside; macOS build checks from Linux; the desktop window; the UI unit tests and build; and the
 # browser tests.
 on:

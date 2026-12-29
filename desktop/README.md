@@ -32,7 +32,7 @@ This is a workspace of its own, so its crates stay out of the main `Cargo.lock`.
 - It installs for the current user, without administrator rights, into
   `%LOCALAPPDATA%\Orchestra`, with a Start menu entry. Removing it leaves `~/.orchestra` alone.
 - If Orchestra runs during an update or removal, it asks and then ends it, with its agents
-  (`installer/hooks.nsh`).
+  (`installer/hooks.nsh`). With `/S` (silent) it ends it without asking.
 - If WebView2 is missing, Microsoft's setup inside downloads it. Windows 11 has it.
 - It isn't signed, so Windows warns before it starts.
 

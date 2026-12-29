@@ -25,7 +25,10 @@ export CARGO_TARGET_DIR=$root/desktop/target
 python .github/scripts/licenses.py desktop/THIRD-PARTY-LICENSES.txt
 cd desktop
 npm ci --no-audit --no-fund
-npx tauri build --ci --no-bundle --target "$target" -- --locked
+# Settings go in files: npm's npx.cmd would cut an argument at its first line break.
+mkdir -p target
+echo "{ \"version\": \"${version#v}\" }" > target/version.json # what Windows shows for the programs
+npx tauri build --ci --no-bundle --target "$target" --config target/version.json -- --locked
 
 # Tauri packs only the main program, which starts the app (src/bin/launcher.rs). The app itself goes
 # in as a file, which must exist before Tauri reads its settings: so this is a second step.
@@ -44,7 +47,6 @@ if grep -aqF "$cargo_home" "$app"; then
   exit 1
 fi
 rm -rf "$built/bundle"
-# In a file: npm's npx.cmd would cut an argument at its first line break.
 cat > "$built/installer.json" << END
 {
   "version": "${version#v}",
@@ -55,6 +57,15 @@ cat > "$built/installer.json" << END
 }
 END
 npx tauri bundle --ci --target "$target" --bundles nsis --config "$built/installer.json"
+# Tauri checks what it downloads against a hash, except Microsoft's WebView2 setup, which always has
+# the newest version. So its signature is looked at.
+webview=$(tr -d '\r' < "$built/nsis/x64/installer.nsi" | sed -n 's/^!define WEBVIEW2BOOTSTRAPPERPATH "\(.*\)"$/\1/p')
+WEBVIEW=$webview powershell -NoProfile -Command '
+  $signed = Get-AuthenticodeSignature -LiteralPath $env:WEBVIEW
+  if ($signed.Status -ne "Valid" -or $signed.SignerCertificate.Subject -notlike "*O=Microsoft Corporation,*") {
+    Write-Error "The WebView2 setup is not signed by Microsoft: $($signed.Status)"; exit 1
+  }
+  Write-Host "ok: the WebView2 setup is signed by Microsoft"'
 setup=("$built"/bundle/nsis/*-setup.exe)
 test "${#setup[@]}" = 1
 mkdir -p "$root/dist-release"

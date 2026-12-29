@@ -1,4 +1,4 @@
-//! A prototype of the desktop window (`docs/UI-FEATURES.md`, D1): the same server and page
+//! The desktop window (`docs/UI-FEATURES.md`, D1): the same server and page
 //! as `orchestra ui`, in a window with a tray icon and the system's folder dialog.
 //!
 //! The dialog plugin replaces the page's `confirm` and `alert` with ones that need such
