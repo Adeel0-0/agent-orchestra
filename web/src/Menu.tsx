@@ -9,7 +9,8 @@ import {
 } from "react";
 import { Check } from "lucide-react";
 
-const ITEMS = '[role="menuitemradio"]:not(:disabled), [role="menuitem"]';
+const ITEMS =
+  '[role="menuitemradio"]:not(:disabled), [role="menuitem"], .menu-note button';
 const GAP = 6,
   EDGE = 8;
 
@@ -111,7 +112,8 @@ export function Menu({
       from = items.indexOf(document.activeElement as HTMLElement);
     if (field && event.key === "Enter") {
       event.preventDefault();
-      items[0]?.click();
+      // Nothing was looked for: Enter doesn't choose what happens to be the first.
+      if ((event.target as HTMLInputElement).value.trim()) items[0]?.click();
       return;
     }
     const moves = field
@@ -157,6 +159,12 @@ export function Menu({
         }}
         onToggle={(event) => setOpen(event.newState === "open")}
         onKeyDown={keys}
+        onBlur={(event) => {
+          // A key such as F8 went elsewhere. The button closes the menu by itself.
+          const to = event.relatedTarget;
+          if (to && to !== own.current && !event.currentTarget.contains(to))
+            event.currentTarget.hidePopover();
+        }}
       >
         {open && children(close)}
       </div>

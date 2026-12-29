@@ -11,34 +11,56 @@ export type Wishes = Readonly<Record<string, Wish>>;
 
 type Now = Pick<Session, "model" | "effort" | "permission">;
 
-/** Adds a choice, and leaves out what the session has already. */
-export function wishFor(
+/** The wishes with only those of a session that `keep` wants. */
+function only(
   wishes: Wishes,
   sid: string,
-  session: Now,
-  part: Wish,
+  wish: Wish,
+  keep: (name: keyof Now, value: unknown) => boolean,
 ): Wishes {
-  const all = { ...wishes[sid], ...part },
-    left = Object.fromEntries(
-      Object.entries(all).filter(
-        ([name, value]) => (session[name as keyof Now] ?? null) !== value,
-      ),
-    ) as Wish;
+  const left = Object.fromEntries(
+    Object.entries(wish).filter(([name, value]) =>
+      keep(name as keyof Now, value),
+    ),
+  ) as Wish;
   const { [sid]: _, ...others } = wishes;
   return Object.keys(left).length ? { ...others, [sid]: left } : others;
 }
 
-/** Without what was sent. What the user has chosen since stays. */
-export function granted(wishes: Wishes, sid: string, sent: Wish): Wishes {
-  const { [sid]: now, ...others } = wishes;
-  if (!now) return wishes;
-  const left = Object.fromEntries(
-    Object.entries(now).filter(
-      ([name, value]) => sent[name as keyof Wish] !== value,
-    ),
-  ) as Wish;
-  return Object.keys(left).length ? { ...others, [sid]: left } : others;
-}
+/** Adds a choice, and leaves out what the session has already. Not while the server still
+ * answers an earlier choice (`changing`): the session is about to be another one. */
+export const wishFor = (
+  wishes: Wishes,
+  sid: string,
+  session: Now,
+  part: Wish,
+  changing = false,
+): Wishes =>
+  only(
+    wishes,
+    sid,
+    { ...wishes[sid], ...part },
+    (name, value) => changing || (session[name] ?? null) !== value,
+  );
+
+/** After the server's answer: without what was sent, and without what the session has now.
+ * What the user has chosen since stays. */
+export const granted = (
+  wishes: Wishes,
+  sid: string,
+  sent: Wish,
+  session: Now | undefined,
+): Wishes =>
+  wishes[sid]
+    ? only(
+        wishes,
+        sid,
+        wishes[sid],
+        (name, value) =>
+          sent[name] !== value &&
+          (!session || (session[name] ?? null) !== value),
+      )
+    : wishes;
 
 /** The session as it will be. */
 export const asWished = (session: Now, wish: Wish | undefined): Now => ({

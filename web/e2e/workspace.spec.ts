@@ -154,8 +154,14 @@ async function changeDuringAConversation(page: Page) {
 
   const patches: unknown[] = [],
     sent: string[] = [];
+  let sessionAt = "",
+    key = "";
   const listen = (request: Request) => {
-    if (request.method() === "PATCH") patches.push(request.postDataJSON());
+    if (request.method() === "PATCH") {
+      patches.push(request.postDataJSON());
+      sessionAt = request.url();
+      key = request.headers().authorization ?? "";
+    }
     if (request.url().endsWith("/messages"))
       sent.push(request.postDataJSON().prompt);
   };
@@ -199,8 +205,81 @@ async function changeDuringAConversation(page: Page) {
   await page.unroute("**/api/sessions/*");
   await page.getByRole("button", { name: "Dismiss error" }).click();
   await page.getByRole("button", { name: /^Remove queued message/ }).click();
-  await ways.pick(page, "Access", "Read only");
+
+  // A choice is taken back while the server still answers the first one: the last one counts.
+  let answer = () => {};
+  const slow = new Promise<void>((done) => (answer = done));
+  await page.route("**/api/sessions/*", async (route) => {
+    if (route.request().method() === "PATCH") await slow;
+    await route.fallback();
+  });
+  patches.length = 0;
+  await ways.pick(page, "Access", "Full access");
+  await expect.poll(() => patches.length).toBe(1);
+  await ways.pick(page, "Access", "Edit");
+  await box.fill("With Edit after all");
+  await box.press("Enter");
+  await page.waitForTimeout(300);
+  expect(sent).toHaveLength(2);
+  answer();
+  await expect(deny).toBeVisible();
+  expect(patches).toEqual([{ permission: "full" }, { permission: "edit" }]);
+  expect(sent.at(-1)).toBe("With Edit after all");
+  await expect(access).toHaveAccessibleName("Access: Edit");
+  await page.unroute("**/api/sessions/*");
+
+  // Escape closes an open menu, also when nothing in it has the focus, and never the agent
+  // behind it.
+  await access.click();
+  await expect(access).toHaveAttribute("aria-expanded", "true");
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press("Escape");
+  await expect(access).toHaveAttribute("aria-expanded", "false");
+  await page.waitForTimeout(300);
+  await expect(deny).toBeVisible();
+
+  // A key that goes elsewhere leaves no menu open behind it.
+  await access.click();
+  await expect(access).toHaveAttribute("aria-expanded", "true");
+  await box.evaluate((field) => field.focus());
+  await expect(access).toHaveAttribute("aria-expanded", "false");
+  await expect(box).toBeFocused();
+
+  // The old look doesn't show a choice that waits, so it doesn't hold there.
+  const look = async (old: boolean) => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+      .getByRole("checkbox", { name: /^Old look/ })
+      .setChecked(old, { timeout: 5000 });
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  patches.length = 0;
+  await ways.pick(page, "Access", "Full access");
+  await look(true);
+  // The model that was chosen in the new look: another one would start a new session.
+  await expect(page.getByLabel("Model", { exact: true })).toHaveValue(
+    "fixture-large",
+  );
+  await look(false);
+  await expect(access).toHaveAccessibleName("Access: Edit");
+  await deny.click();
+  await expect(deny).toHaveCount(0);
+
+  // Another window changes the session: this one shows it at once.
+  await page.evaluate(
+    async ([url, authorization]) => {
+      await fetch(url, {
+        method: "PATCH",
+        headers: { authorization, "Content-Type": "application/json" },
+        body: JSON.stringify({ permission: "read-only" }),
+      });
+    },
+    [sessionAt, key],
+  );
   await expect(note("From here on: access Read only.")).toBeVisible();
+  await expect(access).toHaveAccessibleName("Access: Read only");
+  expect(patches).toEqual([{ permission: "read-only" }]);
   page.off("request", listen);
 }
 test.beforeEach(async ({ context }) => {
@@ -1118,7 +1197,7 @@ test("session search, slash commands and desktop notification setting", async ({
     await page.keyboard.press("Enter");
     await expect(finds).toHaveCount(0);
     await expect(box).toBeFocused();
-    await expect(page.locator(".message.user")).toHaveCount(5); // two are from the changes
+    await expect(page.locator(".message.user")).toHaveCount(6); // three are from the changes
     await older.click();
   } else {
     await finds.getByRole("button", { name: /Sample project/ }).click();

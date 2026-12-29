@@ -53,6 +53,7 @@ fn model_json(model: &OfferedModel) -> String {
     f.boolean("more", model.more);
     f.texts("efforts", &model.efforts);
     f.optional("default_effort", model.default_effort.as_deref());
+    f.boolean("needs_effort", model.needs_effort);
     f.finish()
 }
 

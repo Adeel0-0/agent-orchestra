@@ -4,9 +4,11 @@ import { AGENTS, agentName, agentRow } from "./agents";
 import type { Api } from "./api";
 import { Menu, MenuChoice, MenuList } from "./Menu";
 import {
+  effortFor,
   effortName,
-  effortsOf,
   findModels,
+  lacksDefault,
+  levelsOf,
   modelLabel,
   modelOf,
   type OfferedModel,
@@ -102,11 +104,12 @@ export function ModelMenu({
     change({
       model: next,
       // A level that the other model doesn't have would be refused.
-      effort: effort && effortsOf(offer, next).includes(effort) ? effort : null,
+      effort: effortFor(offer, next, effort),
     });
-  const efforts = effortsOf(offer, model),
+  const levels = levelsOf(offer, model),
     many = (offer?.models.length ?? 0) > MANY || player === "openrouter",
     found = findModels(offer, query),
+    main = found.filter((item) => !item.more),
     typed = query.trim(),
     known = offer?.models.some((item) => item.id === typed);
   const unlisted = model !== "" && offer !== null && !modelOf(offer, model);
@@ -158,7 +161,7 @@ export function ModelMenu({
               />
             )}
             <MenuList label={label}>
-              {!many && offer !== null && !offer.models.length && !typed && (
+              {lacksDefault(offer, player) && !typed && (
                 <MenuChoice
                   name="Default model"
                   about="The agent decides"
@@ -177,10 +180,7 @@ export function ModelMenu({
                   choose={close}
                 />
               )}
-              {found
-                .filter((item) => !item.more)
-                .slice(0, DRAWN)
-                .map(entry)}
+              {main.slice(0, DRAWN).map(entry)}
               {found.some((item) => item.more) && (
                 <div role="group" aria-label="More models">
                   <p className="menu-heading" aria-hidden="true">
@@ -211,13 +211,13 @@ export function ModelMenu({
                   <span className="menu-name">Another model…</span>
                 </button>
               )}
-              {efforts.length > 0 && !typed && (
+              {levels.length > 0 && !typed && (
                 <div className="menu-levels" role="group" aria-label="Thinking">
                   <p className="menu-heading" aria-hidden="true">
                     Thinking
                   </p>
                   <div>
-                    {[null, ...efforts].map((level) => (
+                    {levels.map((level) => (
                       <button
                         key={level ?? ""}
                         type="button"
@@ -236,9 +236,9 @@ export function ModelMenu({
                 </div>
               )}
             </MenuList>
-            {found.length > DRAWN && (
+            {main.length > DRAWN && (
               <p className="menu-note">
-                {found.length - DRAWN} more. Type to find one.
+                {main.length - DRAWN} more. Type to find one.
               </p>
             )}
             {loading && !offer?.models.length && (
@@ -252,7 +252,11 @@ export function ModelMenu({
                 <button
                   type="button"
                   className="link-button"
-                  onClick={() => ask(true)}
+                  onClick={(event) => {
+                    // The button goes away while it asks: the keys stay in the menu.
+                    event.currentTarget.closest<HTMLElement>(".menu")?.focus();
+                    ask(true);
+                  }}
                 >
                   Try again
                 </button>

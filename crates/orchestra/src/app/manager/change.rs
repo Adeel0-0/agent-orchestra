@@ -7,6 +7,8 @@ use crate::store::{Session, SessionChange};
 const TURN_RUNNING: &str =
     "A turn is running. The model, the effort and the access can be changed when it is over.";
 const IN_A_RUN: &str = "This session belongs to a race or a relay that still goes on. The model, the effort and the access can be changed when it is over.";
+const RUN_BEING_MADE: &str =
+    "A race or a relay is being set up in this project. Try again in a moment.";
 
 impl Manager {
     /// Changes what `sent` names (the body of `PATCH /api/sessions/<sid>`) and journals it.
@@ -23,9 +25,6 @@ impl Manager {
         let change = SessionChange::parse(&session.player, sent)?;
         if change.is_for_next_turn() {
             self.settle(sid);
-            // While a race or a relay is made its sessions are there, but nothing says yet that
-            // they belong to one. The order is the one of `discard_members`.
-            let _run = lock(&self.run_start_mu);
             // Held until the change is saved, as while a turn starts: one that started in
             // between would run with the old access and show the new one.
             let _start = lock(&self.start_mu);
@@ -44,11 +43,12 @@ impl Manager {
         if self.busy(sid) {
             return Err(conflict(TURN_RUNNING));
         }
-        let (session, in_a_run) = with_store(&self.store, |store| {
-            let session = store.session(sid)?;
-            let in_a_run = store.in_active_run(&session)?;
-            Ok((session, in_a_run))
-        })?;
+        let session = with_store(&self.store, |store| store.session(sid))?;
+        // Asked before the store is: a run that is saved in between is seen there.
+        if self.state().making.contains(&session.project_id) {
+            return Err(conflict(RUN_BEING_MADE));
+        }
+        let in_a_run = with_store(&self.store, |store| store.in_active_run(&session))?;
         if closed_status(&session.status) {
             return Err(ApiError::Conflict(format!(
                 "This session was {}; only its title can be changed",

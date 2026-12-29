@@ -36,8 +36,8 @@ live acceptance. The first-run health check reports available CLIs and setup hin
 **Agent, model, access:** the buttons under the message box open menus. The models and how long
 each can think come from the agent itself; any other name can be typed. In a conversation a
 change holds from the next message, and the conversation shows from where on. A running turn goes
-on as it began. If the server refuses a change, the message isn't sent. Only another agent
-starts a new session.
+on as it began. If the server refuses a change, the message isn't sent, and queued messages wait
+until you send them. Only another agent starts a new session.
 
 **Needs you** in the sidebar and the line under the conversation list what waits in every
 project: requests first, then blocked, failed and finished work. The page asks the server for

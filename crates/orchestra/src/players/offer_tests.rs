@@ -294,7 +294,10 @@ fn antigravity_names_its_models_by_effort() {
     assert_eq!(
         fake.ask("antigravity"),
         Ok(vec![
-            model("gemini-helium", "Gemini Helium", &["low", "high", "xhigh"]),
+            OfferedModel {
+                needs_effort: true,
+                ..model("gemini-helium", "Gemini Helium", &["low", "high", "xhigh"])
+            },
             model("sonnet-thinking", "Sonnet (Thinking)", &[]),
             model("odd-high", "Odd (Low)", &[]),
         ])

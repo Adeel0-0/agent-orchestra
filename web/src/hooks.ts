@@ -60,6 +60,7 @@ export function useSessionEvents(
             pending.push(event);
             if (
               event.type === "turn.completed" ||
+              event.type === "session.changed" ||
               event.type === "file.changed"
             ) {
               flush();

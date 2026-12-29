@@ -1123,6 +1123,37 @@ fn only_one_run_at_a_time_per_project() {
     rf.wait(&run.id);
 }
 
+/// From the moment a session of a run exists, nobody else changes what its next turn may do,
+/// also before the run itself is saved.
+#[test]
+fn a_run_s_sessions_cannot_be_changed_while_it_is_made() {
+    let Some(rf) = Runs::new("made", &[("codex", blocker()), ("claude", blocker())]) else {
+        return;
+    };
+    let full = Map::from([("permission".to_owned(), string("full"))]);
+    let made = AtomicBool::new(false);
+    let run = std::thread::scope(|scope| {
+        let changes = scope.spawn(|| {
+            let mut tries = 0;
+            while !made.load(Ordering::SeqCst) {
+                for session in rf.sessions() {
+                    let changed = rf.f.manager.change_session(&session.id, &full);
+                    assert!(changed.is_err(), "{} was changed", session.title);
+                    tries += 1;
+                }
+            }
+            tries
+        });
+        let run = rf.try_start(RACE);
+        made.store(true, Ordering::SeqCst);
+        assert!(changes.join().unwrap() > 0, "no session was seen");
+        run.unwrap()
+    });
+    assert!(rf.sessions().iter().all(|s| s.permission != "full"));
+    rf.f.manager.cancel_run(&run.id).unwrap();
+    rf.wait(&run.id);
+}
+
 /// Go: `TestAnIdleTurnIsStoppedAndFailsTheRun`.
 #[test]
 fn an_idle_turn_is_stopped_and_fails_the_run() {

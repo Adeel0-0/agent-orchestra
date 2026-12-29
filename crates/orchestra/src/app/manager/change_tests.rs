@@ -86,20 +86,27 @@ fn a_refused_message_leaves_no_agent_with_the_old_access() {
 }
 
 /// While a race or a relay is made, its sessions are there but the run isn't saved yet, so
-/// nothing says that they belong to one. A change waits for that.
+/// nothing says that they belong to one. That can take minutes, so a change doesn't wait for
+/// it, and other projects don't notice.
 #[test]
-fn a_change_waits_while_a_run_is_being_made() {
+fn a_change_is_refused_while_its_project_makes_a_run() {
     let f = Fixture::new("change-run-start");
-    let making = lock(&f.manager.run_start_mu);
+    let one_at_a_time = lock(&f.manager.run_start_mu);
+    let elsewhere = f.manager.making_run("another project");
+    f.change(&[("effort", s("low"))]).unwrap();
+    drop(elsewhere);
+
+    let pid = f.with_store(|st| st.session(&f.sid)).project_id;
+    let making = f.manager.making_run(&pid);
     f.change(&[("title", s("Not for the next turn"))]).unwrap();
-    std::thread::scope(|scope| {
-        let change = scope.spawn(|| f.change(&[("permission", s("full"))]));
-        std::thread::sleep(Duration::from_millis(50));
-        assert!(!change.is_finished(), "it did not wait");
-        assert_eq!(f.with_store(|st| st.session(&f.sid)).permission, "edit");
-        drop(making);
-        change.join().unwrap().unwrap();
-    });
+    for change in for_next_turn() {
+        let err = f.manager.change_session(&f.sid, &change).unwrap_err();
+        assert!(is_conflict(&err), "{change:?}: {err}");
+    }
+    assert_eq!(f.with_store(|st| st.session(&f.sid)).permission, "edit");
+    drop(making);
+    f.change(&[("permission", s("full"))]).unwrap();
+    drop(one_at_a_time);
 }
 
 #[test]

@@ -44,6 +44,7 @@ fn an_offer_is_answered_as_agreed() {
                 more: false,
                 efforts: vec!["low".to_owned(), "max".to_owned()],
                 default_effort: Some("low".to_owned()),
+                needs_effort: false,
             },
             OfferedModel {
                 more: true,
@@ -57,8 +58,8 @@ fn an_offer_is_answered_as_agreed() {
     assert_eq!(
         r.body,
         concat!(
-            r#"{"models":[{"id":"opus","name":"Opus <5>","about":"For complex work","default":true,"more":false,"efforts":["low","max"],"default_effort":"low"},"#,
-            r#"{"id":"old","name":"Model old","about":"","default":false,"more":true,"efforts":[],"default_effort":null}],"error":null}"#
+            r#"{"models":[{"id":"opus","name":"Opus <5>","about":"For complex work","default":true,"more":false,"efforts":["low","max"],"default_effort":"low","needs_effort":false},"#,
+            r#"{"id":"old","name":"Model old","about":"","default":false,"more":true,"efforts":[],"default_effort":null,"needs_effort":false}],"error":null}"#
         )
     );
 }
@@ -220,7 +221,7 @@ fn openrouter_gives_its_list() {
     });
     assert_eq!(
         options(&f, "openrouter/options").body,
-        r#"{"models":[{"id":"a/b:free","name":"A B","about":"Fast and small","default":false,"more":false,"efforts":[],"default_effort":null}],"error":null}"#
+        r#"{"models":[{"id":"a/b:free","name":"A B","about":"Fast and small","default":false,"more":false,"efforts":[],"default_effort":null,"needs_effort":false}],"error":null}"#
     );
     let f = Fixture::new("options-openrouter-error", |c| {
         c.models = Some(Arc::new(|| Err("no network".into())));

@@ -75,6 +75,18 @@ impl Drop for Registered {
     }
 }
 
+/// Says that a project's run is being made, until it is saved or its sessions are discarded.
+pub(super) struct Making<'a> {
+    manager: &'a Manager,
+    pid: String,
+}
+
+impl Drop for Making<'_> {
+    fn drop(&mut self) {
+        self.manager.state().making.remove(&self.pid);
+    }
+}
+
 fn string(s: impl Into<String>) -> Value {
     Value::String(s.into())
 }
@@ -118,6 +130,7 @@ impl Manager {
                 "This project already has a run in progress; wait for it or stop it first",
             ));
         }
+        let _making = self.making_run(pid);
         let coordinator = self.park()?;
         let (max_rounds, entrants) = match &req.plan {
             Plan::Race { entrants } => (0, entrants.len()),
@@ -172,6 +185,16 @@ impl Manager {
             Arc::new(c).run(req, threads);
         }));
         Ok(run)
+    }
+
+    /// Keeps others from changing the sessions of a run that isn't saved yet. One at a time for
+    /// each project.
+    pub(super) fn making_run(&self, pid: &str) -> Making<'_> {
+        self.state().making.insert(pid.to_owned());
+        Making {
+            manager: self,
+            pid: pid.to_owned(),
+        }
     }
 
     /// Records a run's coordinator and its job; `None` once the manager is closed.

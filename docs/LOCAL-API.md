@@ -45,7 +45,7 @@ misclassified as client mistakes.
 | Method | Path | Body/result |
 |---|---|---|
 | GET | `/api/players` | Local player health and tools-capable OpenRouter catalog; no paid request |
-| GET | `/api/players/{id}/options` | What the agent offers: `{"models":[{"id","name","about","default","more","efforts","default_effort"}],"error"}` (below) |
+| GET | `/api/players/{id}/options` | What the agent offers: `{"models":[{"id","name","about","default","more","efforts","default_effort","needs_effort"}],"error"}` (below) |
 | GET | `/api/capabilities` | Whether an authenticated native folder picker is available |
 | POST | `/api/folders/pick` | Empty object; native folder path or null, or an error in browser-only mode |
 | GET/POST | `/api/projects` | List projects / add `{"path":"D:/my-project"}` |
@@ -92,16 +92,19 @@ program. If there is no list (not installed, not signed in, no answer), `models`
 
 **Effort** is how much the agent thinks. `null` leaves it to the agent. Claude Code and
 Antigravity know `low`, `medium`, `high`, `xhigh` and `max`, Codex also `none`, `minimal` and
-`ultra`; not every model has all of them. OpenRouter has none.
+`ultra`; not every model has all of them. OpenRouter has none. `needs_effort` says that the agent
+lists a model only together with an effort (Antigravity's `gemini-x-high`, offered here as
+`gemini-x` with `high`): name one then. Antigravity refuses an effort beside such a full name.
 
 **Changing a session.** Model, effort and access hold from the next turn on, also in a
-conversation that goes on. While a turn runs, while the session's race or relay goes on, and
-after a merge or discard they are refused with 409; a new title never is. A model that no list
-has is allowed. The journal gets an event `session.changed` with only the keys that changed.
-Codex and Claude Code keep the last model of a conversation when none is named, so after going
-back to `null` Orchestra names the agent's own one: for Claude Code the account's default, for
-Codex the model of its settings, else its default. Antigravity can't be told; it may keep the
-last one.
+conversation that goes on. While a turn runs, while the session's race or relay goes on, while
+one is being set up in its project, and after a merge or discard they are refused with 409; a
+new title never is. A model that no list has is allowed. The journal gets an event
+`session.changed` with only the keys that changed. Codex and Claude Code keep the last model of
+a conversation when none is named, so after going back to `null` Orchestra names the agent's own
+one: for Claude Code the account's default, for Codex the model of its settings, else its
+default. Antigravity can't be told, nor can Codex with `ORCHESTRA_CODEX_TRANSPORT=exec`; they
+may keep the last one.
 
 ## Isolated sessions and review (Phase 5)
 

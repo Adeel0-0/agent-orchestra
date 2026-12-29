@@ -18,7 +18,7 @@
 //! fail to start; see `docs/rust/PORTING.md`). No lock is held while calling a player,
 //! except the turn's own outcome lock around journaling its events, as in Go.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -133,6 +133,8 @@ struct State {
     holds: HashMap<String, Vec<String>>,
     /// Cancels each run's coordinator, by run.
     runs: HashMap<String, Context>,
+    /// Projects whose next run is being made: its sessions are there, but it isn't saved yet.
+    making: HashSet<String>,
 }
 
 /// The session manager (Go: `Manager`).

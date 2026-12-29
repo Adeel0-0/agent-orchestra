@@ -44,6 +44,8 @@ pub struct OfferedModel {
     pub efforts: Vec<String>,
     /// The effort it has when none is chosen, if the agent says so.
     pub default_effort: Option<String>,
+    /// The agent lists it only together with an effort, so nothing says that it goes without.
+    pub needs_effort: bool,
 }
 
 /// How long an agent may take to answer, and how much it may write.
@@ -459,6 +461,7 @@ fn claude_model(model: &Value) -> Option<OfferedModel> {
                 .map(|level| as_str(Some(level))),
         ),
         default_effort: None,
+        needs_effort: false,
     })
 }
 
@@ -556,6 +559,7 @@ fn codex_model(model: &Value) -> Option<OfferedModel> {
             .find(|effort| *effort == default_effort)
             .cloned(),
         efforts,
+        needs_effort: false,
     })
 }
 
@@ -603,6 +607,7 @@ fn by_effort(lines: &[(String, String)]) -> Vec<OfferedModel> {
             None => models.push(OfferedModel {
                 id: id.to_owned(),
                 name: name.to_owned(),
+                needs_effort: effort.is_some(),
                 efforts: effort.into_iter().collect(),
                 ..OfferedModel::default()
             }),

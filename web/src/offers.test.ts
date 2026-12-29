@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  effortFor,
   effortName,
   effortsOf,
   findModels,
+  lacksDefault,
+  levelsOf,
   modelLabel,
   modelOf,
   readOffer,
@@ -48,6 +51,37 @@ describe("what an agent offers", () => {
     expect(modelOf(claude, "")?.id).toBe("default");
     expect(modelOf(claude, "something typed")).toBeUndefined();
     expect(modelOf(null, "")).toBeUndefined();
+  });
+  it("names a level for a model that is only listed with one", () => {
+    const agy = readOffer({
+      models: [
+        {
+          id: "helium",
+          efforts: ["low", "medium", "high"],
+          needs_effort: true,
+        },
+        { id: "neon", efforts: ["high", "xhigh"], needs_effort: true },
+      ],
+    });
+    expect(effortFor(agy, "helium", null)).toBe("medium");
+    expect(effortFor(agy, "helium", "high")).toBe("high");
+    expect(effortFor(agy, "neon", "low")).toBe("high");
+    expect(effortFor(agy, "", null)).toBe(null);
+    expect(effortFor(agy, "typed", "high")).toBe(null);
+    expect(levelsOf(agy, "helium")).toEqual(["low", "medium", "high"]);
+    // The others can leave it to the agent.
+    expect(effortFor(claude, "sonnet", null)).toBe(null);
+    expect(effortFor(claude, "default", "medium")).toBe(null);
+    expect(levelsOf(claude, "sonnet")).toEqual([null, "low", "medium", "high"]);
+    expect(levelsOf(agy, "typed")).toEqual([]);
+  });
+  it("lets the agent decide also when its list doesn't say so", () => {
+    const agy = readOffer({ models: [{ id: "helium", name: "Helium" }] });
+    expect(lacksDefault(agy, "antigravity")).toBe(true);
+    expect(lacksDefault(readOffer({}), "codex")).toBe(true);
+    expect(lacksDefault(claude, "claude")).toBe(false);
+    expect(lacksDefault(agy, "openrouter")).toBe(false);
+    expect(lacksDefault(null, "codex")).toBe(false);
   });
   it("names the choice in a few words, and says what the default is", () => {
     expect(modelLabel(claude, "sonnet", "high")).toBe("Sonnet 5.6, high");
@@ -98,6 +132,7 @@ describe("what an agent offers", () => {
           more: false,
           efforts: [],
           default_effort: null,
+          needs_effort: false,
         },
       ],
       error: "Not signed in",

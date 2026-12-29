@@ -53,6 +53,7 @@ import { Transcript } from "./Transcript";
 import { useFocusBack } from "./useFocusBack";
 import { useRail } from "./useRail";
 import { useRuns } from "./useRuns";
+import { grant as grantWith } from "./grant";
 import { asWished, granted, wishFor, type Wish, type Wishes } from "./wishes";
 import { Welcome } from "./Welcome";
 import { DiffPane } from "./DiffPane";
@@ -283,6 +284,13 @@ export function App({ api }: { api: Api }) {
     }
     setStarting(false);
   }, [sessionId]);
+  // The open session was changed, here or in another window. In the old look the next message
+  // would start a new session with the model from before.
+  useEffect(() => {
+    if (!session || agent !== session.player) return;
+    setModel(session.model ?? "");
+    setEffort(session.effort);
+  }, [session?.model, session?.effort]);
   const [runs, refreshRuns] = useRuns(api, projectId);
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
   async function addImages(files: File[]) {
@@ -606,7 +614,10 @@ export function App({ api }: { api: Api }) {
     }
   }
   useEffect(() => {
-    if ((events.at(-1)?.seq ?? 0) > submittedSeq.current) setStarting(false);
+    const last = events.at(-1);
+    // A change goes to the server just before its message, and isn't the start of the turn.
+    if (last?.type === "session.changed") return;
+    if ((last?.seq ?? 0) > submittedSeq.current) setStarting(false);
   }, [events]);
   const currentStatus = activity(events, session?.status ?? "idle"),
     busy =
@@ -634,7 +645,9 @@ export function App({ api }: { api: Api }) {
       settings.permission;
   function choose(part: Wish) {
     if (ours) {
-      setWishes((now) => wishFor(now, ours.id, ours, part));
+      setWishes((now) =>
+        wishFor(now, ours.id, ours, part, granting.current.has(ours.id)),
+      );
       return;
     }
     if (part.model !== undefined) setModel(part.model ?? "");
@@ -644,28 +657,38 @@ export function App({ api }: { api: Api }) {
   // Told to the server when no turn runs, else before the next message: a turn goes on as it
   // began. One request at a time for each session.
   const wishesNow = useRef(wishes),
+    sessionsNow = useRef(sessions),
     granting = useRef(new Map<string, Promise<void>>());
   wishesNow.current = wishes;
-  function grant(sid: string): Promise<void> {
-    const before = granting.current.get(sid);
-    if (before) return before.then(() => grant(sid));
-    const sent = wishesNow.current[sid];
-    if (!sent) return Promise.resolve();
-    const work = api
-      .request<Session>(`/api/sessions/${sid}`, "PATCH", sent)
-      .then((next) =>
-        setSessions((list) =>
-          list.map((item) => (item.id === sid ? next : item)),
-        ),
-      )
-      .finally(() => {
-        // Also when it was refused: the session shows then what it really has.
-        flushSync(() => setWishes((now) => granted(now, sid, sent)));
-        granting.current.delete(sid);
-      });
-    granting.current.set(sid, work);
-    return work;
-  }
+  sessionsNow.current = sessions;
+  const grant = (sid: string) =>
+    grantWith(
+      granting.current,
+      {
+        wish: (id) => wishesNow.current[id],
+        send: (id, wish) =>
+          api.request<Session>(`/api/sessions/${id}`, "PATCH", wish),
+        settled(id, sent, next) {
+          // A list that was asked for before the change would bring the old session back.
+          if (next) ++projectScope.current.request;
+          // What waits was written for the choice that was refused.
+          else hold(id, true);
+          const now = next ?? sessionsNow.current.find((one) => one.id === id);
+          flushSync(() => {
+            if (next)
+              setSessions((list) =>
+                list.map((item) => (item.id === id ? next : item)),
+              );
+            setWishes((all) => granted(all, id, sent, now));
+          });
+        },
+      },
+      sid,
+    );
+  // The old look has no place that shows a choice that waits.
+  useEffect(() => {
+    if (!isNew) setWishes({});
+  }, [isNew]);
   useEffect(() => {
     if (!wish || busy || !sessionId) return;
     grant(sessionId).catch((e) => setError(message(e)));
@@ -864,7 +887,8 @@ export function App({ api }: { api: Api }) {
         else setError("Open a session first.");
         break;
       case "model":
-        if (busy) setHint("Wait for this turn before you change the model.");
+        if (busy && !isNew)
+          setHint("Wait for this turn before you change the model.");
         else if (command.arg && isNew) {
           choose({ model: command.arg, effort: null });
           setHint(`Model set to ${command.arg}.`);
@@ -981,6 +1005,8 @@ export function App({ api }: { api: Api }) {
     await grant(sid).catch((e) => {
       throw new Error(message(e));
     });
+    if (heldNow.current.has(sid))
+      throw new Error("Stopped before the message was sent.");
     await api.request(`/api/sessions/${sid}/messages`, "POST", {
       prompt: text,
       ...(images.length
@@ -1287,6 +1313,14 @@ export function App({ api }: { api: Api }) {
         event.preventDefault();
         if (onRun) setRunView(null);
         else goBack();
+        return;
+      }
+      // The menu itself takes this key, unless nothing in it has the focus.
+      const menu = document.querySelector<HTMLElement>(".menu:popover-open");
+      if (event.key === "Escape" && menu) {
+        event.preventDefault();
+        closedAt.current = Date.now();
+        menu.hidePopover();
         return;
       }
       if (event.key === "Escape" && rail.over) {
@@ -1744,6 +1778,7 @@ export function App({ api }: { api: Api }) {
                   onAgent={(id) => {
                     setAgent(id);
                     setModel("");
+                    setEffort(null);
                   }}
                   onModel={setModel}
                   onAddImages={(added) => void addImages(added)}
