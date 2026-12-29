@@ -441,6 +441,8 @@ impl Manager {
         // Go's deferred release when the turn did not start.
         let result = self.start_locked(sid, &session, &cwd, &text, images, &ls);
         if result.is_err() {
+            // It may have been made already, from a session that can change before its next turn.
+            self.forget_player(sid);
             let _ = ls.lock.release(&ls.owner, false);
         }
         result
@@ -592,6 +594,14 @@ impl Manager {
             .players
             .insert(sid.to_owned(), Arc::clone(&player));
         Ok(player)
+    }
+
+    /// The next turn makes a new player, from the session as it is then. Only while no turn of
+    /// the session runs.
+    fn forget_player(&self, sid: &str) {
+        let mut state = self.state();
+        state.players.remove(sid);
+        state.snap_rev.remove(sid);
     }
 
     /// Go's `release`: forgets the turn's player and releases its writer lease.

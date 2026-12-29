@@ -23,11 +23,16 @@ impl Manager {
         let change = SessionChange::parse(&session.player, sent)?;
         if change.is_for_next_turn() {
             self.settle(sid);
+            // While a race or a relay is made its sessions are there, but nothing says yet that
+            // they belong to one. The order is the one of `discard_members`.
+            let _run = lock(&self.run_start_mu);
             // Held until the change is saved, as while a turn starts: one that started in
             // between would run with the old access and show the new one.
             let _start = lock(&self.start_mu);
             self.check_changeable(sid)?;
             self.hub.publish_change(&self.store, sid, &change)?;
+            // Made from the session as it was: the next turn needs a new one.
+            self.forget_player(sid);
         } else {
             self.hub.publish_change(&self.store, sid, &change)?;
         }

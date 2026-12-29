@@ -3,6 +3,7 @@ import {
   expect,
   type Locator,
   type Page,
+  type Request,
   type WebSocketRoute,
 } from "@playwright/test";
 import {
@@ -140,6 +141,68 @@ const ways = {
       ? page.getByRole("radio", { name }).check()
       : page.getByLabel("Appearance").selectOption({ label: name }),
 };
+/** In the new look: what is chosen holds from the next message, and nothing goes out with
+ * other access than the user chose. A session is open whose model was just changed. */
+async function changeDuringAConversation(page: Page) {
+  const box = ways.box(page),
+    model = page.getByRole("button", { name: /^Model: / }),
+    access = page.getByRole("button", { name: /^Access: / }),
+    deny = page.getByRole("button", { name: "Deny", exact: true }),
+    note = (text: string) => page.getByText(text, { exact: true });
+  await expect(model).toHaveAccessibleName(/^Model: Fixture Large/);
+  await expect(note("From here on: model fixture-large.")).toBeVisible();
+
+  const patches: unknown[] = [],
+    sent: string[] = [];
+  const listen = (request: Request) => {
+    if (request.method() === "PATCH") patches.push(request.postDataJSON());
+    if (request.url().endsWith("/messages"))
+      sent.push(request.postDataJSON().prompt);
+  };
+  page.on("request", listen);
+  // While a turn runs, the choice is shown and waits.
+  await expect(access).toHaveAccessibleName("Access: Read only");
+  await box.fill("Change while it works");
+  await box.press("Enter");
+  await expect(deny).toBeVisible();
+  await ways.pick(page, "Access", "Edit");
+  await model.click();
+  await page.getByRole("menuitemradio", { name: "High", exact: true }).click();
+  await expect(model).toHaveAccessibleName(/^Model: Fixture Large, high$/);
+  await page.waitForTimeout(300);
+  expect(patches).toEqual([]);
+  await deny.click();
+  await expect(note("From here on: thinking high, access Edit.")).toBeVisible();
+  expect(patches).toEqual([{ permission: "edit", effort: "high" }]);
+
+  // The server refuses a change: the message that waits doesn't go out with the old access.
+  await page.route("**/api/sessions/*", (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({ status: 409, json: { error: "Not now" } })
+      : route.fallback(),
+  );
+  await box.fill("One more turn");
+  await box.press("Enter");
+  await expect(deny).toBeVisible();
+  await ways.pick(page, "Access", "Read only");
+  await box.fill("Only with less access");
+  await box.press("Enter");
+  await deny.click();
+  await expect(page.getByRole("alert")).toContainText("Not now");
+  await expect(access).toHaveAccessibleName("Access: Edit");
+  await expect(
+    page.getByRole("region", { name: "Queued messages" }),
+  ).toContainText("Only with less access");
+  // Also not a little later: the queue tries again when the server is only busy.
+  await page.waitForTimeout(1500);
+  expect(sent).toEqual(["Change while it works", "One more turn"]);
+  await page.unroute("**/api/sessions/*");
+  await page.getByRole("button", { name: "Dismiss error" }).click();
+  await page.getByRole("button", { name: /^Remove queued message/ }).click();
+  await ways.pick(page, "Access", "Read only");
+  await expect(note("From here on: access Read only.")).toBeVisible();
+  page.off("request", listen);
+}
 test.beforeEach(async ({ context }) => {
   // As the setting keeps it: only the old look is stored.
   if (LOOK === "old")
@@ -756,10 +819,7 @@ test("session search, slash commands and desktop notification setting", async ({
     await expect(page.getByLabel("Model", { exact: true })).toHaveValue(
       "fixture-large",
     );
-  else
-    await expect(
-      page.getByRole("button", { name: "Model: fixture-large" }),
-    ).toBeVisible();
+  else await changeDuringAConversation(page);
   await box.fill("/deploy");
   await box.press("Enter");
   await expect(page.getByText("Unknown command /deploy")).toBeVisible();
@@ -1058,7 +1118,7 @@ test("session search, slash commands and desktop notification setting", async ({
     await page.keyboard.press("Enter");
     await expect(finds).toHaveCount(0);
     await expect(box).toBeFocused();
-    await expect(page.locator(".message.user")).toHaveCount(3);
+    await expect(page.locator(".message.user")).toHaveCount(5); // two are from the changes
     await older.click();
   } else {
     await finds.getByRole("button", { name: /Sample project/ }).click();

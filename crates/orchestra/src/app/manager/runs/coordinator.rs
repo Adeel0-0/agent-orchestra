@@ -154,6 +154,8 @@ impl Coordinator {
             title: &string(format!("{} ({})", session.title, next.player)),
         };
         let (base, worktree) = (session.base_commit.as_deref(), session.worktree.as_deref());
+        // Until the run is saved with it, nobody else may change the new session's access.
+        let _start = lock(&self.manager.start_mu);
         let created = with_store(store, |s| {
             s.create_session_in(&self.pid, &new, base, worktree)
         })?;

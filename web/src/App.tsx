@@ -976,7 +976,11 @@ export function App({ api }: { api: Api }) {
   async function send(sid: string, text: string, images: PendingImage[]) {
     submittedSeq.current = sid === sessionId ? (events.at(-1)?.seq ?? 0) : 0;
     setStarting(true);
-    await grant(sid);
+    // Not an ApiError: the queue tries those again, and the message would go out without the
+    // change that was refused, for example with more access than the user chose.
+    await grant(sid).catch((e) => {
+      throw new Error(message(e));
+    });
     await api.request(`/api/sessions/${sid}/messages`, "POST", {
       prompt: text,
       ...(images.length

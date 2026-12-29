@@ -64,6 +64,44 @@ fn the_next_turn_gets_the_change() {
     assert_eq!(kinds.iter().filter(|k| *k == "session.changed").count(), 1);
 }
 
+/// A message can be refused after the agent for it was made. That agent has the access from
+/// before the change, so the next turn must not get it.
+#[test]
+fn a_refused_message_leaves_no_agent_with_the_old_access() {
+    let f = Fixture::new("change-after-refusal");
+    f.change(&[("permission", s("full"))]).unwrap();
+    let picture = Attachment {
+        name: "a.png".to_owned(),
+        media_type: "image/png",
+        path: "a.png".into(),
+    };
+    let refused = f.manager.start(&f.sid, &s("look"), &[picture]);
+    assert!(refused.is_err(), "this agent can't look at images");
+    f.change(&[("permission", s("read-only"))]).unwrap();
+    f.player().proceed.set();
+    f.start("go");
+    f.manager.wait(&f.sid);
+    let made = lock(&f.constructed).clone();
+    assert_eq!(made.last().unwrap().permission, "read-only");
+}
+
+/// While a race or a relay is made, its sessions are there but the run isn't saved yet, so
+/// nothing says that they belong to one. A change waits for that.
+#[test]
+fn a_change_waits_while_a_run_is_being_made() {
+    let f = Fixture::new("change-run-start");
+    let making = lock(&f.manager.run_start_mu);
+    f.change(&[("title", s("Not for the next turn"))]).unwrap();
+    std::thread::scope(|scope| {
+        let change = scope.spawn(|| f.change(&[("permission", s("full"))]));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!change.is_finished(), "it did not wait");
+        assert_eq!(f.with_store(|st| st.session(&f.sid)).permission, "edit");
+        drop(making);
+        change.join().unwrap().unwrap();
+    });
+}
+
 #[test]
 fn while_a_turn_runs_only_the_title_changes() {
     let f = Fixture::new("change-running");

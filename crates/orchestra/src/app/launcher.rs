@@ -119,6 +119,9 @@ pub fn start_runtime(cfg: LaunchConfig) -> Result<Running, LaunchError> {
     } else {
         PathBuf::from(cfg.data_dir)
     };
+    // Agents are asked for their models in a folder under it, which becomes their home folder:
+    // a relative one would mean another place there.
+    let root = std::path::absolute(&root).unwrap_or(root);
     let mut store = Store::open(&root).map_err(LaunchError::Store)?;
     let warnings = store.take_warnings();
     if let Some(log) = &cfg.log {
