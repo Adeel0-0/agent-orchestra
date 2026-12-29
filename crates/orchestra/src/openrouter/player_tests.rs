@@ -201,6 +201,7 @@ fn new_player_steps(
             model: "test/tools".to_owned(),
             permission: permission.to_owned(),
             session_id: String::new(),
+            ..Options::default()
         },
         backend,
         steps,
@@ -918,6 +919,7 @@ fn resume_is_explicitly_unsupported_until_session_storage() {
         model: model.to_owned(),
         permission: permission.to_owned(),
         session_id: session.to_owned(),
+        ..Options::default()
     };
     let err = |o, steps| {
         OpenRouterPlayer::new(o, backend(), steps)

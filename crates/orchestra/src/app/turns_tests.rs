@@ -351,3 +351,101 @@ fn titles_are_the_first_line_cut_to_60_characters() {
     assert_eq!(truncate_runes(&"é".repeat(70), 60), "é".repeat(60));
     assert_eq!(truncate_runes("short", 60), "short");
 }
+
+fn patch(f: &Fixture, sid: &str, body: &str) -> Reply {
+    f.call("PATCH", &format!("/api/sessions/{sid}"), Some(body), &[])
+}
+
+#[test]
+fn api_change_session() {
+    let (f, folder, _) = fixture("change-routes", ControlledPlayer::new());
+    let sid = new_session(
+        &f,
+        &folder,
+        r#"{"player":"claude","model":"opus","effort":"max"}"#,
+    );
+    let r = patch(
+        &f,
+        &sid,
+        r#"{"model":null,"effort":"low","permission":"read-only","title":"Parser <1>"}"#,
+    );
+    assert_eq!(r.code, 200, "{}", r.body);
+    for part in [
+        r#""model":null"#,
+        r#""effort":"low""#,
+        r#""permission":"read-only""#,
+        r#""title":"Parser <1>""#,
+    ] {
+        assert!(r.body.contains(part), "{part}: {}", r.body);
+    }
+    // The list and a new request say the same.
+    let pid = session(&f, &sid).project_id;
+    let list = f.get(&format!("/api/projects/{pid}/sessions"), &[]);
+    assert_eq!(list.body, format!("[{}]", r.body));
+
+    for (body, want) in [
+        (
+            "{}",
+            "Send at least one of model, effort, permission and title",
+        ),
+        (r#"{"status":"idle"}"#, "Unexpected request fields"),
+        (r#"{"player":"codex"}"#, "Unexpected request fields"),
+        (
+            r#"{"model":"x","worktree":null}"#,
+            "Unexpected request fields",
+        ),
+        (r#"{"model":7}"#, "model must be a non-empty string or null"),
+        (
+            r#"{"model":"--resume"}"#,
+            "model must be a non-empty string or null",
+        ),
+        (r#"{"permission":"root"}"#, "Unknown permission mode"),
+        (
+            r#"{"title":"a\nb"}"#,
+            "title must contain 1 to 200 characters and no control characters",
+        ),
+        ("[]", "Unexpected request fields"),
+        ("nonsense", "Invalid JSON body"),
+    ] {
+        let r = patch(&f, &sid, body);
+        assert_eq!(
+            (r.code, text_field(&r, "error").as_str()),
+            (400, want),
+            "{body}"
+        );
+    }
+    let r = patch(&f, &sid, r#"{"effort":"ultra"}"#);
+    assert!(
+        r.code == 400 && r.body.contains("effort must be null"),
+        "{}",
+        r.body
+    );
+    assert_eq!(patch(&f, "missing", r#"{"title":"x"}"#).code, 404);
+
+    // Only with the token and from the page itself, as everything else.
+    let target = format!("/api/sessions/{sid}");
+    let body = Some(r#"{"permission":"full"}"#);
+    let r = f.call("PATCH", &target, body, &[("Authorization", "")]);
+    assert_eq!(r.code, 401);
+    let r = f.call("PATCH", &target, body, &[("Origin", "https://evil.test")]);
+    assert_eq!(r.code, 403);
+    assert_eq!(session(&f, &sid).permission, "read-only");
+    let r = f.get(&target, &[]);
+    assert_eq!((r.code, r.header("Allow")), (405, "PATCH"));
+}
+
+#[test]
+fn a_running_turn_refuses_all_but_a_title() {
+    let player = ControlledPlayer::new();
+    let (f, folder, _) = fixture("change-while-running", Arc::clone(&player));
+    let sid = new_session(&f, &folder, "{}");
+    let messages = format!("/api/sessions/{sid}/messages");
+    assert_eq!(post(&f, &messages, r#"{"prompt":"go"}"#).code, 202);
+    player.started.wait();
+    let r = patch(&f, &sid, r#"{"permission":"full"}"#);
+    assert_eq!(r.code, 409, "{}", r.body);
+    assert_eq!(patch(&f, &sid, r#"{"title":"Now"}"#).code, 200);
+    player.proceed.set();
+    f.app.inner.manager.wait(&sid);
+    assert_eq!(patch(&f, &sid, r#"{"permission":"full"}"#).code, 200);
+}

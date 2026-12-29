@@ -13,7 +13,7 @@ mod run;
 mod stream;
 
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -173,6 +173,11 @@ impl Buffer {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .extend_from_slice(data);
+    }
+
+    /// How many bytes there are so far.
+    fn len(&self) -> usize {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 
     /// The output so far, cleaned like Go's `lockedBuffer.String`.

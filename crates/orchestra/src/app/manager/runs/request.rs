@@ -3,7 +3,7 @@
 use super::super::{ApiError, MAX_PROMPT_BYTES};
 use crate::gojson::Value;
 use crate::players::Map;
-use crate::store::py_strip;
+use crate::store::{DEFAULT_PLAYERS, check_effort, py_strip, valid_model};
 
 const MAX_ENTRANTS: usize = 4;
 const MAX_ROUNDS: i64 = 5;
@@ -11,12 +11,13 @@ const DEFAULT_ROUNDS: i64 = 3;
 const MAX_FALLBACKS: usize = 3;
 const MAX_MODEL_BYTES: usize = 256;
 
-/// One agent slot: a player, an optional model, and the slots to fall back to, in
+/// One agent slot: a player, an optional model and effort, and the slots to fall back to, in
 /// order, when a turn ends because of a quota or rate limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PlayerSpec {
     pub(crate) player: String,
     pub(crate) model: Option<String>,
+    pub(crate) effort: Option<String>,
     pub(crate) fallback: Vec<PlayerSpec>,
 }
 
@@ -114,9 +115,9 @@ fn parse_spec(value: &Value, nested: bool) -> Result<PlayerSpec, ApiError> {
     };
     if obj
         .keys()
-        .any(|k| !["player", "model", "fallback"].contains(&k.as_str()))
+        .any(|k| !["player", "model", "effort", "fallback"].contains(&k.as_str()))
     {
-        return refuse("Agent objects accept player, model and fallback");
+        return refuse("Agent objects accept player, model, effort and fallback");
     }
     let player = match obj.get("player") {
         Some(Value::String(player)) if !player.is_empty() => player.clone(),
@@ -124,10 +125,17 @@ fn parse_spec(value: &Value, nested: bool) -> Result<PlayerSpec, ApiError> {
     };
     let model = match obj.get("model") {
         None | Some(Value::Null) => None,
-        Some(Value::String(m)) if !py_strip(m).is_empty() && m.len() <= MAX_MODEL_BYTES => {
-            Some(m.clone())
-        }
+        Some(Value::String(m)) if valid_model(m) && m.len() <= MAX_MODEL_BYTES => Some(m.clone()),
         Some(_) => return refuse("model must be a non-empty string or null"),
+    };
+    // Checked here too: a fallback's session is only made in the middle of the run. An
+    // unknown player is refused later, by name.
+    let effort = match obj.get("effort") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(effort)) if !DEFAULT_PLAYERS.contains(&player.as_str()) => {
+            Some(effort.clone())
+        }
+        Some(effort) => check_effort(&player, effort)?.map(str::to_owned),
     };
     let fallback = match obj.get("fallback") {
         None | Some(Value::Null) => Vec::new(),
@@ -142,6 +150,7 @@ fn parse_spec(value: &Value, nested: bool) -> Result<PlayerSpec, ApiError> {
     Ok(PlayerSpec {
         player,
         model,
+        effort,
         fallback,
     })
 }

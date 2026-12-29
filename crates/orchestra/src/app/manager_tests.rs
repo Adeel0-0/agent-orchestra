@@ -73,6 +73,9 @@ mod recovery;
 #[path = "manager/permission_tests.rs"]
 mod permission;
 
+#[path = "manager/change_tests.rs"]
+mod change;
+
 type CustomSend =
     Box<dyn Fn(&Context, &str, players::Emit<'_>) -> Result<(), SendError> + Send + Sync>;
 type OnAnswer = Arc<dyn Fn(&str) -> Result<(), PermissionError> + Send + Sync>;
@@ -439,6 +442,7 @@ fn new_session(store: &mut Store, pid: &str, player: &str) -> String {
     let new = NewSession {
         player: &player,
         model: &Value::Null,
+        effort: &Value::Null,
         permission: &mode,
         title: &Value::Null,
     };

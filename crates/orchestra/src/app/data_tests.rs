@@ -622,6 +622,7 @@ fn api_diff_against_saved_base_lists_untracked() {
         let new = NewSession {
             player: &player,
             model: &Value::Null,
+            effort: &Value::Null,
             permission: &mode,
             title: &Value::Null,
         };

@@ -83,6 +83,7 @@ fn commit_then_merge_back_closes_the_session() {
         let new = crate::store::NewSession {
             player: &player,
             model: &Value::Null,
+            effort: &Value::Null,
             permission: &mode,
             title: &Value::Null,
         };

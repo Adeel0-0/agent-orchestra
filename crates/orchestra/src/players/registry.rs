@@ -216,20 +216,27 @@ pub fn get(id: &str) -> Result<Spec, NewPlayerError> {
 /// An unknown player, or the player's own option checks.
 pub fn player_for_session(session: &Session, cwd: &str) -> Result<Box<dyn Player>, NewPlayerError> {
     let spec = get(&session.player)?;
+    (spec.new)(options_for_session(session, cwd))
+}
+
+/// What the session's next turn is started with. It is read anew for every turn, so a
+/// changed model, effort or access holds from there on.
+fn options_for_session(session: &Session, cwd: &str) -> Options {
     let mut opts = Options {
         cwd: cwd.to_owned(),
         permission: session.permission.clone(),
-        ..Options::default()
+        model: session.model.clone().unwrap_or_default(),
+        effort: session.effort.clone().unwrap_or_default(),
+        model_reset: session.model_changed && session.model.is_none(),
+        effort_reset: session.effort_changed && session.effort.is_none(),
+        session_id: String::new(),
     };
-    if let Some(model) = &session.model {
-        opts.model.clone_from(model);
-    }
     if session.player != "openrouter"
         && let Some(id) = &session.backend_session_id
     {
         opts.session_id.clone_from(id);
     }
-    (spec.new)(opts)
+    opts
 }
 
 /// Whether the player is installed and logged in (Go: `Check`).

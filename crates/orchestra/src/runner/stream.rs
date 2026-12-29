@@ -464,6 +464,12 @@ impl Process {
         self.stderr.text()
     }
 
+    /// How many bytes the process wrote to stderr so far.
+    #[must_use]
+    pub(crate) fn stderr_len(&self) -> usize {
+        self.stderr.len()
+    }
+
     /// The process id of the started command (Go: `Pid`).
     #[must_use]
     pub fn pid(&self) -> u32 {

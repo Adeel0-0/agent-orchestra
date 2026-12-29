@@ -17,6 +17,8 @@ pub(crate) enum Route<'a> {
     Run(&'a [u8]),
     /// `cancel` or `keep`.
     RunAction(&'a [u8], &'a [u8]),
+    PlayerOptions(&'a [u8]),
+    Session(&'a [u8]),
     SessionMessages(&'a [u8]),
     SessionCancel(&'a [u8]),
     SessionAttachment(&'a [u8], &'a [u8]),
@@ -66,6 +68,12 @@ pub(crate) fn match_route(path: &[u8], websocket: bool, web: bool) -> Route<'_> 
             _ => {}
         }
     }
+    if api(4, b"players") && parts[3] == b"options" {
+        return Route::PlayerOptions(parts[2]);
+    }
+    if api(3, b"sessions") {
+        return Route::Session(parts[2]);
+    }
     if api(3, b"runs") {
         return Route::Run(parts[2]);
     }
@@ -108,6 +116,7 @@ impl Route<'_> {
         match self {
             Route::Capabilities
             | Route::Players
+            | Route::PlayerOptions(_)
             | Route::ProjectSearch(_)
             | Route::Run(_)
             | Route::SessionAttachment(..)
@@ -125,6 +134,7 @@ impl Route<'_> {
             | Route::ProjectRuns(_)
             | Route::SessionReview(_) => &["GET", "POST"],
             Route::Settings => &["GET", "PUT"],
+            Route::Session(_) => &["PATCH"],
             Route::Events(_) | Route::WebSocketElsewhere | Route::NotFound => &[],
         }
     }

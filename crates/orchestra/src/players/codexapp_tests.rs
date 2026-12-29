@@ -121,6 +121,11 @@ impl FakeServer {
             ]),
         );
         self.expect("initialized");
+        self.open(thread_method)
+    }
+
+    /// Answers the thread request and turn/start, and returns both.
+    fn open(&self, thread_method: &str) -> (Map, Map) {
         let thread = self.expect(thread_method);
         // Like real Codex, report the permissions it applied (here: what was asked).
         let params = map_of(&thread, "params");
@@ -530,6 +535,118 @@ fn resumes_the_thread_in_read_only_mode() {
         server.complete_turn("completed", "");
         let _ = join_within(&server, turn);
     });
+}
+
+/// The options of a session whose thread exists already.
+fn resumed(model: &str, effort: &str) -> Options {
+    Options {
+        session_id: "thread-1".into(),
+        permission: "read-only".into(),
+        model: model.into(),
+        effort: effort.into(),
+        ..Options::default()
+    }
+}
+
+/// Runs a turn against `script`, which plays Codex up to and including turn/start, and
+/// returns what `script` returned and the notices of the turn.
+fn scripted<T>(opts: Options, script: impl FnOnce(&FakeServer) -> T) -> (T, Option<Event>) {
+    let (dir, server) = (TempDir::new("app"), Arc::new(FakeServer::default()));
+    let p = new_app(opts, &server, &dir);
+    let rec = Recorder::default();
+    let got = std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = s.spawn(|| p.send(&Context::new(), "again", &mut |e| rec.push(e)));
+        let got = script(&server);
+        server.complete_turn("completed", "");
+        let _ = join_within(&server, turn);
+        got
+    });
+    (got, rec.find(NOTICE))
+}
+
+fn started(server: &FakeServer) {
+    let init = server.expect("initialize");
+    server.reply(&init, obj([("userAgent", text("fake"))]));
+    server.expect("initialized");
+}
+
+#[test]
+fn a_resumed_thread_gets_the_new_model_and_effort() {
+    let ((thread, turn), _) = scripted(resumed("gpt-x", "xhigh"), |server| {
+        server.handshake("thread/resume")
+    });
+    assert_eq!(as_str(map_of(&thread, "params").get("model")), "gpt-x");
+    assert_eq!(as_str(map_of(&turn, "params").get("effort")), "xhigh");
+    // None chosen, never changed: Codex decides, and is not asked anything else.
+    let ((thread, turn), _) = scripted(resumed("", ""), |server| server.handshake("thread/resume"));
+    assert!(!map_of(&thread, "params").contains_key("model"));
+    assert!(!map_of(&turn, "params").contains_key("effort"));
+}
+
+/// Without a model a resumed thread keeps its last one, and with it the last effort. So
+/// Codex is asked for its own model, first in the user's settings, then in its list.
+#[test]
+fn going_back_to_codexs_own_model_names_it() {
+    let own = |effort: &str, model: bool, effort_reset: bool| Options {
+        model_reset: model,
+        effort_reset,
+        ..resumed("", effort)
+    };
+    let config = |model: Value| obj([("config", obj([("model", model)]))]);
+    for opts in [
+        own("", true, false),
+        own("", false, true),
+        own("low", true, false),
+    ] {
+        let effort = opts.effort.clone();
+        let ((read, thread, turn), notice) = scripted(opts, |server| {
+            started(server);
+            let read = server.expect("config/read");
+            server.reply(&read, config(text("from-settings")));
+            let (thread, turn) = server.open("thread/resume");
+            (read, thread, turn)
+        });
+        assert!(!as_str(map_of(&read, "params").get("cwd")).is_empty());
+        assert_eq!(
+            as_str(map_of(&thread, "params").get("model")),
+            "from-settings"
+        );
+        assert_eq!(as_str(map_of(&turn, "params").get("effort")), effort);
+        assert_eq!(notice, None);
+    }
+    let ((thread, _), notice) = scripted(own("", true, false), |server| {
+        started(server);
+        server.reply(&server.expect("config/read"), config(Value::Null));
+        let model =
+            |id: &str, default: bool| obj([("id", text(id)), ("isDefault", Value::Bool(default))]);
+        let list = Value::Array(vec![model("a", false), model("b", true)]);
+        server.reply(&server.expect("model/list"), obj([("data", list)]));
+        server.open("thread/resume")
+    });
+    assert_eq!(as_str(map_of(&thread, "params").get("model")), "b");
+    assert_eq!(notice, None);
+}
+
+/// A Codex that can't say it: the turn goes on, and the user is told.
+#[test]
+fn an_unknown_own_model_is_said() {
+    let opts = Options {
+        model_reset: true,
+        ..resumed("", "")
+    };
+    let ((thread, _), notice) = scripted(opts, |server| {
+        started(server);
+        let read = server.expect("config/read");
+        server.send(&obj([
+            ("id", read.get("id").cloned().unwrap_or(Value::Null)),
+            ("error", obj([("message", text("unknown method"))])),
+        ]));
+        server.open("thread/resume")
+    });
+    assert!(!map_of(&thread, "params").contains_key("model"));
+    let said = notice.unwrap_or_else(|| panic!("no notice"));
+    assert!(said.str("message").contains("keeps the last one"));
 }
 
 #[test]

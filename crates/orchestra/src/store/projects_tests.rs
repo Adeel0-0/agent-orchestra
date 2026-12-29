@@ -52,6 +52,7 @@ impl Layout {
         let new = NewSession {
             player: &player,
             model: &Value::Null,
+            effort: &Value::Null,
             permission: &mode,
             title,
         };
@@ -175,6 +176,7 @@ fn invalid_paths_ids_and_agents_are_rejected() {
         let new = NewSession {
             player,
             model,
+            effort: &Value::Null,
             permission,
             title,
         };
@@ -335,6 +337,7 @@ fn session_values_are_checked_like_go() {
     let p = f.add_project();
     let model = "m".repeat(256);
     let (codex, edit, router) = (text("codex"), text("edit"), text("openrouter"));
+    static NO_EFFORT: Value = Value::Null;
     fn with<'a>(
         router: &'a Value,
         edit: &'a Value,
@@ -344,6 +347,7 @@ fn session_values_are_checked_like_go() {
         NewSession {
             player: router,
             model,
+            effort: &NO_EFFORT,
             permission: edit,
             title,
         }
@@ -379,6 +383,7 @@ fn session_values_are_checked_like_go() {
     let bad_title = NewSession {
         player: &codex,
         model: &Value::Null,
+        effort: &Value::Null,
         permission: &edit,
         title: &Value::Number(1.0),
     };

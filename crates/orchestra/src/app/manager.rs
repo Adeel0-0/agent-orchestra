@@ -857,6 +857,7 @@ impl Snapshots for Manager {
     }
 }
 
+mod change;
 mod folders;
 mod gitsettings;
 mod hold;
@@ -870,7 +871,7 @@ mod verify;
 use folders::resolve_loose;
 pub(crate) use folders::{open_runtime_lock, overlaps, within};
 use hold::REVIEW_ACTION_RUNNING;
-use jobs::Jobs;
+pub(super) use jobs::Jobs;
 use review::PrCommand;
 pub(crate) use runs::RunRequest;
 use turn::TurnJob;
