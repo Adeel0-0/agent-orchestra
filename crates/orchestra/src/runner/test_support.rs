@@ -15,17 +15,17 @@ static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Their time limits (a 1 s timeout that must see the child's first line, markers
 /// written 3 s later) assume a computer that isn't busy starting dozens of other
 /// processes at once.
-pub(super) fn serial() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {
     SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A new empty temporary folder, removed when the test ends (Go: `t.TempDir`).
-pub(super) struct TempDir(pub(super) PathBuf);
+pub(crate) struct TempDir(pub(crate) PathBuf);
 
 impl TempDir {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let path =
             std::env::temp_dir().join(format!("orchestra-runner-{}-{n}", std::process::id()));
@@ -34,11 +34,11 @@ impl TempDir {
         Self(path)
     }
 
-    pub(super) fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         self.0.to_str().unwrap().to_owned()
     }
 
-    pub(super) fn join(&self, name: &str) -> PathBuf {
+    pub(crate) fn join(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
 }
@@ -50,12 +50,17 @@ impl Drop for TempDir {
 }
 
 /// The helper program, `examples/runner_helper.rs` (Go: `os.Args[0]`, the test binary,
-/// which plays the helper when `helperEnv` is set). `cargo test` builds examples into
-/// the profile's `examples/` folder, which is in one of the folders above this test
-/// binary (how deep depends on Cargo's layout).
+/// which plays the helper when `helperEnv` is set).
 pub(super) fn helper() -> String {
+    example("runner_helper")
+}
+
+/// The path of an example. `cargo test` builds examples into the profile's `examples/`
+/// folder, which is in one of the folders above this test binary (how deep depends on
+/// Cargo's layout).
+pub(crate) fn example(name: &str) -> String {
     let exe = std::env::current_exe().unwrap();
-    let name = format!("runner_helper{}", std::env::consts::EXE_SUFFIX);
+    let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let path = exe
         .ancestors()
         .skip(1)
@@ -84,7 +89,7 @@ pub(super) fn env(mode: &str, marker: Option<&Path>) -> std::collections::BTreeM
 
 /// Waits `wait`, then fails if `marker` exists: a process the test should have ended
 /// wrote it.
-pub(super) fn assert_never_written(marker: &Path, wait: Duration, what: &str) {
+pub(crate) fn assert_never_written(marker: &Path, wait: Duration, what: &str) {
     std::thread::sleep(wait);
     assert!(!marker.exists(), "{what}");
 }

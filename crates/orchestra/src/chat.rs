@@ -106,6 +106,7 @@ pub(crate) fn run(
             model: opts.model.clone(),
             permission: permission.to_owned(),
             session_id: opts.resume.clone(),
+            ..players::Options::default()
         })?;
         Ok((spec, player))
     });

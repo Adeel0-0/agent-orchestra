@@ -368,6 +368,8 @@ impl Running {
 
     fn stop_inner(&mut self) -> io::Result<()> {
         let mut served = Ok(());
+        // Whoever waits for an agent's models would hold up the wait for open requests.
+        self.app.stop_asking();
         if let Some(runtime) = self.runtime.take() {
             if let Some(stop) = self.shutdown.take() {
                 let _ = stop.send(());

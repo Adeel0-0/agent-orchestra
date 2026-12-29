@@ -6,6 +6,7 @@ use std::fmt;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use orchestra_platform::gopath::{self, Style};
@@ -17,6 +18,7 @@ use super::{
     NewAppError, PlayerHealthCheck, RandomError, UiAssetsMissing, Web,
 };
 use crate::core::bus::StopSignal;
+use crate::players::offer;
 use crate::store::{Store, StoreError};
 
 /// How often a server waiting for its stop signal wakes up; the signal itself wakes it at
@@ -130,6 +132,7 @@ pub fn start_runtime(cfg: LaunchConfig) -> Result<Running, LaunchError> {
         token: String::new(), // always a new one
         player_health: cfg.player_health,
         models: cfg.models,
+        agent_options: Some(Arc::new(offer::offered)),
         key_present: cfg.key_present,
         folder_picker: cfg.folder_picker,
         web: cfg.web,

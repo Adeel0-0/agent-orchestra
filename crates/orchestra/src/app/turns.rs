@@ -7,11 +7,12 @@
 use std::sync::Arc;
 
 use super::body::read_body;
+use super::data::session_json;
 use super::errors::ApiError;
 use super::manager::Manager;
 use super::{App, Call, MAX_BODY_BYTES, Response, blocking, ordered_object, write_json};
 use crate::gojson::Value;
-use crate::store::{Attachment, py_strip};
+use crate::store::{Attachment, SessionChange, py_strip};
 
 /// Go's `maxMessageBytes`: a message body with images, base64 encoded.
 pub(crate) const MAX_MESSAGE_BYTES: usize = 32 << 20;
@@ -93,6 +94,23 @@ impl App {
             ("status".to_owned(), Value::String("running".to_owned())),
         ])?;
         write_json(resp, 202, body);
+        Ok(())
+    }
+
+    /// `PATCH /api/sessions/<sid>`: another model, effort or access from the next turn on,
+    /// or another title. The answer is the session.
+    pub(super) async fn change_session(
+        &self,
+        call: &Call<'_>,
+        sid: &[u8],
+        body: axum::body::Body,
+        resp: &mut Response,
+    ) -> Result<(), ApiError> {
+        let data = read_body(call.headers, body, &SessionChange::KEYS, MAX_BODY_BYTES).await?;
+        let sid = path_id(sid);
+        let manager = Arc::clone(&self.inner.manager);
+        let session = blocking(move || manager.change_session(&sid, &data)).await??;
+        write_json(resp, 200, session_json(&session)?);
         Ok(())
     }
 

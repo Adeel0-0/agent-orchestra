@@ -42,6 +42,7 @@ mod httptime;
 mod hub;
 pub mod launcher;
 mod manager;
+mod options;
 mod review;
 mod routes;
 mod runs;
@@ -55,12 +56,15 @@ mod ui;
 mod worktree;
 
 use std::fmt;
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::body::Bytes;
 
 use crate::gojson::{self, Value};
+use crate::players::Context;
+use crate::players::offer::OfferedModel;
 use crate::store::{Store, StoreError};
 
 pub use data::PlayerHealth;
@@ -76,6 +80,7 @@ use body::read_body;
 use events::{Streams, Upgrade};
 use hub::Hub;
 use manager::Manager;
+use options::Offers;
 use routes::{Route, match_route, method_allowed};
 use security::{Head, Security, is_websocket};
 
@@ -106,6 +111,12 @@ pub type PlayerHealthCheck = Arc<dyn Fn() -> Vec<PlayerHealth> + Send + Sync>;
 /// and an error's text is shown to the user as `models_error`. It blocks.
 pub type ModelCatalog = Arc<dyn Fn() -> Result<Option<Vec<Value>>, CallbackError> + Send + Sync>;
 
+/// Asks an agent's program for its models (`players::offer::offered`): the player's id, a
+/// folder that only this uses, and a context that is cancelled when the app closes. The error
+/// is shown to the user. It blocks.
+pub type AgentOptions =
+    Arc<dyn Fn(&str, &Path, &Context) -> Result<Vec<OfferedModel>, String> + Send + Sync>;
+
 /// Receives the log lines Go prints with `log.Printf` (handler failures). They never
 /// hold the launch token.
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
@@ -122,6 +133,8 @@ pub struct AppConfig {
     pub player_health: Option<PlayerHealthCheck>,
     /// The OpenRouter catalog; `None` is an empty list without an error.
     pub models: Option<ModelCatalog>,
+    /// Asks the agents for their models; `None` can't ask.
+    pub agent_options: Option<AgentOptions>,
     /// Checks the keyring for `GET /api/settings`; `None` means no key.
     pub key_present: Option<KeyPresent>,
     /// The native folder picker; `None` in browser mode.
@@ -180,6 +193,8 @@ struct Inner {
     security: Security,
     player_health: Option<PlayerHealthCheck>,
     models: Option<ModelCatalog>,
+    /// What the agents offer.
+    offers: Arc<Offers>,
     key_present: Option<KeyPresent>,
     folder_picker: Option<FolderPicker>,
     /// Held while a folder dialog is open.
@@ -213,6 +228,7 @@ impl App {
         if let Some(web) = &cfg.web {
             web.check().map_err(NewAppError::UiAssetsMissing)?;
         }
+        let offers = Offers::new(cfg.agent_options, cfg.models.clone(), cfg.store.root());
         let store = Arc::new(Mutex::new(Some(cfg.store)));
         let hub = Arc::new(Hub::new());
         let manager = Arc::new(Manager::new(
@@ -233,6 +249,7 @@ impl App {
                 bootstrap: BootstrapTokens::new(),
                 player_health: cfg.player_health,
                 models: cfg.models,
+                offers: Arc::new(offers),
                 key_present: cfg.key_present,
                 folder_picker: cfg.folder_picker,
                 picking: Arc::new(tokio::sync::Mutex::new(())),
@@ -268,6 +285,8 @@ impl App {
     ///
     /// The store's close error. Closing twice is fine.
     pub fn close(&self) -> Result<(), StoreError> {
+        // At once, but waited for last: the turns' cleanup takes longer.
+        self.inner.offers.stop();
         // Go: Manager.Close first, which cancels running turns and waits for their
         // cleanup.
         self.inner.manager.close();
@@ -279,6 +298,11 @@ impl App {
         {
             log("orchestra app: background jobs still running at shutdown");
         }
+        if !self.inner.offers.wait_stopped()
+            && let Some(log) = &self.inner.log
+        {
+            log("orchestra app: a program asked for its models is still running at shutdown");
+        }
         let store = self
             .inner
             .store
@@ -286,6 +310,12 @@ impl App {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         store.map_or(Ok(()), Store::close)
+    }
+
+    /// Stops the programs that are being asked for their models. [`App::close`] waits for
+    /// their end.
+    pub(crate) fn stop_asking(&self) {
+        self.inner.offers.stop();
     }
 
     /// Answers one request: Go's `net/http` checks, then the security check, then the
@@ -365,6 +395,8 @@ impl App {
                     Route::Settings => self.settings(&call, body, resp).await,
                     Route::Bootstrap => self.exchange(&call, body, resp).await,
                     Route::Players => self.players(resp).await,
+                    Route::PlayerOptions(id) => self.player_options(&call, id, resp).await,
+                    Route::Session(sid) => self.change_session(&call, sid, body, resp).await,
                     Route::Projects => self.projects(&call, body, resp).await,
                     Route::ProjectSessions(pid) => self.sessions(&call, pid, body, resp).await,
                     Route::ProjectSearch(pid) => self.search(&call, pid, resp).await,

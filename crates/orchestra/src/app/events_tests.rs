@@ -218,6 +218,7 @@ impl Served {
             token: TOKEN.to_owned(),
             player_health: None,
             models: None,
+            agent_options: None,
             key_present: None,
             folder_picker: None,
             web: None,

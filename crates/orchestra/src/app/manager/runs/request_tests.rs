@@ -40,6 +40,7 @@ fn parse_run_request_validates() {
     let spec = |player: &str, model: Option<&str>| PlayerSpec {
         player: player.to_owned(),
         model: model.map(str::to_owned),
+        effort: None,
         fallback: Vec::new(),
     };
     assert_eq!(req.prompt, "Add a test");
@@ -56,13 +57,57 @@ fn parse_run_request_validates() {
     );
 }
 
+/// Every slot can have an effort, also a fallback. One that its agent doesn't know is refused
+/// before the run starts.
+#[test]
+fn agents_have_an_effort() {
+    let req = parse(
+        r#"{"kind":"relay","prompt":"x","implementer":{"player":"codex","effort":"ultra","fallback":[{"player":"claude","model":"opus","effort":"max"}]},"reviewer":{"player":"antigravity","effort":null}}"#,
+    )
+    .unwrap();
+    let Plan::Relay {
+        implementer,
+        reviewer,
+        ..
+    } = req.plan
+    else {
+        panic!("a relay");
+    };
+    assert_eq!(implementer.effort.as_deref(), Some("ultra"));
+    assert_eq!(implementer.fallback[0].effort.as_deref(), Some("max"));
+    assert_eq!(reviewer.effort, None);
+    for (player, effort, want) in [
+        (
+            "claude",
+            r#""ultra""#,
+            "effort must be null or one that this agent knows",
+        ),
+        (
+            "codex",
+            "1",
+            "effort must be null or one that this agent knows",
+        ),
+        (
+            "openrouter",
+            r#""low""#,
+            "OpenRouter has no effort to choose",
+        ),
+    ] {
+        let body = format!(
+            r#"{{"kind":"race","prompt":"x","entrants":[{{"player":"codex"}},{{"player":"{player}","effort":{effort}}}]}}"#
+        );
+        let err = parse(&body).unwrap_err().to_string();
+        assert!(err.starts_with(want), "{player} {effort}: {err}");
+    }
+}
+
 /// Each of Go's messages, and what is checked first.
 #[test]
 fn each_mistake_has_gos_message() {
     let prompt = "prompt must contain 1 to 262144 UTF-8 bytes";
     let entrants = "A race needs 2 to 4 entrants";
     let object = "Each agent must be an object with a player";
-    let keys = "Agent objects accept player, model and fallback";
+    let keys = "Agent objects accept player, model, effort and fallback";
     let player = "Each agent needs a player";
     let model = "model must be a non-empty string or null";
     let fallback = "fallback must be a list of up to 3 agents (no nested fallbacks)";

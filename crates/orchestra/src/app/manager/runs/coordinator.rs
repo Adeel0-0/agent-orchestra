@@ -12,8 +12,8 @@ use super::prompts::{
     relay_should_stop, review_prompt,
 };
 use super::{
-    Manager, Parked, Plan, PlayerSpec, RunError, RunRequest, lock, member, model_value,
-    open_runtime_lock, panic_text, string, with_store,
+    Manager, Parked, Plan, PlayerSpec, RunError, RunRequest, lock, member, open_runtime_lock,
+    panic_text, string, text_or_null, with_store,
 };
 use crate::core::bus::EventBus;
 use crate::core::model::EventType;
@@ -148,7 +148,8 @@ impl Coordinator {
         let session = with_store(store, |s| s.session(&old.session_id))?;
         let new = NewSession {
             player: &string(next.player.as_str()),
-            model: &model_value(next.model.as_ref()),
+            model: &text_or_null(next.model.as_ref()),
+            effort: &text_or_null(next.effort.as_ref()),
             permission: &string(session.permission),
             title: &string(format!("{} ({})", session.title, next.player)),
         };

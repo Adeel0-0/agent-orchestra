@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use rusqlite::{OptionalExtension, params};
 
-use super::{Store, StoreError, now};
+use super::{Session, Store, StoreError, now};
 use crate::core::model::random_hex;
 use crate::gojson::{self, Fields, UnsupportedNumber, Value};
 
@@ -40,6 +40,8 @@ pub struct RunMember {
     pub player: String,
     /// The model, if one was asked for.
     pub model: Option<String>,
+    /// The effort, if one was asked for.
+    pub effort: Option<String>,
     /// The folder it works in.
     pub worktree: String,
     /// Whether it still holds its slot.
@@ -118,6 +120,7 @@ impl RunMember {
         f.integer("slot", self.slot);
         f.text("player", &self.player);
         f.optional("model", self.model.as_deref());
+        f.optional("effort", self.effort.as_deref());
         f.text("worktree", &self.worktree);
         f.boolean("active", self.active);
         f.finish()
@@ -194,6 +197,7 @@ impl RunState {
                     slot: m.integer("slot")?,
                     player: m.text("player")?,
                     model: m.optional("model")?,
+                    effort: m.optional("effort")?,
                     worktree: m.text("worktree")?,
                     active: m.boolean("active")?,
                 })
@@ -451,6 +455,20 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?)
+    }
+
+    /// Whether the session belongs to a run that still goes on ([`Store::active_run`]). A
+    /// member that a fallback replaced belongs to it too.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::run`].
+    pub fn in_active_run(&self, session: &Session) -> Result<bool, StoreError> {
+        let Some(id) = self.active_run(&session.project_id)? else {
+            return Ok(false);
+        };
+        let members = self.run(&id)?.state.members;
+        Ok(members.iter().any(|m| m.session_id == session.id))
     }
 
     /// Go's `interruptRuns`: runs that were running when the server stopped.

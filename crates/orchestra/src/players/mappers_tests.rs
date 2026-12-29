@@ -505,6 +505,96 @@ fn claude_and_antigravity_permissions() {
     assert!(has(&full, "--dangerously-skip-permissions"));
 }
 
+/// A resumed conversation gets what the session has now: the new model, effort and access.
+#[test]
+fn resumed_commands_carry_the_model_the_effort_and_the_access() {
+    let opts = |model: &str, effort: &str, perm: &str| Options {
+        cwd: project().into(),
+        model: model.into(),
+        effort: effort.into(),
+        permission: perm.into(),
+        session_id: "c1".into(),
+        ..Options::default()
+    };
+    let (claude, _) = ClaudeBackend.build_command("x", &opts("sonnet", "low", "read-only"));
+    assert_eq!(
+        claude[5..],
+        [
+            "--permission-mode",
+            "plan",
+            "--model",
+            "sonnet",
+            "--effort",
+            "low",
+            "--resume",
+            "c1"
+        ]
+    );
+    let (agy, _) = AntigravityBackend.build_command("x", &opts("m", "xhigh", "read-only"));
+    assert_eq!(
+        agy[5..],
+        [
+            "--mode",
+            "plan",
+            "--model",
+            "m",
+            "--effort",
+            "xhigh",
+            "--conversation",
+            "c1"
+        ]
+    );
+    let (codex, _) = CodexBackend.build_command("x", &opts("m", "ultra", "read-only"));
+    let joined = codex.join(" ");
+    assert!(
+        joined.contains("-m m -c model_reasoning_effort=ultra -c sandbox_mode=read-only c1 -"),
+        "{joined}"
+    );
+    // Images take the same way.
+    let image = ClaudeBackend.build_image_command("x", &[], &opts("sonnet", "low", "read-only"));
+    assert!(image.is_ok_and(|(argv, _)| argv[..claude.len()] == claude[..]));
+}
+
+/// None chosen: nothing is passed, so the agent's own settings count.
+#[test]
+fn no_effort_means_no_flag() {
+    let opts = Options {
+        cwd: project().into(),
+        ..Options::default()
+    };
+    for argv in [
+        ClaudeBackend.build_command("x", &opts).0,
+        AntigravityBackend.build_command("x", &opts).0,
+        CodexBackend.build_command("x", &opts).0,
+    ] {
+        let joined = argv.join(" ");
+        assert!(
+            !joined.contains("effort") && !joined.contains("model"),
+            "{joined}"
+        );
+    }
+}
+
+/// `--resume` without a model keeps the conversation's last one, so going back to the
+/// default has to be said, and only then: a conversation that never had another model may run
+/// on the one from the user's own settings.
+#[test]
+fn claude_goes_back_to_the_default_model_only_when_asked() {
+    let model = |session: &str, reset: bool| {
+        let opts = Options {
+            cwd: project().into(),
+            session_id: session.into(),
+            model_reset: reset,
+            ..Options::default()
+        };
+        let (argv, _) = ClaudeBackend.build_command("x", &opts);
+        arg_after(&argv, "--model").to_owned()
+    };
+    assert_eq!(model("c1", true), "default");
+    assert_eq!(model("c1", false), "");
+    assert_eq!(model("", true), "", "a new conversation has no other model");
+}
+
 #[test]
 fn bad_permission_rejected() {
     let bad = Options {

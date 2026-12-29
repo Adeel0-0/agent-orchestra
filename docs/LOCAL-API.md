@@ -45,10 +45,12 @@ misclassified as client mistakes.
 | Method | Path | Body/result |
 |---|---|---|
 | GET | `/api/players` | Local player health and tools-capable OpenRouter catalog; no paid request |
+| GET | `/api/players/{id}/options` | What the agent offers: `{"models":[{"id","name","about","default","more","efforts","default_effort"}],"error"}` (below) |
 | GET | `/api/capabilities` | Whether an authenticated native folder picker is available |
 | POST | `/api/folders/pick` | Empty object; native folder path or null, or an error in browser-only mode |
 | GET/POST | `/api/projects` | List projects / add `{"path":"D:/my-project"}` |
-| GET/POST | `/api/projects/{pid}/sessions` | List / create with `player`, optional `model`, `title`, `permission`, `isolated` (`true`: own git worktree and branch) |
+| GET/POST | `/api/projects/{pid}/sessions` | List / create with `player`, optional `model`, `effort`, `title`, `permission`, `isolated` (`true`: own git worktree and branch) |
+| PATCH | `/api/sessions/{sid}` | Any of `model`, `effort` (string or null), `permission`, `title`; the session (below) |
 | POST | `/api/sessions/{sid}/messages` | `{"prompt":"Explain the parser"}` |
 | POST | `/api/sessions/{sid}/cancel` | Cancel current turn; optional recovery confirmation described below |
 | POST | `/api/sessions/{sid}/permissions/{rid}` | `{"allow":true}` or `false` |
@@ -70,6 +72,36 @@ monitor commands. It never stages, commits, pushes or invokes a verification/shi
 pipeline. Tracked diff output is capped at 1 MiB; untracked files are listed, not
 loaded into the diff. A project without a Git base returns an empty diff with a null
 base. Plain sessions use the project folder.
+
+## Models, effort and access of a session
+
+**What an agent offers.** The agent's own program is asked, which takes 1 to 15 seconds. The
+answer is kept for ten minutes; `?fresh=1` asks again, and requests at the same time start one
+program. If there is no list (not installed, not signed in, no answer), `models` is empty and
+`error` says why; an error isn't kept. OpenRouter's list is public and needs no key.
+
+- Only asking runs nothing of yours: the program works in an empty folder in the data folder
+  (`ask/<agent>`), and hooks, MCP servers and plugins are off. Claude Code gets `--safe-mode`,
+  no settings files and no tools (what an administrator has set still holds); Codex starts no
+  thread and has its plugins off; Antigravity has no such switch and gets a home folder of its
+  own (`ask/antigravity-home`). After 15 seconds, or when Orchestra closes, the program and
+  everything it started are stopped.
+- Because its settings files are left out, Claude Code can't see a key that is only named there,
+  and says that nobody is signed in. On Linux and macOS the same can happen to an Antigravity
+  that keeps its sign-in in a file. Type the model then.
+
+**Effort** is how much the agent thinks. `null` leaves it to the agent. Claude Code and
+Antigravity know `low`, `medium`, `high`, `xhigh` and `max`, Codex also `none`, `minimal` and
+`ultra`; not every model has all of them. OpenRouter has none.
+
+**Changing a session.** Model, effort and access hold from the next turn on, also in a
+conversation that goes on. While a turn runs, while the session's race or relay goes on, and
+after a merge or discard they are refused with 409; a new title never is. A model that no list
+has is allowed. The journal gets an event `session.changed` with only the keys that changed.
+Codex and Claude Code keep the last model of a conversation when none is named, so after going
+back to `null` Orchestra names the agent's own one: for Claude Code the account's default, for
+Codex the model of its settings, else its default. Antigravity can't be told; it may keep the
+last one.
 
 ## Isolated sessions and review (Phase 5)
 
@@ -126,7 +158,7 @@ base. Plain sessions use the project folder.
 A run groups sessions of one project and is driven by the server, not the browser.
 Every member works in an isolated session (see above), so nothing reaches the
 project until you merge. Agent slots are `{"player": "codex", "model": null,
-"fallback": [{"player": "claude", "model": null}]}`; `fallback` (up to 3) is used
+"effort": null, "fallback": [{"player": "claude", "model": null}]}`; `fallback` (up to 3) is used
 when a turn ends with an error whose kind is `quota`.
 
 - **Race:** `{"kind":"race","prompt":"...","entrants":[slot, slot, ...]}` (2 to 4).
@@ -167,8 +199,8 @@ The token is a subprotocol/header credential, never a query parameter.
 Events keep the player event fields and add monotonic per-session `seq` and Unix
 `timestamp`. `after=0` replays the whole session, then follows live events; an offset
 beyond the last stored event is rejected. Save the last received `seq` to reconnect.
-`message.user` and `permission.answered` are application transcript events alongside
-the normalized player events.
+`message.user`, `permission.answered` and `session.changed` are application transcript events
+alongside the normalized player events.
 
 A socket disconnect does not cancel a turn. Multiple subscribers receive the same
 stored events. A slow subscriber is disconnected with code 1013 and can replay;
@@ -233,6 +265,11 @@ Confirming is refused (409) while a new turn is running in that session, or whil
 agent that ignored cancellation is still running inside Orchestra. If that agent never
 stops, restart Orchestra, then confirm. A relay fails if a turn's cleanup is not
 confirmed, and a race does not count that entrant as finished.
+
+Orchestra 0.1.0 can still open a data folder that a later version has used: a session's effort
+is in a table of its own, which it doesn't know and doesn't touch. If a version ever has to
+change the data so that older ones can't use it, it raises `PRAGMA user_version`, and versions
+after 0.1.0 then refuse the folder and say why.
 
 Older versions of Orchestra ignore this cleanup record. After going back to one, a
 session that was still waiting for cleanup may not be blocked.

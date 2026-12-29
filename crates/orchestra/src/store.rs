@@ -22,6 +22,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use crate::gojson::{self, UnsupportedNumber, Value};
 
 mod attachments;
+mod choices;
 mod folder;
 mod projects;
 mod runs;
@@ -29,6 +30,8 @@ mod search;
 mod settings;
 pub use attachments::Attachment;
 pub(crate) use attachments::{MAX_IMAGE_BYTES, is_plain_dir};
+pub use choices::{SESSION_CHANGED, SessionChange, efforts_of};
+pub(crate) use choices::{check_effort, valid_model};
 #[cfg(test)]
 pub(crate) use folder::slow_resolve;
 pub(crate) use folder::{normcase, resolve_strict};
@@ -42,7 +45,7 @@ pub use runs::{
 pub use search::{CancelOnDrop, SearchHit, SearchResult, SearchStop};
 #[cfg(test)]
 pub(crate) use search::{SEARCH_TIMEOUT, matching_started};
-pub(crate) use search::{check_query, fold_key, search_in};
+pub(crate) use search::{check_query, fold_key, is_bidi_control, search_in};
 pub use settings::{DEFAULT_PLAYERS, PERMISSION_MODES, Settings};
 
 /// The database file in the data folder.
@@ -76,15 +79,24 @@ CREATE TABLE IF NOT EXISTS runs (
 ";
 
 /// What Go runs on its one connection when it opens the store, in order.
-const OPEN_STATEMENTS: [&str; 5] = [
+const OPEN_STATEMENTS: [&str; 6] = [
     "PRAGMA busy_timeout=5000",
     "PRAGMA foreign_keys=ON",
     "PRAGMA journal_mode=WAL",
     SCHEMA,
     RUNS_SCHEMA,
+    choices::CHOICES_SCHEMA,
 ];
 
-const SESSION_COLUMNS: &str = "id,project_id,player,model,title,worktree,backend_session_id,status,created,updated,permission,base_commit";
+/// The highest `PRAGMA user_version` this program can work with. A later version raises it
+/// only for a change that this one could not live with; a new table is none.
+const KNOWN_VERSION: i64 = 0;
+
+/// What [`scan_session`] reads, from [`SESSION_TABLES`].
+const SESSION_COLUMNS: &str = "sessions.id,sessions.project_id,sessions.player,sessions.model,sessions.title,sessions.worktree,sessions.backend_session_id,sessions.status,sessions.created,sessions.updated,sessions.permission,sessions.base_commit,choices.effort,COALESCE(choices.model_changed,0),COALESCE(choices.effort_changed,0)";
+const SESSION_COLUMN_COUNT: usize = 15;
+const SESSION_TABLES: &str =
+    "sessions LEFT JOIN session_choices AS choices ON choices.session_id=sessions.id";
 
 /// Go's `blockedSQL`: sessions whose processes may still be running.
 const BLOCKED_SQL: &str = "(sessions.status IN ('cleanup_failed','interrupted')
@@ -147,6 +159,13 @@ pub struct Session {
     pub permission: String,
     /// The commit an isolated session started from.
     pub base_commit: Option<String>,
+    /// How much the agent thinks, if that was chosen.
+    pub effort: Option<String>,
+    /// The model was changed after the session was made. A conversation keeps the model it
+    /// had last, so none then means that the agent has to go back to its own.
+    pub model_changed: bool,
+    /// The same for the effort.
+    pub effort_changed: bool,
 }
 
 /// A session whose project needs recovery, with its project's folder.
@@ -186,6 +205,8 @@ pub enum StoreError {
         /// The operating system's error.
         source: io::Error,
     },
+    /// A newer version of Orchestra changed the data so that this one can't use it.
+    Newer(i64),
     /// SQLite failed.
     Sql(rusqlite::Error),
     /// A value can't be written as JSON.
@@ -210,6 +231,10 @@ impl fmt::Display for StoreError {
             Self::Owned => f.write_str("Another Orchestra server owns this data directory."),
             Self::Lock(err) => err.fmt(f),
             Self::Io { op, path, source } => write!(f, "{op} {}: {source}", path.display()),
+            Self::Newer(version) => write!(
+                f,
+                "This data folder was used by a newer version of Orchestra (data version {version}, this program knows {KNOWN_VERSION}). Update Orchestra, or name another folder with --data-dir."
+            ),
             Self::Sql(err) => err.fmt(f),
             Self::Encode(err) => err.fmt(f),
             Self::NotFound(msg) | Self::Request(msg) => f.write_str(msg),
@@ -227,6 +252,7 @@ impl std::error::Error for StoreError {
             Self::Sql(err) => Some(err),
             Self::Encode(err) => Some(err),
             Self::Owned
+            | Self::Newer(_)
             | Self::NotFound(_)
             | Self::Request(_)
             | Self::Corrupt(_)
@@ -398,7 +424,7 @@ impl Store {
     pub fn session(&self, sid: &str) -> Result<Session, StoreError> {
         self.conn
             .query_row(
-                &format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id=?"),
+                &format!("SELECT {SESSION_COLUMNS} FROM {SESSION_TABLES} WHERE sessions.id=?"),
                 [sid],
                 scan_session,
             )
@@ -523,15 +549,14 @@ impl Store {
     ///
     /// [`StoreError::Sql`].
     pub fn blocked_sessions(&self) -> Result<Vec<BlockedSession>, StoreError> {
-        let columns = format!("sessions.{SESSION_COLUMNS}").replace(',', ",sessions.");
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {columns}, projects.path FROM sessions
+            "SELECT {SESSION_COLUMNS}, projects.path FROM {SESSION_TABLES}
 \t\t\tJOIN projects ON projects.id=sessions.project_id WHERE {BLOCKED_SQL}"
         ))?;
         let rows = stmt.query_map([], |r| {
             Ok(BlockedSession {
                 session: scan_session(r)?,
-                path: r.get(12)?,
+                path: r.get(SESSION_COLUMN_COUNT)?,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -555,10 +580,7 @@ impl Store {
         state: Option<&BTreeMap<String, Value>>,
     ) -> Result<Record, StoreError> {
         self.session(sid)?;
-        let kind = match event.get("type") {
-            Some(Value::String(kind)) => kind.as_str(),
-            _ => "",
-        };
+        let kind = event_kind(event);
         let state_payload = match state {
             Some(state) => {
                 let mut text = String::new();
@@ -567,6 +589,52 @@ impl Store {
             }
             None => None,
         };
+        self.journal(sid, event, |tx| {
+            if let Some(state_payload) = state_payload {
+                tx.execute(
+                    "INSERT INTO player_states VALUES (?,?)
+\t\t\t\tON CONFLICT(session_id) DO UPDATE SET payload=excluded.payload",
+                    params![sid, state_payload],
+                )?;
+            }
+            if kind == SESSION_STARTED
+                && let Some(Value::String(id)) = event.get("backend_session_id")
+                && !id.is_empty()
+            {
+                tx.execute(
+                    "UPDATE sessions SET backend_session_id=? WHERE id=?",
+                    params![id, sid],
+                )?;
+            }
+            if kind == MESSAGE_USER {
+                tx.execute("INSERT OR IGNORE INTO cleanup_pending VALUES (?)", [sid])?;
+            }
+            if kind == TURN_COMPLETED || kind == MESSAGE_USER {
+                let status = if kind == TURN_COMPLETED {
+                    match event.get("stop_reason") {
+                        Some(Value::String(reason)) => terminal_status(reason),
+                        _ => terminal_status(""),
+                    }
+                } else {
+                    "running"
+                };
+                tx.execute(
+                    "UPDATE sessions SET status=?,updated=? WHERE id=?",
+                    params![status, now(), sid],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Saves one event with the next seq and, in the same transaction, what `also` changes;
+    /// then writes the event to the JSONL mirror.
+    fn journal(
+        &mut self,
+        sid: &str,
+        event: &BTreeMap<String, Value>,
+        also: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<(), StoreError>,
+    ) -> Result<Record, StoreError> {
         let tx = self.conn.transaction()?;
         let seq: i64 = tx.query_row(
             "SELECT COALESCE(MAX(seq),0)+1 FROM events WHERE session_id=?",
@@ -578,39 +646,7 @@ impl Store {
             "INSERT INTO events VALUES (?,?,?)",
             params![sid, seq, payload],
         )?;
-        if let Some(state_payload) = state_payload {
-            tx.execute(
-                "INSERT INTO player_states VALUES (?,?)
-\t\t\t\tON CONFLICT(session_id) DO UPDATE SET payload=excluded.payload",
-                params![sid, state_payload],
-            )?;
-        }
-        if kind == SESSION_STARTED
-            && let Some(Value::String(id)) = event.get("backend_session_id")
-            && !id.is_empty()
-        {
-            tx.execute(
-                "UPDATE sessions SET backend_session_id=? WHERE id=?",
-                params![id, sid],
-            )?;
-        }
-        if kind == MESSAGE_USER {
-            tx.execute("INSERT OR IGNORE INTO cleanup_pending VALUES (?)", [sid])?;
-        }
-        if kind == TURN_COMPLETED || kind == MESSAGE_USER {
-            let status = if kind == TURN_COMPLETED {
-                match event.get("stop_reason") {
-                    Some(Value::String(reason)) => terminal_status(reason),
-                    _ => terminal_status(""),
-                }
-            } else {
-                "running"
-            };
-            tx.execute(
-                "UPDATE sessions SET status=?,updated=? WHERE id=?",
-                params![status, now(), sid],
-            )?;
-        }
+        also(&tx)?;
         tx.commit()?;
         if !plain_session_id(sid) {
             self.warn("orchestra app: transcript mirror skipped for a session id that is not a plain name; durable journal retained".to_owned());
@@ -621,7 +657,7 @@ impl Store {
         }
         Ok(Record {
             seq,
-            kind: kind.to_owned(),
+            kind: event_kind(event).to_owned(),
             payload,
         })
     }
@@ -668,7 +704,8 @@ impl Store {
     }
 
     /// Whether anything has happened yet in any session of a project (Go's
-    /// `ProjectStarted`).
+    /// `ProjectStarted`). A changed model, access or title ([`SESSION_CHANGED`]) is nothing
+    /// that happened: no agent ran.
     ///
     /// # Errors
     ///
@@ -676,8 +713,10 @@ impl Store {
     pub fn project_started(&self, pid: &str) -> Result<bool, StoreError> {
         Ok(self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM events
-\t\t\tWHERE session_id IN (SELECT id FROM sessions WHERE project_id=?))",
-            [pid],
+\t\t\tWHERE session_id IN (SELECT id FROM sessions WHERE project_id=?)
+\t\t\tAND substr(payload,1,length(?2))<>?2)",
+            // Every payload begins with its type (`encode_record`).
+            [pid, &format!("{{\"type\": \"{SESSION_CHANGED}\"")],
             |r| r.get(0),
         )?)
     }
@@ -801,10 +840,23 @@ fn open_database(path: &Path) -> Result<Connection, StoreError> {
             | OpenFlags::SQLITE_OPEN_FULL_MUTEX
             | OpenFlags::SQLITE_OPEN_URI,
     )?;
+    // Before anything is written.
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version > KNOWN_VERSION {
+        return Err(StoreError::Newer(version));
+    }
     for statement in OPEN_STATEMENTS {
         conn.execute_batch(statement)?;
     }
     Ok(conn)
+}
+
+/// The event's `"type"`, or "".
+fn event_kind(event: &BTreeMap<String, Value>) -> &str {
+    match event.get("type") {
+        Some(Value::String(kind)) => kind,
+        _ => "",
+    }
 }
 
 fn scan_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
@@ -821,6 +873,9 @@ fn scan_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
         updated: r.get(9)?,
         permission: r.get(10)?,
         base_commit: r.get(11)?,
+        effort: r.get(12)?,
+        model_changed: r.get(13)?,
+        effort_changed: r.get(14)?,
     })
 }
 
@@ -900,7 +955,7 @@ fn create_private(path: &Path) -> io::Result<fs::File> {
 }
 
 /// Go's `os.MkdirAll(dir, 0o700)`.
-fn create_private_dir_all(dir: &Path) -> io::Result<()> {
+pub(crate) fn create_private_dir_all(dir: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
