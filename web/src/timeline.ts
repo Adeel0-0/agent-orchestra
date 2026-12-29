@@ -1,4 +1,6 @@
-import { describeTool } from "./tools";
+import { accessName } from "./access";
+import { effortName } from "./offers";
+import { describeTool, visible } from "./tools";
 import type { StreamEvent, VerifyState } from "./types";
 export type Entry = {
   key: string;
@@ -40,6 +42,26 @@ export function mergeEvents(
       map.set(event.seq, event);
   return [...map.values()].sort((a, b) => a.seq - b.seq);
 }
+/** What holds from here on, when the user has changed the session; null for only a title. */
+function changeWords(event: StreamEvent): string | null {
+  const parts: string[] = [];
+  if ("model" in event)
+    parts.push(
+      event.model
+        ? `model ${visible(String(event.model))}`
+        : "the agent’s default model",
+    );
+  if ("effort" in event)
+    parts.push(
+      event.effort
+        ? `thinking ${effortName(String(event.effort)).toLowerCase()}`
+        : "default thinking",
+    );
+  if ("permission" in event)
+    parts.push(`access ${accessName(String(event.permission))}`);
+  return parts.length ? `From here on: ${parts.join(", ")}.` : null;
+}
+
 export function timeline(events: StreamEvent[]): Entry[] {
   const rows: Entry[] = [],
     tools = new Map<string, Entry>(),
@@ -135,6 +157,9 @@ export function timeline(events: StreamEvent[]): Entry[] {
           row.answered = true;
           row.text = "Request ended with this turn.";
         }
+    } else if (e.type === "session.changed") {
+      const text = changeWords(e);
+      if (text) rows.push({ key, kind: "notice", text, tone: "info" });
     } else if (e.type === "error" || e.type === "notice")
       rows.push({
         key,

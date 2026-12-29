@@ -77,6 +77,29 @@ describe("durable transcript presentation", () => {
   });
 });
 
+describe("a session that was changed", () => {
+  const say = (event: object) =>
+    timeline([{ seq: 1, type: "session.changed", ...event }]).map(
+      (row) => row.text,
+    );
+  it("says from where on what holds", () => {
+    expect(
+      say({ model: "sonnet", effort: "xhigh", permission: "read-only" }),
+    ).toEqual([
+      "From here on: model sonnet, thinking extra high, access Read only.",
+    ]);
+    expect(say({ model: null, effort: null })).toEqual([
+      "From here on: the agent’s default model, default thinking.",
+    ]);
+  });
+  it("says nothing about a new title, and shows hidden characters", () => {
+    expect(say({ title: "New name" })).toEqual([]);
+    expect(say({ model: "a\u202eb" })).toEqual([
+      "From here on: model a\\u{202e}b.",
+    ]);
+  });
+});
+
 describe("session activity", () => {
   const events = (...types: string[]) =>
     types.map((type, i) => ({ seq: i + 1, type, stop_reason: "end_turn" }));

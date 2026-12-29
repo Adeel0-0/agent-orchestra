@@ -7,6 +7,7 @@ import "./styles.css";
 import "./look.css";
 import "./look-runs.css";
 import "./look-start.css";
+import "./look-menus.css";
 
 showLook(storedLook());
 showTheme(storedTheme());

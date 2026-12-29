@@ -14,6 +14,7 @@ const session = (id: string, status: string, updated = 1): Session => ({
   project_id: "p",
   player: "codex",
   model: null,
+  effort: null,
   permission: "edit",
   title: `Title ${id}`,
   status,

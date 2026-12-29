@@ -8,6 +8,7 @@ const session = (o: Partial<Session>): Session => ({
   project_id: "web",
   player: "codex",
   model: null,
+  effort: null,
   permission: "edit",
   title: "Fix the total",
   status: "idle",

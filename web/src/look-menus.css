@@ -1,0 +1,242 @@
+/* Buttons that say a choice, and the menu that opens at them. Like look.css: only its tokens,
+   and only with data-look="new" on the page. */
+:root[data-look="new"] {
+  .menu-place {
+    display: inline-flex;
+    min-width: 0;
+  }
+  .menu-button {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    height: 28px;
+    margin: 0;
+    padding: 0 18px 0 0;
+    border: 0;
+    border-radius: 0;
+    background: var(--chevron) no-repeat right center / var(--icon);
+    color: var(--ink2);
+    font: var(--plain) var(--text) / 28px var(--sans);
+    cursor: pointer;
+  }
+  .menu-button.strong {
+    color: var(--ink);
+    font-weight: var(--half);
+  }
+  .choice .menu-button {
+    color: var(--ink);
+  }
+  .choice .menu-place + .menu-place .menu-button {
+    color: var(--ink2);
+  }
+  .menu-button > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .menu-button:hover:not(:disabled) > span,
+  .menu-button[aria-expanded="true"] > span {
+    text-decoration: underline;
+    text-decoration-color: var(--edge);
+    text-underline-offset: 4px;
+  }
+  .menu-button:disabled {
+    padding-right: 0;
+    background: none;
+    color: var(--off-ink);
+    cursor: default;
+  }
+  .menu {
+    position: fixed;
+    inset: auto;
+    width: max-content;
+    min-width: 220px;
+    max-width: min(380px, 100vw - 2 * var(--s4));
+    margin: 0;
+    padding: var(--s2) 0;
+    overflow: hidden auto;
+    border: var(--thin) solid var(--edge);
+    border-radius: 3px;
+    background: var(--raised);
+    box-shadow: var(--float);
+    color: var(--ink);
+    font-size: var(--text);
+    scrollbar-width: thin;
+    scrollbar-color: var(--edge) transparent;
+    overscroll-behavior: contain;
+  }
+  .menu:focus {
+    outline: none;
+  }
+  .menu-field {
+    position: sticky;
+    z-index: 1;
+    top: calc(-1 * var(--s2));
+    width: 100%;
+    height: 40px;
+    margin: calc(-1 * var(--s2)) 0 var(--s2);
+    padding: 0 var(--s7);
+    border: 0;
+    border-bottom: var(--thin) solid var(--rule);
+    border-radius: 0;
+    background: var(--raised);
+    color: var(--ink);
+    font: var(--plain) var(--text) / 20px var(--sans);
+  }
+  .menu-field:focus {
+    outline: none;
+    border-bottom: var(--thin) solid var(--ink);
+  }
+  .menu-choice {
+    display: grid;
+    grid-template-columns: 14px minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 0 var(--s4);
+    width: 100%;
+    margin: 0;
+    padding: 5px var(--s7);
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--ink);
+    font: var(--plain) var(--text) / 19px var(--sans);
+    text-align: left;
+    cursor: pointer;
+  }
+  .menu-choice > svg {
+    align-self: center;
+    grid-row: 1;
+    color: var(--ink);
+  }
+  .menu-choice[aria-checked="false"] > svg {
+    visibility: hidden;
+  }
+  .menu-choice[aria-checked="true"] > .menu-name {
+    font-weight: var(--half);
+  }
+  .menu-name {
+    grid-column: 2;
+    overflow-wrap: anywhere;
+  }
+  .menu-end {
+    grid-column: 3;
+    color: var(--ink2);
+    white-space: nowrap;
+  }
+  .menu-about {
+    grid-column: 2 / -1;
+    color: var(--ink2);
+    font-size: var(--small);
+    line-height: 17px;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+  }
+  .menu-choice.quiet {
+    color: var(--ink2);
+  }
+  .menu-choice:hover,
+  .menu-choice:focus {
+    background: var(--chosen);
+    outline: none;
+  }
+  .menu-choice:focus-visible {
+    outline: var(--thick) solid var(--ink);
+    outline-offset: calc(-1 * var(--thick));
+  }
+  .menu-heading {
+    margin: 0;
+    padding: var(--s4) var(--s7) var(--s1) calc(var(--s7) + 22px);
+    color: var(--ink2);
+    font-size: var(--small);
+    line-height: 17px;
+  }
+  .menu-note {
+    margin: var(--s2) 0 0;
+    padding: var(--s4) var(--s7) var(--s3);
+    border-top: var(--thin) solid var(--rule);
+    color: var(--ink2);
+    font-size: var(--small);
+    line-height: 17px;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+  }
+  .menu > .menu-note:first-child,
+  .menu > div:empty + .menu-note {
+    margin: 0;
+    border: 0;
+  }
+  /* How long it thinks belongs to the model, so it stands below in one line. */
+  .menu-levels {
+    position: sticky;
+    bottom: calc(-1 * var(--s2));
+    margin-top: var(--s2);
+    padding-bottom: var(--s2);
+    border-top: var(--thin) solid var(--rule);
+    background: var(--raised);
+  }
+  .menu-levels .menu-heading {
+    padding-left: var(--s7);
+  }
+  .menu-levels > div {
+    display: flex;
+    flex-wrap: wrap;
+    padding: 0 var(--s4);
+  }
+  .menu-levels button {
+    height: 28px;
+    margin: 0;
+    padding: 0 var(--s3);
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--ink2);
+    font: var(--plain) var(--text) / 28px var(--sans);
+    cursor: pointer;
+  }
+  .menu-levels button:hover {
+    color: var(--ink);
+  }
+  .menu-levels button[aria-checked="true"] {
+    color: var(--ink);
+    font-weight: var(--half);
+    text-decoration: underline;
+    text-decoration-thickness: var(--thick);
+    text-underline-offset: 6px;
+  }
+  .menu-levels button:focus-visible {
+    outline: var(--thick) solid var(--ink);
+    outline-offset: calc(-1 * var(--thick));
+  }
+  /* In a narrow row the place goes first, whole, and then the model's name gets shorter. */
+  .composer-controls .menu-place {
+    flex: none;
+  }
+  .composer-controls .menu-place:nth-child(2) {
+    flex: 0 1 auto;
+    min-width: 72px;
+  }
+  .composer-controls .place-label {
+    display: flex;
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    min-width: 0;
+    height: 28px;
+    overflow: hidden;
+    line-height: 28px;
+  }
+  .composer-controls .place-label::before {
+    content: "";
+    height: 28px;
+  }
+  .composer-controls .place-label > span {
+    flex: none;
+  }
+
+  @media (forced-colors: active) {
+    .menu-choice:hover,
+    .menu-choice:focus {
+      outline: var(--thick) solid Highlight;
+      outline-offset: calc(-1 * var(--thick));
+    }
+  }
+}

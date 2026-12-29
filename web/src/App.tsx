@@ -45,6 +45,7 @@ import {
   type Kind,
   type Task,
 } from "./newTask";
+import { AccessMenu, AgentMenu, ModelMenu } from "./Pickers";
 import { Rail } from "./Rail";
 import { SessionList } from "./SessionList";
 import { SettingsDialog } from "./SettingsDialog";
@@ -52,6 +53,7 @@ import { Transcript } from "./Transcript";
 import { useFocusBack } from "./useFocusBack";
 import { useRail } from "./useRail";
 import { useRuns } from "./useRuns";
+import { asWished, granted, wishFor, type Wish, type Wishes } from "./wishes";
 import { Welcome } from "./Welcome";
 import { DiffPane } from "./DiffPane";
 import { ReviewBar } from "./ReviewBar";
@@ -138,6 +140,10 @@ export function App({ api }: { api: Api }) {
   });
   const [agent, setAgent] = useState("codex"),
     [model, setModel] = useState(""),
+    [effort, setEffort] = useState<string | null>(null),
+    // For a new session; an open one has its own, and `wishes` what is to change in it.
+    [nextAccess, setNextAccess] = useState<string | null>(null),
+    [wishes, setWishes] = useState<Wishes>({}),
     [prompt, setPrompt] = useState(""),
     [starting, setStarting] = useState(false),
     [submitting, setSubmitting] = useState(false);
@@ -152,7 +158,7 @@ export function App({ api }: { api: Api }) {
     [taskOpen, setTaskOpen] = useState(false),
     [taskHint, setTaskHint] = useState("");
   const taskBox = useRef<HTMLTextAreaElement>(null),
-    taskAgent = useRef<HTMLSelectElement>(null),
+    taskAgent = useRef<HTMLElement>(null),
     beforeTask = useRef<Element | null>(null);
   const [diff, setDiff] = useState<DiffResult | null>(null),
     [diffError, setDiffError] = useState(""),
@@ -160,7 +166,7 @@ export function App({ api }: { api: Api }) {
     [showDiff, setShowDiff] = useState(innerWidth >= 1150),
     [filter, setFilter] = useState("");
   const composer = useRef<HTMLTextAreaElement>(null),
-    agentSelect = useRef<HTMLSelectElement>(null),
+    agentSelect = useRef<HTMLElement>(null),
     submittedSeq = useRef(0);
   const { theme, setTheme } = useTheme(),
     isNew = useNewLook();
@@ -272,6 +278,8 @@ export function App({ api }: { api: Api }) {
     if (session) {
       setAgent(session.player);
       setModel(session.model ?? "");
+      setEffort(session.effort);
+      setNextAccess(null);
     }
     setStarting(false);
   }, [sessionId]);
@@ -605,11 +613,63 @@ export function App({ api }: { api: Api }) {
       starting ||
       ["running", "waiting_permission", "cancelling"].includes(currentStatus);
   // A message without an open session starts one with the saved default.
-  const access = session?.permission ?? settings.permission;
-  const changedBackend = Boolean(
-    session &&
-      (agent !== session.player || model.trim() !== (session.model ?? "")),
-  );
+  const closed =
+      session?.status === "merged" || session?.status === "discarded",
+    changedBackend = Boolean(
+      session &&
+        (agent !== session.player ||
+          (!isNew && model.trim() !== (session.model ?? ""))),
+    ),
+    // In the new look a choice changes the open session, and only another agent needs a new one.
+    ours = isNew && session && !changedBackend && !closed ? session : null,
+    wish = sessionId ? wishes[sessionId] : undefined,
+    asked = ours && asWished(ours, wish),
+    chosen = asked
+      ? { model: asked.model ?? "", effort: asked.effort }
+      : { model, effort },
+    access =
+      asked?.permission ??
+      nextAccess ??
+      session?.permission ??
+      settings.permission;
+  function choose(part: Wish) {
+    if (ours) {
+      setWishes((now) => wishFor(now, ours.id, ours, part));
+      return;
+    }
+    if (part.model !== undefined) setModel(part.model ?? "");
+    if (part.effort !== undefined) setEffort(part.effort);
+    if (part.permission !== undefined) setNextAccess(part.permission);
+  }
+  // Told to the server when no turn runs, else before the next message: a turn goes on as it
+  // began. One request at a time for each session.
+  const wishesNow = useRef(wishes),
+    granting = useRef(new Map<string, Promise<void>>());
+  wishesNow.current = wishes;
+  function grant(sid: string): Promise<void> {
+    const before = granting.current.get(sid);
+    if (before) return before.then(() => grant(sid));
+    const sent = wishesNow.current[sid];
+    if (!sent) return Promise.resolve();
+    const work = api
+      .request<Session>(`/api/sessions/${sid}`, "PATCH", sent)
+      .then((next) =>
+        setSessions((list) =>
+          list.map((item) => (item.id === sid ? next : item)),
+        ),
+      )
+      .finally(() => {
+        // Also when it was refused: the session shows then what it really has.
+        flushSync(() => setWishes((now) => granted(now, sid, sent)));
+        granting.current.delete(sid);
+      });
+    granting.current.set(sid, work);
+    return work;
+  }
+  useEffect(() => {
+    if (!wish || busy || !sessionId) return;
+    grant(sessionId).catch((e) => setError(message(e)));
+  }, [wish, busy, sessionId]);
 
   async function addProject(path: string) {
     if (!path.trim()) return;
@@ -665,7 +725,8 @@ export function App({ api }: { api: Api }) {
             ...now,
             kind: kind ?? "one",
             agent: agent || settings.default_player,
-            model,
+            model: chosen.model,
+            effort: agent ? chosen.effort : null,
             access: settings.permission,
             separate: false,
           },
@@ -750,10 +811,11 @@ export function App({ api }: { api: Api }) {
   async function createSession({
     agent: player,
     model: wantedModel,
+    effort: wantedEffort,
     access: permission,
     separate,
     leave,
-  }: Pick<Task, "agent" | "model" | "access" | "separate"> & {
+  }: Pick<Task, "agent" | "model" | "effort" | "access" | "separate"> & {
     /** What is written in the session that is open now stays there. */
     leave?: boolean;
   }): Promise<Session> {
@@ -768,6 +830,7 @@ export function App({ api }: { api: Api }) {
         player,
         model: wantedModel.trim() || null,
         permission,
+        ...(wantedEffort ? { effort: wantedEffort } : {}),
         ...(separate ? { isolated: true } : {}),
       },
     );
@@ -802,7 +865,10 @@ export function App({ api }: { api: Api }) {
         break;
       case "model":
         if (busy) setHint("Wait for this turn before you change the model.");
-        else if (command.arg) {
+        else if (command.arg && isNew) {
+          choose({ model: command.arg, effort: null });
+          setHint(`Model set to ${command.arg}.`);
+        } else if (command.arg) {
           setModel(command.arg);
           setHint(
             `Model set to ${command.arg}; your next message starts a new session with it.`,
@@ -839,16 +905,14 @@ export function App({ api }: { api: Api }) {
       writePrompt("");
       return;
     }
-    const closed =
-      session?.status === "merged" || session?.status === "discarded";
     await deliver(
       text,
       images,
       !session || changedBackend || closed
         ? {
             agent,
-            model,
-            access: session?.permission ?? settings.permission,
+            ...chosen,
+            access,
             separate: Boolean(session?.worktree),
           }
         : null,
@@ -912,6 +976,7 @@ export function App({ api }: { api: Api }) {
   async function send(sid: string, text: string, images: PendingImage[]) {
     submittedSeq.current = sid === sessionId ? (events.at(-1)?.seq ?? 0) : 0;
     setStarting(true);
+    await grant(sid);
     await api.request(`/api/sessions/${sid}/messages`, "POST", {
       prompt: text,
       ...(images.length
@@ -1344,6 +1409,9 @@ export function App({ api }: { api: Api }) {
       ? session.status
       : currentStatus;
   // Said under the message box; the usual line is in the foot in the new look.
+  const later = busy
+    ? "This turn goes on as it began. A change holds from the next one."
+    : undefined;
   const tip = changedBackend
     ? "This starts a new session. It won’t see this conversation."
     : connection === "reconnecting"
@@ -1545,6 +1613,7 @@ export function App({ api }: { api: Api }) {
               )}
               {paged && (
                 <NewSession
+                  api={api}
                   task={task}
                   change={(part) => setTask((now) => ({ ...now, ...part }))}
                   project={project}
@@ -1605,6 +1674,45 @@ export function App({ api }: { api: Api }) {
                 <MessageBox
                   box={composer}
                   agentSelect={agentSelect}
+                  pickers={
+                    <>
+                      <AgentMenu
+                        value={agent}
+                        health={health}
+                        button={agentSelect}
+                        disabled={busy}
+                        note={
+                          session
+                            ? "Another agent starts a new session. It won’t see this conversation."
+                            : undefined
+                        }
+                        change={(id) => {
+                          setAgent(id);
+                          const back = id === session?.player;
+                          setModel(back ? (session.model ?? "") : "");
+                          setEffort(back ? session.effort : null);
+                        }}
+                      />
+                      <ModelMenu
+                        api={api}
+                        player={agent}
+                        value={chosen}
+                        note={later}
+                        change={(choice) =>
+                          choose({
+                            model: choice.model || null,
+                            effort: choice.effort,
+                          })
+                        }
+                      />
+                      <AccessMenu
+                        player={agent}
+                        value={access}
+                        note={later}
+                        change={(permission) => choose({ permission })}
+                      />
+                    </>
+                  }
                   text={prompt}
                   placeholder={
                     busy

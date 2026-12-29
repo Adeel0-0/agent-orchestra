@@ -6,8 +6,8 @@ the program; after changing `web/`, rebuild it with `cd web; npm ci; npm run bui
 (output goes to `web/dist`) and rebuild the binary. `--browser` is accepted
 and changes nothing. A prototype of a real window is in [`desktop/`](../desktop/README.md).
 
-Use **Open folder** to select a project and enter its full local path (there is no
-native folder dialog yet). Choose an installed agent and, for
+**Open folder** opens the system's folder window, in front of the browser. Over SSH, or on a
+Linux desktop without `zenity` or `kdialog`, the page asks for the full path instead. Choose an installed agent and, for
 OpenRouter, a tools-capable model. Start a session or type your first prompt. The
 left rail keeps projects and durable sessions, the center streams text/tool cards
 and inline approvals, and the right pane shows tracked diffs against the session's
@@ -31,6 +31,12 @@ Settings provide appearance, default agent and default permissions. API keys are
 never entered into this window: use `orchestra openrouter-key` privately in a
 terminal. Credit/model access still needs
 live acceptance. The first-run health check reports available CLIs and setup hints.
+
+**Agent, model, access:** the buttons under the message box open menus. The models and how long
+each can think come from the agent itself; any other name can be typed. In a conversation a
+change holds from the next message, and the conversation shows from where on. A running turn goes
+on as it began. If the server refuses a change, the message isn't sent. Only another agent
+starts a new session.
 
 **Needs you** in the sidebar and the line under the conversation list what waits in every
 project: requests first, then blocked, failed and finished work. The page asks the server for

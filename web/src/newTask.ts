@@ -6,7 +6,7 @@ import type { PlayerSpec, Run, Session } from "./types";
 
 export type Kind = "one" | "race" | "relay";
 /** One agent of a run. */
-export type Slot = { player: string; model: string };
+export type Slot = { player: string; model: string; effort: string | null };
 /** What is written on the page of a new session. It stays until it is sent: when the kind
  * changes, when the page is left, and when the look changes. */
 export type Task = {
@@ -15,6 +15,7 @@ export type Task = {
   images: readonly PendingImage[];
   agent: string;
   model: string;
+  effort: string | null;
   access: string;
   /** In a copy of its own instead of the project folder. */
   separate: boolean;
@@ -29,7 +30,11 @@ export const MIN_ENTRANTS = 2,
   ROUNDS = [1, 2, 3, 4, 5];
 const DEFAULT_ROUNDS = 3;
 
-export const slot = (player: string): Slot => ({ player, model: "" });
+export const slot = (player: string): Slot => ({
+  player,
+  model: "",
+  effort: null,
+});
 
 export const freshTask = (
   agent: string,
@@ -41,6 +46,7 @@ export const freshTask = (
   images: [],
   agent,
   model,
+  effort: null,
   access,
   separate: false,
   entrants: [slot("codex"), slot("claude")],
@@ -66,9 +72,10 @@ export const cleared = (
 /** The server can also name a stand-in for an agent that hits its usage limit. It isn't
  * offered here: the server can't recognise such a limit yet (`classify_error`), so the
  * stand-in would never start. */
-export const toSpec = ({ player, model }: Slot): PlayerSpec => ({
+export const toSpec = ({ player, model, effort }: Slot): PlayerSpec => ({
   player,
   model: model.trim() || null,
+  ...(effort ? { effort } : {}),
 });
 
 export const runBody = (task: Task): Record<string, unknown> =>
@@ -89,7 +96,7 @@ export const runBody = (task: Task): Record<string, unknown> =>
 /** The agents that work on the task as it is set now. */
 export const cast = (task: Task): readonly Slot[] =>
   task.kind === "one"
-    ? [{ player: task.agent, model: task.model }]
+    ? [{ player: task.agent, model: task.model, effort: task.effort }]
     : task.kind === "race"
       ? task.entrants
       : [task.writer, task.reviewer];

@@ -4,11 +4,13 @@
 use std::io::Write as _;
 use std::sync::Arc;
 
+use orchestra_platform::dialog;
+
 use super::Io;
 use super::args::Parsed;
 use super::commands::stop_on_end;
-use crate::app::Web;
 use crate::app::launcher::{self, LaunchConfig, LaunchError};
+use crate::app::{FolderPicker, Web};
 use crate::gojson::Value;
 use crate::openrouter::{self, Client, HttpsTransport};
 use crate::players::{Context, registry};
@@ -57,11 +59,28 @@ pub(super) fn cmd_serve(p: &Parsed, io: &mut Io<'_>) -> i32 {
 pub(super) fn cmd_ui(p: &Parsed, io: &mut Io<'_>) -> i32 {
     stop_on_end(io);
     let served = launcher::run_ui(
-        dependencies(p.str("data-dir"), Some(Web::embedded())),
+        LaunchConfig {
+            folder_picker: folder_window(),
+            ..dependencies(p.str("data-dir"), Some(Web::embedded()))
+        },
         &io.stop,
         io.out,
     );
     exit(served, io)
+}
+
+/// The system's folder window, which a browser can't open for the page. Not for `serve`: it has
+/// no page, and whoever uses it may be a program.
+fn folder_window() -> Option<FolderPicker> {
+    dialog::can_pick_folder().then(|| -> FolderPicker {
+        Arc::new(|| {
+            let Some(folder) = dialog::pick_folder()? else {
+                return Ok(String::new()); // closed without a choice
+            };
+            let name = folder.into_os_string().into_string();
+            name.map_err(|_| "The folder's name is not valid Unicode".into())
+        })
+    })
 }
 
 fn exit(served: Result<(), LaunchError>, io: &mut Io<'_>) -> i32 {

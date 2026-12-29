@@ -9,6 +9,8 @@ export type Session = {
   project_id: string;
   player: string;
   model: string | null;
+  /** How long it thinks; null when the agent decides. */
+  effort: string | null;
   permission: string;
   title: string;
   status: string;
@@ -42,6 +44,7 @@ export type SearchHit = {
 export type PlayerSpec = {
   player: string;
   model: string | null;
+  effort?: string;
   fallback?: PlayerSpec[];
 };
 export type RunMember = {

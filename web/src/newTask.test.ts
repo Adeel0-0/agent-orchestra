@@ -61,8 +61,8 @@ describe("what a run sends", () => {
           kind: "race",
           text: "Do it",
           entrants: [
-            { player: "codex", model: " " },
-            { player: "openrouter", model: " fixture-small " },
+            { player: "codex", model: " ", effort: "high" },
+            { player: "openrouter", model: " fixture-small ", effort: null },
           ],
         }),
       ),
@@ -70,7 +70,7 @@ describe("what a run sends", () => {
       kind: "race",
       prompt: "Do it",
       entrants: [
-        { player: "codex", model: null },
+        { player: "codex", model: null, effort: "high" },
         { player: "openrouter", model: "fixture-small" },
       ],
     });
@@ -79,8 +79,8 @@ describe("what a run sends", () => {
         task({
           kind: "relay",
           text: "Do it",
-          writer: { player: "codex", model: "" },
-          reviewer: { player: "claude", model: "" },
+          writer: { player: "codex", model: "", effort: null },
+          reviewer: { player: "claude", model: "", effort: null },
           rounds: 5,
         }),
       ),
@@ -115,7 +115,10 @@ describe("what is missing", () => {
     expect(taskProblem(task({ agent: "openrouter", kind: "race" }))).toBeNull();
     expect(
       taskProblem(
-        task({ kind: "relay", reviewer: { player: "openrouter", model: "" } }),
+        task({
+          kind: "relay",
+          reviewer: { player: "openrouter", model: "", effort: null },
+        }),
       ),
     ).toBe("Choose an OpenRouter model.");
   });
@@ -127,6 +130,7 @@ describe("what will be in the way", () => {
     project_id: "web",
     player: "codex",
     model: null,
+    effort: null,
     permission: "edit",
     title: "Fix the total",
     status: "running",
@@ -204,9 +208,9 @@ describe("what will happen, in words", () => {
       task({
         kind: "race",
         entrants: [
-          { player: "codex", model: "" },
-          { player: "claude", model: "opus" },
-          { player: "codex", model: "" },
+          { player: "codex", model: "", effort: null },
+          { player: "claude", model: "opus", effort: null },
+          { player: "codex", model: "", effort: null },
         ],
       }),
       where,
@@ -221,8 +225,8 @@ describe("what will happen, in words", () => {
         task({
           kind: "race",
           entrants: [
-            { player: "claude", model: "" },
-            { player: "antigravity", model: "" },
+            { player: "claude", model: "", effort: null },
+            { player: "antigravity", model: "", effort: null },
           ],
         }),
         where,
@@ -244,10 +248,10 @@ describe("what will happen, in words", () => {
           kind,
           access: "read-only",
           entrants: [
-            { player: "claude", model: "" },
-            { player, model: "" },
+            { player: "claude", model: "", effort: null },
+            { player, model: "", effort: null },
           ],
-          writer: { player, model: "" },
+          writer: { player, model: "", effort: null },
         }),
         where,
       );
