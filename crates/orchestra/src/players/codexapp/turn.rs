@@ -60,7 +60,16 @@ impl Turn<'_> {
     fn response(&mut self, raw_id: &Value, msg: &Map, prompt: &str) {
         let Value::Number(id) = raw_id else { return };
         let method = self.waiting.remove(&go_int64(*id)).unwrap_or_default();
-        if let Some(err) = as_map(msg.get("error")) {
+        let failed = as_map(msg.get("error"));
+        if failed.is_some() && matches!(method.as_str(), "config/read" | "model/list") {
+            // An older Codex. The turn itself can go on.
+            let opts = self.p.opts();
+            let policy = approval_policy(permission_or_edit(&opts.permission));
+            self.own_model_unknown();
+            self.open_thread(&opts, policy, "");
+            return;
+        }
+        if let Some(err) = failed {
             self.failure = format!(
                 "codex app-server {method} failed: {}",
                 go_v(err.get("message").unwrap_or(&Value::Null))
@@ -76,22 +85,30 @@ impl Turn<'_> {
                     ("jsonrpc", text("2.0")),
                     ("method", text("initialized")),
                 ])));
-                let mut params = data([
-                    ("cwd", text(&opts.cwd)),
-                    ("sandbox", text(policy[0])),
-                    ("approvalPolicy", text(policy[1])),
-                ]);
-                if !opts.model.is_empty() {
-                    params.insert("model".to_owned(), text(&opts.model));
+                // A resumed thread keeps its last model and effort when no model is named
+                // (tried with codex-cli 0.166.0). To go back to Codex's own, its name has to
+                // be found out first; the effort then starts anew by itself.
+                let reset = opts.model_reset || opts.effort_reset;
+                if reset && opts.model.is_empty() && !opts.session_id.is_empty() {
+                    self.ask("config/read", data([("cwd", text(&opts.cwd))]));
+                } else {
+                    self.open_thread(&opts, policy, &opts.model);
                 }
-                let mut next = "thread/start";
-                if !opts.session_id.is_empty() {
-                    next = "thread/resume";
-                    params.insert("threadId".to_owned(), text(&opts.session_id));
+            }
+            "config/read" => match as_str(map_of(result, "config").get("model")) {
+                "" => self.ask("model/list", Map::new()),
+                own => self.open_thread(&opts, policy, own),
+            },
+            "model/list" => {
+                let own = as_slice(result.get("data"))
+                    .iter()
+                    .filter_map(|model| as_map(Some(model)))
+                    .find(|model| model.get("isDefault") == Some(&Value::Bool(true)))
+                    .map_or("", |model| as_str(model.get("id")));
+                if own.is_empty() {
+                    self.own_model_unknown();
                 }
-                if let Err(err) = self.request(next, params) {
-                    self.failure = err;
-                }
+                self.open_thread(&opts, policy, own);
             }
             "thread/start" | "thread/resume" => self.thread_started(result, policy, prompt),
             "turn/start" => {
@@ -100,6 +117,42 @@ impl Turn<'_> {
             }
             _ => {}
         }
+    }
+
+    /// Sends a request whose failure to be written ends the turn.
+    fn ask(&mut self, method: &str, params: Map) {
+        if let Err(err) = self.request(method, params) {
+            self.failure = err;
+        }
+    }
+
+    /// Starts or resumes the thread with `model`, or with none if it is empty.
+    fn open_thread(&mut self, opts: &Options, policy: [&str; 3], model: &str) {
+        let mut params = data([
+            ("cwd", text(&opts.cwd)),
+            ("sandbox", text(policy[0])),
+            ("approvalPolicy", text(policy[1])),
+        ]);
+        if !model.is_empty() {
+            params.insert("model".to_owned(), text(model));
+        }
+        let mut next = "thread/start";
+        if !opts.session_id.is_empty() {
+            next = "thread/resume";
+            params.insert("threadId".to_owned(), text(&opts.session_id));
+        }
+        self.ask(next, params);
+    }
+
+    /// Says that the conversation goes on with the model it had.
+    fn own_model_unknown(&mut self) {
+        self.emit(Event::new(
+            NOTICE,
+            data([(
+                "message",
+                text("Codex did not say which model is its own, so this conversation keeps the last one. Choose a model to change it."),
+            )]),
+        ));
     }
 
     fn thread_started(&mut self, result: &Map, policy: [&str; 3], prompt: &str) {
@@ -142,15 +195,15 @@ impl Turn<'_> {
             data([("backend_session_id", text(&thread_id)), ("model", model)]),
         ));
         let input = self.input(prompt);
-        if let Err(err) = self.request(
-            "turn/start",
-            data([
-                ("threadId", text(thread_id)),
-                ("input", Value::Array(input)),
-            ]),
-        ) {
-            self.failure = err;
+        let mut params = data([
+            ("threadId", text(thread_id)),
+            ("input", Value::Array(input)),
+        ]);
+        let effort = self.p.opts().effort;
+        if !effort.is_empty() {
+            params.insert("effort".to_owned(), text(effort));
         }
+        self.ask("turn/start", params);
     }
 
     /// The turn's user input: the prompt, then each image as a local file.

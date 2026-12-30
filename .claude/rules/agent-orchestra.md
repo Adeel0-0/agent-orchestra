@@ -20,6 +20,8 @@ general toolkit; Agent Orchestra has its own design and owner decisions.
   pipeline hooks. Which crates are approved is below.
 - The UI in `web/` (React/TypeScript) keeps its own npm dependencies; ask before
   adding new ones there too.
+  Approved on 2026-12-28 (owner), for the page only: `remark-gfm` (tables, task lists) and
+  `rehype-highlight` (colors in code), both MIT.
 - ECC's "search registries and adopt a library first" step does not apply to
   the core engine. Mention a candidate library to the owner instead of adding
   it.
@@ -35,7 +37,8 @@ general toolkit; Agent Orchestra has its own design and owner decisions.
   only, `windows-sys` (Windows) and `rustix` (Linux and macOS), with the features
   listed in its `Cargo.toml` (including `Win32_Security_Credentials`, 2026-12-04, and
   `Win32_System_Console` for the Ctrl+C handler, owner, 2026-12-08, PR 2F, and
-  `Win32_Networking_WinSock` for the app listener, owner, 2026-12-09, PR 3A, and
+  `Win32_Networking_WinSock` for the app listener, owner, 2026-12-09, PR 3A, `Win32_UI_Shell`,
+  `Win32_UI_Shell_Common` and `Win32_System_Com` for the folder window, owner, 2026-12-28, and
   rustix's `termios` to hide the key typed at `openrouter-key`, owner, 2026-12-24);
   `secret-service` `=6.0.0` (Linux only, `default-features = false`, feature
   `crypto-rust` because the crate needs one to compile, and `rt-default`, zbus's own

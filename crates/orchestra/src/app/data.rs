@@ -73,8 +73,8 @@ fn project_json(p: &Project) -> Result<String, ApiError> {
     Ok(f.finish())
 }
 
-/// Go's JSON for a `Session`.
-fn session_json(s: &Session) -> Result<String, ApiError> {
+/// The API's JSON for a session.
+pub(super) fn session_json(s: &Session) -> Result<String, ApiError> {
     let mut f = Fields::new(false);
     f.text("id", &s.id);
     f.text("project_id", &s.project_id);
@@ -88,6 +88,7 @@ fn session_json(s: &Session) -> Result<String, ApiError> {
     f.number("updated", s.updated)?;
     f.text("permission", &s.permission);
     f.optional("base_commit", s.base_commit.as_deref());
+    f.optional("effort", s.effort.as_deref());
     Ok(f.finish())
 }
 
@@ -204,7 +205,14 @@ impl App {
             write_json(resp, 200, json_list(&list, session_json)?);
             return Ok(());
         }
-        let allowed = ["player", "model", "permission", "title", "isolated"];
+        let allowed = [
+            "player",
+            "model",
+            "effort",
+            "permission",
+            "title",
+            "isolated",
+        ];
         let mut data = read_body(call.headers, body, &allowed, MAX_BODY_BYTES).await?;
         let (defaults, project) = self
             .with_store(move |s| {
@@ -244,6 +252,7 @@ impl App {
             .remove("title")
             .unwrap_or_else(|| Value::String("New session".to_owned()));
         let model = data.remove("model").unwrap_or(Value::Null);
+        let effort = data.remove("effort").unwrap_or(Value::Null);
         if isolated {
             if base.is_none() {
                 return Err(ApiError::Request(
@@ -255,6 +264,7 @@ impl App {
                 let new = NewSession {
                     player: &player,
                     model: &model,
+                    effort: &effort,
                     permission: &permission,
                     title: &title,
                 };
@@ -269,6 +279,7 @@ impl App {
                 let new = NewSession {
                     player: &player,
                     model: &model,
+                    effort: &effort,
                     permission: &permission,
                     title: &title,
                 };

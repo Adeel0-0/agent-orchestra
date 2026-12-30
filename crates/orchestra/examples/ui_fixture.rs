@@ -21,6 +21,7 @@ use std::time::Duration;
 use orchestra::app::server::{Running, reserve_listener, start};
 use orchestra::app::{App, AppConfig, PlayerHealth, Web};
 use orchestra::gojson::{self, Value};
+use orchestra::players::offer::OfferedModel;
 use orchestra::players::{
     self, CleanupError, Context, Emit, Event, Image, ImageSender, PermissionError, Player,
     SendError,
@@ -143,6 +144,7 @@ fn serve(root: &Path) -> Result<(), Failure> {
                 model("fixture-large", "Large offline model"),
             ]))
         })),
+        agent_options: Some(Arc::new(|player, _folder, _stop| offered(player))),
         key_present: Some(Arc::new(|| false)),
         folder_picker: Some(Arc::new(move || Ok(picked.clone()))),
         web: Some(Web::embedded()),
@@ -195,6 +197,57 @@ fn player_health() -> Vec<PlayerHealth> {
             ..PlayerHealth::default()
         },
     ]
+}
+
+/// What the made-up agents offer. OpenRouter's models are the ones above.
+fn offered(player: &str) -> Result<Vec<OfferedModel>, String> {
+    let model = |id: &str, name: &str, about: &str, efforts: &[&str]| OfferedModel {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        about: about.to_owned(),
+        efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(),
+        ..OfferedModel::default()
+    };
+    match player {
+        "codex" => Ok(vec![
+            OfferedModel {
+                default: true,
+                ..model(
+                    "fixture-small",
+                    "Fixture Small",
+                    "Quick, for small changes",
+                    &["low", "high"],
+                )
+            },
+            OfferedModel {
+                default_effort: Some("medium".to_owned()),
+                ..model(
+                    "fixture-large",
+                    "Fixture Large",
+                    "Slower, for hard problems",
+                    &["low", "medium", "high"],
+                )
+            },
+        ]),
+        "claude" => Ok(vec![
+            OfferedModel {
+                default: true,
+                ..model(
+                    "default",
+                    "Default (recommended)",
+                    "Fixture 5 · For everyday tasks",
+                    &["low", "medium", "high", "max"],
+                )
+            },
+            model(
+                "fixture-mini",
+                "Fixture Mini",
+                "Fastest for quick answers",
+                &[],
+            ),
+        ]),
+        _ => Err("The offline test has no Antigravity to ask. Type a model instead.".to_owned()),
+    }
 }
 
 fn player_for(session: &Session, cwd: &str) -> Box<dyn Player> {

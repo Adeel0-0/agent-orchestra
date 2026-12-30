@@ -30,6 +30,9 @@ pub const CLAUDE_LOGIN_HINT: &str = "claude  (then /login)";
 /// Prints JSON with `loggedIn`.
 pub const CLAUDE_LOGIN_CHECK: [&str; 3] = ["claude", "auth", "status"];
 
+/// Claude Code's own word for the account's default model.
+pub(super) const DEFAULT_MODEL: &str = "default";
+
 /// `edit` is Claude Code's auto mode (owner decision, 2026-11-21; see the Go source).
 fn claude_permission(p: &str) -> &'static str {
     match p {
@@ -271,6 +274,13 @@ impl CliBackend for ClaudeBackend {
         .to_vec();
         if !opts.model.is_empty() {
             argv.extend(["--model".to_owned(), opts.model.clone()]);
+        } else if opts.model_reset && !opts.session_id.is_empty() {
+            // Without it a resumed conversation keeps the model it had last (tried with
+            // Claude Code 2.1.355). The effort needs no such word: it starts anew.
+            argv.extend(["--model".to_owned(), DEFAULT_MODEL.to_owned()]);
+        }
+        if !opts.effort.is_empty() {
+            argv.extend(["--effort".to_owned(), opts.effort.clone()]);
         }
         if !opts.session_id.is_empty() {
             argv.extend(["--resume".to_owned(), opts.session_id.clone()]);

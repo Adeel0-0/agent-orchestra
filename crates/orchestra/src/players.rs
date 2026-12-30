@@ -21,6 +21,7 @@ mod codexapp;
 mod context;
 mod jsonvalues;
 mod mapper;
+pub mod offer;
 pub mod registry;
 
 use std::fmt;
@@ -166,6 +167,13 @@ pub struct Options {
     pub cwd: String,
     /// The model; empty means the backend's default.
     pub model: String,
+    /// How much the agent thinks, such as `high`; empty means the backend's default.
+    pub effort: String,
+    /// The user went back from another model to the backend's default. A resumed
+    /// conversation keeps its last model when none is named, so it has to be told.
+    pub model_reset: bool,
+    /// The same for the effort.
+    pub effort_reset: bool,
     /// One of [`PERMISSION_MODES`]; empty means `edit`.
     pub permission: String,
     /// The backend session to resume; empty starts a new one.

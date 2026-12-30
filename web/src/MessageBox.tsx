@@ -1,4 +1,4 @@
-import type { FormEvent, RefObject } from "react";
+import type { FormEvent, ReactNode, RefObject } from "react";
 import { Send, ShieldCheck, Square } from "lucide-react";
 import { accessName, accessText } from "./access";
 import { atEdge, recall } from "./composer";
@@ -33,9 +33,10 @@ export function MessageBox({
   onModel,
   onAddImages,
   onRemoveImage,
+  pickers,
 }: {
   box: RefObject<HTMLTextAreaElement | null>;
-  agentSelect: RefObject<HTMLSelectElement | null>;
+  agentSelect: RefObject<HTMLElement | null>;
   text: string;
   placeholder: string;
   images: readonly PendingImage[];
@@ -59,6 +60,8 @@ export function MessageBox({
   onModel: (model: string) => void;
   onAddImages: (files: File[]) => void;
   onRemoveImage: (index: number) => void;
+  /** Who gets the message, in the new look. */
+  pickers: ReactNode;
 }) {
   const isNew = useNewLook();
   return (
@@ -102,39 +105,47 @@ export function MessageBox({
         rows={3}
       />
       <div className="composer-controls">
-        <label className="agent-picker">
-          <span className={`mini-avatar ${agent}`} />
-          <select
-            aria-label="Agent"
-            ref={agentSelect}
-            value={agent}
-            disabled={busy}
-            onChange={(event) => onAgent(event.target.value)}
-          >
-            {agents.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <ModelPicker
-          value={model}
-          onChange={onModel}
-          models={models}
-          disabled={busy}
-        />
-        <span
-          className={`permission-label ${access}`}
-          title={accessText(agent, access)}
-        >
-          <ShieldCheck size={12} />
-          {accessName(access)}
-        </span>
-        {isNew && (
-          <span className="place-label">
-            {separate ? "Separate copy" : "Project folder"}
-          </span>
+        {isNew ? (
+          <>
+            {pickers}
+            <span className="place-label">
+              <span>{separate ? "Separate copy" : "Project folder"}</span>
+            </span>
+          </>
+        ) : (
+          <>
+            <label className="agent-picker">
+              <span className={`mini-avatar ${agent}`} />
+              <select
+                aria-label="Agent"
+                ref={(element) => {
+                  agentSelect.current = element;
+                }}
+                value={agent}
+                disabled={busy}
+                onChange={(event) => onAgent(event.target.value)}
+              >
+                {agents.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <ModelPicker
+              value={model}
+              onChange={onModel}
+              models={models}
+              disabled={busy}
+            />
+            <span
+              className={`permission-label ${access}`}
+              title={accessText(agent, access)}
+            >
+              <ShieldCheck size={12} />
+              {accessName(access)}
+            </span>
+          </>
         )}
         <div className="composer-buttons">
           {busy && (

@@ -25,7 +25,7 @@ use tokio::task::JoinHandle;
 
 use super::errors::ApiError;
 use crate::gojson::Value;
-use crate::store::{Record, Store};
+use crate::store::{Record, SessionChange, Store};
 
 /// Go's `subscriberBuffer`: how many live records may wait for one subscriber.
 pub(crate) const SUBSCRIBER_BUFFER: usize = 128;
@@ -175,16 +175,38 @@ impl Hub {
         let _one = lock(&self.publishing);
         let snap = snapshots.take(sid);
         let state = snap.as_ref().map(|(state, _)| state);
-        let rec = Arc::new(with_store(store, |store| store.append(sid, event, state))?);
+        let rec = with_store(store, |store| store.append(sid, event, state))?;
         if let Some((_, rev)) = snap {
             snapshots.committed(sid, rev);
         }
+        Ok(self.deliver(sid, rec))
+    }
+
+    /// Changes a session ([`Store::change_session`]) and delivers the event that says so. It
+    /// blocks.
+    pub(crate) fn publish_change(
+        &self,
+        store: &SharedStore,
+        sid: &str,
+        change: &SessionChange,
+    ) -> Result<(), ApiError> {
+        // As above: the order of the journal is the order of delivery.
+        let _one = lock(&self.publishing);
+        if let Some(rec) = with_store(store, |store| store.change_session(sid, change))? {
+            self.deliver(sid, rec);
+        }
+        Ok(())
+    }
+
+    /// Queues a journaled record for every subscriber; the publishing lock is held.
+    fn deliver(&self, sid: &str, rec: Record) -> Record {
+        let rec = Arc::new(rec);
         let mut state = lock(&self.state);
         if let Some(subs) = state.subs.get_mut(sid) {
             subs.retain(|_, queue| queue.offer(&rec));
         }
         drop(state);
-        Ok(Arc::unwrap_or_clone(rec))
+        Arc::unwrap_or_clone(rec)
     }
 
     /// Go's `Subscribe`: follows `sid` after seq `after` (0 replays everything). It

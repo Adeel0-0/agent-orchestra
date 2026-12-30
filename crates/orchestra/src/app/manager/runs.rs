@@ -75,12 +75,24 @@ impl Drop for Registered {
     }
 }
 
+/// Says that a project's run is being made, until it is saved or its sessions are discarded.
+pub(super) struct Making<'a> {
+    manager: &'a Manager,
+    pid: String,
+}
+
+impl Drop for Making<'_> {
+    fn drop(&mut self) {
+        self.manager.state().making.remove(&self.pid);
+    }
+}
+
 fn string(s: impl Into<String>) -> Value {
     Value::String(s.into())
 }
 
-fn model_value(model: Option<&String>) -> Value {
-    model.map_or(Value::Null, |m| string(m.as_str()))
+fn text_or_null(choice: Option<&String>) -> Value {
+    choice.map_or(Value::Null, |text| string(text.as_str()))
 }
 
 fn member(sid: String, role: &str, slot: i64, spec: &PlayerSpec, worktree: String) -> RunMember {
@@ -90,6 +102,7 @@ fn member(sid: String, role: &str, slot: i64, spec: &PlayerSpec, worktree: Strin
         slot,
         player: spec.player.clone(),
         model: spec.model.clone(),
+        effort: spec.effort.clone(),
         worktree,
         active: true,
     }
@@ -117,6 +130,7 @@ impl Manager {
                 "This project already has a run in progress; wait for it or stop it first",
             ));
         }
+        let _making = self.making_run(pid);
         let coordinator = self.park()?;
         let (max_rounds, entrants) = match &req.plan {
             Plan::Race { entrants } => (0, entrants.len()),
@@ -173,6 +187,16 @@ impl Manager {
         Ok(run)
     }
 
+    /// Keeps others from changing the sessions of a run that isn't saved yet. One at a time for
+    /// each project.
+    pub(super) fn making_run(&self, pid: &str) -> Making<'_> {
+        self.state().making.insert(pid.to_owned());
+        Making {
+            manager: self,
+            pid: pid.to_owned(),
+        }
+    }
+
     /// Records a run's coordinator and its job; `None` once the manager is closed.
     fn register(self: &Arc<Self>, id: &str, ctx: &Context) -> Option<Registered> {
         let mut state = self.state();
@@ -200,7 +224,8 @@ impl Manager {
         let isolated = |spec: &PlayerSpec, title: String, role: &str, slot: i64| {
             let new = NewSession {
                 player: &string(spec.player.as_str()),
-                model: &model_value(spec.model.as_ref()),
+                model: &text_or_null(spec.model.as_ref()),
+                effort: &text_or_null(spec.effort.as_ref()),
                 permission: &string("edit"),
                 title: &string(title),
             };
@@ -226,7 +251,8 @@ impl Manager {
                 members.push(implementer);
                 let new = NewSession {
                     player: &string(reviewer.player.as_str()),
-                    model: &model_value(reviewer.model.as_ref()),
+                    model: &text_or_null(reviewer.model.as_ref()),
+                    effort: &text_or_null(reviewer.effort.as_ref()),
                     permission: &string(READ_ONLY),
                     title: &string(format!("Relay review: {headline}")),
                 };

@@ -328,6 +328,9 @@ impl CliBackend for AntigravityBackend {
         if !opts.model.is_empty() {
             argv.extend(["--model".to_owned(), opts.model.clone()]);
         }
+        if !opts.effort.is_empty() {
+            argv.extend(["--effort".to_owned(), opts.effort.clone()]);
+        }
         if !opts.session_id.is_empty() {
             argv.extend(["--conversation".to_owned(), opts.session_id.clone()]);
         }

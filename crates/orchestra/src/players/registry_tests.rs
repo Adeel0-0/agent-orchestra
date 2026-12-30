@@ -236,3 +236,50 @@ fn health_reaches_the_app_in_its_form() {
         (Some(false), Some("claude  (then /login)"))
     );
 }
+
+/// The next turn gets what the session has now.
+#[test]
+fn a_changed_session_changes_the_next_turns_options() {
+    let mut session = Session {
+        id: "a1".into(),
+        project_id: "p1".into(),
+        player: "claude".into(),
+        model: Some("opus".into()),
+        title: "t".into(),
+        worktree: None,
+        backend_session_id: Some("c1".into()),
+        status: "idle".into(),
+        created: 1.0,
+        updated: 1.0,
+        permission: "full".into(),
+        base_commit: None,
+        effort: Some("max".into()),
+        model_changed: true,
+        effort_changed: true,
+    };
+    let now = options_for_session(&session, "/x");
+    assert_eq!(
+        (
+            now.model.as_str(),
+            now.effort.as_str(),
+            now.permission.as_str()
+        ),
+        ("opus", "max", "full")
+    );
+    assert_eq!(now.session_id, "c1");
+    assert!(!now.model_reset && !now.effort_reset, "one is chosen");
+    session.model = None;
+    session.effort = None;
+    "read-only".clone_into(&mut session.permission);
+    let now = options_for_session(&session, "/x");
+    assert!(now.model.is_empty() && now.effort.is_empty());
+    assert_eq!(now.permission, "read-only");
+    assert!(now.model_reset && now.effort_reset);
+    session.model_changed = false;
+    session.effort_changed = false;
+    let now = options_for_session(&session, "/x");
+    assert!(!now.model_reset && !now.effort_reset, "never changed");
+    // OpenRouter's conversation is saved by Orchestra itself.
+    session.player = "openrouter".into();
+    assert_eq!(options_for_session(&session, "/x").session_id, "");
+}

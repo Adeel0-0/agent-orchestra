@@ -6,10 +6,10 @@ use std::fs;
 
 use rusqlite::{OptionalExtension, params};
 
+use super::choices::{MAX_TITLE, check_effort, check_model, check_permission};
 use super::folder::{normcase, project_name, resolve_strict};
 use super::{
-    DEFAULT_PLAYERS, PERMISSION_MODES, SESSION_COLUMNS, Session, Store, StoreError, now,
-    scan_session,
+    DEFAULT_PLAYERS, SESSION_COLUMNS, SESSION_TABLES, Session, Store, StoreError, now, scan_session,
 };
 use crate::core::model::random_hex;
 use crate::gojson::Value;
@@ -71,14 +71,7 @@ const NO_FOLDER: &str = "Project folder does not exist";
 const NOT_A_FOLDER: &str = "Project path must be a folder";
 const UNKNOWN_PROJECT: &str = "Unknown project";
 const UNKNOWN_PLAYER: &str = "Unknown player";
-const UNKNOWN_MODE: &str = "Unknown permission mode";
-const BAD_MODEL: &str = "model must be a non-empty string or null";
-const MODEL_NEEDED: &str = "OpenRouter requires a model";
 const BAD_TITLE: &str = "title must contain 1 to 200 characters";
-
-/// The longest model and title, in characters (Python's `len`).
-const MAX_MODEL: usize = 256;
-const MAX_TITLE: usize = 200;
 
 fn scan_project(r: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -209,18 +202,9 @@ impl Store {
             Value::String(player) if Self::known_player(player) => player,
             _ => return Err(StoreError::Request(UNKNOWN_PLAYER)),
         };
-        let permission = match new.permission {
-            Value::String(mode) if PERMISSION_MODES.contains(&mode.as_str()) => mode,
-            _ => return Err(StoreError::Request(UNKNOWN_MODE)),
-        };
-        let model = match new.model {
-            Value::Null => None,
-            Value::String(m) if !py_strip(m).is_empty() && py_len(m) <= MAX_MODEL => Some(m),
-            _ => return Err(StoreError::Request(BAD_MODEL)),
-        };
-        if player == "openrouter" && model.is_none() {
-            return Err(StoreError::Request(MODEL_NEEDED));
-        }
+        let permission = check_permission(new.permission)?;
+        let model = check_model(player, new.model)?;
+        let effort = check_effort(player, new.effort)?;
         let title = match new.title {
             Value::Null => "New session",
             Value::String(t) if !py_strip(t).is_empty() && py_len(t) <= MAX_TITLE => t,
@@ -245,6 +229,12 @@ impl Store {
                 base_commit
             ],
         )?;
+        if effort.is_some() {
+            tx.execute(
+                "INSERT INTO session_choices (session_id,effort) VALUES (?,?)",
+                params![sid, effort],
+            )?;
+        }
         tx.commit()?;
         self.session(&sid)
     }
@@ -257,7 +247,7 @@ impl Store {
     pub fn sessions(&self, pid: &str) -> Result<Vec<Session>, StoreError> {
         self.project(pid)?;
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {SESSION_COLUMNS} FROM sessions WHERE project_id=? ORDER BY updated DESC"
+            "SELECT {SESSION_COLUMNS} FROM {SESSION_TABLES} WHERE project_id=? ORDER BY updated DESC"
         ))?;
         let rows = stmt.query_map([pid], scan_session)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -272,6 +262,8 @@ pub struct NewSession<'a> {
     pub player: &'a Value,
     /// The model, or null.
     pub model: &'a Value,
+    /// The effort, or null.
+    pub effort: &'a Value,
     /// The permission mode.
     pub permission: &'a Value,
     /// The title, or null for "New session".

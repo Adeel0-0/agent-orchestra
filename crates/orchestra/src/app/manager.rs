@@ -18,7 +18,7 @@
 //! fail to start; see `docs/rust/PORTING.md`). No lock is held while calling a player,
 //! except the turn's own outcome lock around journaling its events, as in Go.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -133,6 +133,8 @@ struct State {
     holds: HashMap<String, Vec<String>>,
     /// Cancels each run's coordinator, by run.
     runs: HashMap<String, Context>,
+    /// Projects whose next run is being made: its sessions are there, but it isn't saved yet.
+    making: HashSet<String>,
 }
 
 /// The session manager (Go: `Manager`).
@@ -441,6 +443,8 @@ impl Manager {
         // Go's deferred release when the turn did not start.
         let result = self.start_locked(sid, &session, &cwd, &text, images, &ls);
         if result.is_err() {
+            // It may have been made already, from a session that can change before its next turn.
+            self.forget_player(sid);
             let _ = ls.lock.release(&ls.owner, false);
         }
         result
@@ -592,6 +596,14 @@ impl Manager {
             .players
             .insert(sid.to_owned(), Arc::clone(&player));
         Ok(player)
+    }
+
+    /// The next turn makes a new player, from the session as it is then. Only while no turn of
+    /// the session runs.
+    fn forget_player(&self, sid: &str) {
+        let mut state = self.state();
+        state.players.remove(sid);
+        state.snap_rev.remove(sid);
     }
 
     /// Go's `release`: forgets the turn's player and releases its writer lease.
@@ -857,6 +869,7 @@ impl Snapshots for Manager {
     }
 }
 
+mod change;
 mod folders;
 mod gitsettings;
 mod hold;
@@ -870,7 +883,7 @@ mod verify;
 use folders::resolve_loose;
 pub(crate) use folders::{open_runtime_lock, overlaps, within};
 use hold::REVIEW_ACTION_RUNNING;
-use jobs::Jobs;
+pub(super) use jobs::Jobs;
 use review::PrCommand;
 pub(crate) use runs::RunRequest;
 use turn::TurnJob;

@@ -3,6 +3,7 @@ import {
   expect,
   type Locator,
   type Page,
+  type Request,
   type WebSocketRoute,
 } from "@playwright/test";
 import {
@@ -28,7 +29,46 @@ if (LOOK !== "old" && LOOK !== "new") throw new Error(`No such look: ${LOOK}`);
 /** What the looks do in different ways, and nothing else. The old one makes an empty session in
  * a dialog, whose first message goes through the message box; in the new one a page does both at
  * once, with the runs beside it. */
+const AGENTS = {
+  codex: "Codex",
+  claude: "Claude Code",
+  antigravity: "Antigravity",
+  openrouter: "OpenRouter",
+};
 const ways = {
+  /** A menu in the new look, a select box in the old one. */
+  async pick(page: Page, label: string, name: string) {
+    if (LOOK === "old") {
+      await page
+        .getByLabel(label, { exact: true })
+        .selectOption({ label: name });
+      return;
+    }
+    const button = page.getByRole("button", {
+      name: new RegExp(`(^|: )${label}: `),
+    });
+    await button.click();
+    await page
+      .getByRole("menuitemradio", { name: new RegExp(`^${name}`) })
+      .click();
+    await expect(button).toHaveAccessibleName(new RegExp(`: ${name}`));
+    await expect(button).toBeFocused();
+  },
+  /** A model by its id, also one that the agent doesn't list. */
+  async model(page: Page, label: string, id: string) {
+    if (LOOK === "old") {
+      await page.getByLabel(label, { exact: true }).fill(id);
+      return;
+    }
+    await page.getByRole("button", { name: new RegExp(`^${label}: `) }).click();
+    const field = page.getByRole("textbox", { name: "Find or name a model" });
+    const other = page.getByRole("menuitem", { name: "Another model…" });
+    await expect(field.or(other)).toBeVisible();
+    if (await other.isVisible()) await other.click();
+    await expect(field).toBeFocused();
+    await field.fill(id);
+    await field.press("Enter");
+  },
   box: (page: Page) => page.getByRole("textbox", { name: "Message" }),
   /** Where a new session is set up. */
   place: (page: Page) =>
@@ -46,7 +86,8 @@ const ways = {
     page: Page,
     text: string,
     how: {
-      agent: string;
+      agent: keyof typeof AGENTS;
+      model?: string;
       access?: string;
       says?: string;
       separate?: boolean;
@@ -64,12 +105,12 @@ const ways = {
       await expect(
         page.getByRole("heading", { name: /^New session in / }),
       ).toBeVisible();
-    await page.getByLabel("Session agent").selectOption(how.agent);
-    if (how.access)
-      await page.getByLabel("Session permissions").selectOption(how.access);
+    await ways.pick(page, "Session agent", AGENTS[how.agent]);
+    if (how.model) await ways.model(page, "Session model", how.model);
+    if (how.access) await ways.pick(page, "Session permissions", how.access);
     if (how.says) await expect(place).toContainText(how.says);
     if (how.separate && isNew)
-      await page.getByLabel("Works in").selectOption("separate");
+      await ways.pick(page, "Works in", "Separate copy");
     else if (how.separate)
       await page.getByRole("checkbox", { name: /Isolated copy/ }).check();
     if (!isNew) {
@@ -100,6 +141,147 @@ const ways = {
       ? page.getByRole("radio", { name }).check()
       : page.getByLabel("Appearance").selectOption({ label: name }),
 };
+/** In the new look: what is chosen holds from the next message, and nothing goes out with
+ * other access than the user chose. A session is open whose model was just changed. */
+async function changeDuringAConversation(page: Page) {
+  const box = ways.box(page),
+    model = page.getByRole("button", { name: /^Model: / }),
+    access = page.getByRole("button", { name: /^Access: / }),
+    deny = page.getByRole("button", { name: "Deny", exact: true }),
+    note = (text: string) => page.getByText(text, { exact: true });
+  await expect(model).toHaveAccessibleName(/^Model: Fixture Large/);
+  await expect(note("From here on: model fixture-large.")).toBeVisible();
+
+  const patches: unknown[] = [],
+    sent: string[] = [];
+  let sessionAt = "",
+    key = "";
+  const listen = (request: Request) => {
+    if (request.method() === "PATCH") {
+      patches.push(request.postDataJSON());
+      sessionAt = request.url();
+      key = request.headers().authorization ?? "";
+    }
+    if (request.url().endsWith("/messages"))
+      sent.push(request.postDataJSON().prompt);
+  };
+  page.on("request", listen);
+  // While a turn runs, the choice is shown and waits.
+  await expect(access).toHaveAccessibleName("Access: Read only");
+  await box.fill("Change while it works");
+  await box.press("Enter");
+  await expect(deny).toBeVisible();
+  await ways.pick(page, "Access", "Edit");
+  await model.click();
+  await page.getByRole("menuitemradio", { name: "High", exact: true }).click();
+  await expect(model).toHaveAccessibleName(/^Model: Fixture Large, high$/);
+  await page.waitForTimeout(300);
+  expect(patches).toEqual([]);
+  await deny.click();
+  await expect(note("From here on: thinking high, access Edit.")).toBeVisible();
+  expect(patches).toEqual([{ permission: "edit", effort: "high" }]);
+
+  // The server refuses a change: the message that waits doesn't go out with the old access.
+  await page.route("**/api/sessions/*", (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({ status: 409, json: { error: "Not now" } })
+      : route.fallback(),
+  );
+  await box.fill("One more turn");
+  await box.press("Enter");
+  await expect(deny).toBeVisible();
+  await ways.pick(page, "Access", "Read only");
+  await box.fill("Only with less access");
+  await box.press("Enter");
+  await deny.click();
+  await expect(page.getByRole("alert")).toContainText("Not now");
+  await expect(access).toHaveAccessibleName("Access: Edit");
+  await expect(
+    page.getByRole("region", { name: "Queued messages" }),
+  ).toContainText("Only with less access");
+  // Also not a little later: the queue tries again when the server is only busy.
+  await page.waitForTimeout(1500);
+  expect(sent).toEqual(["Change while it works", "One more turn"]);
+  await page.unroute("**/api/sessions/*");
+  await page.getByRole("button", { name: "Dismiss error" }).click();
+  await page.getByRole("button", { name: /^Remove queued message/ }).click();
+
+  // A choice is taken back while the server still answers the first one: the last one counts.
+  let answer = () => {};
+  const slow = new Promise<void>((done) => (answer = done));
+  await page.route("**/api/sessions/*", async (route) => {
+    if (route.request().method() === "PATCH") await slow;
+    await route.fallback();
+  });
+  patches.length = 0;
+  await ways.pick(page, "Access", "Full access");
+  await expect.poll(() => patches.length).toBe(1);
+  await ways.pick(page, "Access", "Edit");
+  await box.fill("With Edit after all");
+  await box.press("Enter");
+  await page.waitForTimeout(300);
+  expect(sent).toHaveLength(2);
+  answer();
+  await expect(deny).toBeVisible();
+  expect(patches).toEqual([{ permission: "full" }, { permission: "edit" }]);
+  expect(sent.at(-1)).toBe("With Edit after all");
+  await expect(access).toHaveAccessibleName("Access: Edit");
+  await page.unroute("**/api/sessions/*");
+
+  // Escape closes an open menu, also when nothing in it has the focus, and never the agent
+  // behind it.
+  await access.click();
+  await expect(access).toHaveAttribute("aria-expanded", "true");
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press("Escape");
+  await expect(access).toHaveAttribute("aria-expanded", "false");
+  await page.waitForTimeout(300);
+  await expect(deny).toBeVisible();
+
+  // A key that goes elsewhere leaves no menu open behind it.
+  await access.click();
+  await expect(access).toHaveAttribute("aria-expanded", "true");
+  await box.evaluate((field) => field.focus());
+  await expect(access).toHaveAttribute("aria-expanded", "false");
+  await expect(box).toBeFocused();
+
+  // The old look doesn't show a choice that waits, so it doesn't hold there.
+  const look = async (old: boolean) => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+      .getByRole("checkbox", { name: /^Old look/ })
+      .setChecked(old, { timeout: 5000 });
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  patches.length = 0;
+  await ways.pick(page, "Access", "Full access");
+  await look(true);
+  // The model that was chosen in the new look: another one would start a new session.
+  await expect(page.getByLabel("Model", { exact: true })).toHaveValue(
+    "fixture-large",
+  );
+  await look(false);
+  await expect(access).toHaveAccessibleName("Access: Edit");
+  await deny.click();
+  await expect(deny).toHaveCount(0);
+
+  // Another window changes the session: this one shows it at once.
+  await page.evaluate(
+    async ([url, authorization]) => {
+      await fetch(url, {
+        method: "PATCH",
+        headers: { authorization, "Content-Type": "application/json" },
+        body: JSON.stringify({ permission: "read-only" }),
+      });
+    },
+    [sessionAt, key],
+  );
+  await expect(note("From here on: access Read only.")).toBeVisible();
+  await expect(access).toHaveAccessibleName("Access: Read only");
+  expect(patches).toEqual([{ permission: "read-only" }]);
+  page.off("request", listen);
+}
 test.beforeEach(async ({ context }) => {
   // As the setting keeps it: only the old look is stored.
   if (LOOK === "old")
@@ -254,7 +436,7 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
   // No promise that Codex would ask: it never does at this level.
   await ways.start(page, "Change the greeting to goodbye", {
     agent: "codex",
-    access: "read-only",
+    access: "Read only",
     says: "never asks",
   });
   await expect(page.getByRole("button", { name: "Allow edit" })).toBeVisible();
@@ -285,11 +467,18 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
   await expect(
     page.getByText("The file now prints", { exact: false }),
   ).toHaveCount(1);
-  await page.getByLabel("Model", { exact: true }).fill("fixture-large");
-  await page
-    .getByRole("textbox", { name: "Message" })
-    .fill("Another test on the selected model");
-  await page.getByRole("button", { name: "Send message" }).click();
+  // In the old look another model starts a new session, in the new one only another agent.
+  if (LOOK === "old") {
+    await ways.model(page, "Model", "fixture-large");
+    await page
+      .getByRole("textbox", { name: "Message" })
+      .fill("Another test on the selected model");
+    await page.getByRole("button", { name: "Send message" }).click();
+  } else
+    await ways.start(page, "Another test on the selected model", {
+      agent: "codex",
+      model: "fixture-large",
+    });
   await expect(page.getByRole("button", { name: "Allow edit" })).toBeVisible();
   await page.getByRole("button", { name: "Deny", exact: true }).click();
   await expect(
@@ -525,8 +714,8 @@ test("runs: a race keeps one entry, a relay finishes after an approving review",
   // Race: two agents edit the same file in their own copies; keep the second.
   await ways.run(page, "Race");
   await page.getByLabel("Run task").fill("Change the greeting");
-  await page.getByLabel("Entrant 1 agent").selectOption("antigravity");
-  await page.getByLabel("Entrant 2 agent").selectOption("antigravity");
+  await ways.pick(page, "Entrant 1 agent", "Antigravity");
+  await ways.pick(page, "Entrant 2 agent", "Antigravity");
   await page.getByRole("button", { name: "Start race" }).click();
   const run = openRun(page);
   await expect(runState(page, "Finished")).toBeVisible();
@@ -545,8 +734,8 @@ test("runs: a race keeps one entry, a relay finishes after an approving review",
   // Relay: the implementer edits, the reviewer approves in round 1.
   await ways.run(page, "Relay");
   await page.getByLabel("Run task").fill("Tidy the greeting");
-  await page.getByLabel("Implementer agent").selectOption("antigravity");
-  await page.getByLabel("Reviewer agent").selectOption("claude");
+  await ways.pick(page, "Implementer agent", "Antigravity");
+  await ways.pick(page, "Reviewer agent", "Claude Code");
   await page.getByRole("button", { name: "Start relay" }).click();
   await expect(runState(page, "Finished")).toBeVisible();
   await expect(run.getByText("Round 1: approved")).toBeVisible();
@@ -604,7 +793,7 @@ test("session search, slash commands and desktop notification setting", async ({
   });
   await ways.start(page, "Queue test one", {
     agent: "codex",
-    access: "read-only",
+    access: "Read only",
     enter: true,
   });
   await expect(allow).toBeVisible();
@@ -659,20 +848,53 @@ test("session search, slash commands and desktop notification setting", async ({
   await expect(box).toHaveValue("");
 
   // The model list belongs to the chosen agent and works with the keyboard.
-  const model = page.getByLabel("Model", { exact: true });
-  await page.getByLabel("Agent", { exact: true }).selectOption("openrouter");
-  const models = page.getByRole("listbox", { name: "Models" });
-  await model.fill("large");
-  await expect(models.getByRole("option")).toHaveCount(1);
-  await page.screenshot({ path: "test-results/models.png" });
-  await model.press("ArrowDown");
-  await model.press("Enter");
-  await expect(model).toHaveValue("fixture-large");
-  await expect(models.getByRole("option")).toHaveCount(0);
-  await page.getByLabel("Agent", { exact: true }).selectOption("codex");
-  await model.click();
-  await expect(page.getByText("Large offline model")).toHaveCount(0);
-  await model.press("Escape");
+  if (LOOK === "new") {
+    const choice = page.getByRole("button", { name: /^Model: / });
+    await ways.pick(page, "Agent", "OpenRouter");
+    await expect(choice).toHaveAccessibleName("Model: Choose a model");
+    // The field has the focus as soon as the menu is asked for, not a moment later: on a busy
+    // computer the first letters were lost.
+    const focused = await choice.evaluate((button: HTMLButtonElement) => {
+      button.click();
+      return document.activeElement?.getAttribute("aria-label");
+    });
+    expect(focused).toBe("Find or name a model");
+    await page.keyboard.press("Escape");
+    await expect(choice).toBeFocused();
+    await page.keyboard.press("Enter");
+    // What is typed at once goes into the menu.
+    await page.keyboard.type("large");
+    await expect(
+      page.getByRole("menuitemradio", { name: /offline model/ }),
+    ).toHaveCount(1);
+    await page.screenshot({ path: "test-results/models.png" });
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(choice).toHaveAccessibleName("Model: Large offline model");
+    await expect(choice).toBeFocused();
+    // Escape closes the menu and nothing else.
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menu", { name: "Model" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(choice).toBeFocused();
+    await ways.pick(page, "Agent", "Codex");
+  } else {
+    const model = page.getByLabel("Model", { exact: true });
+    await ways.pick(page, "Agent", "OpenRouter");
+    const models = page.getByRole("listbox", { name: "Models" });
+    await model.fill("large");
+    await expect(models.getByRole("option")).toHaveCount(1);
+    await page.screenshot({ path: "test-results/models.png" });
+    await model.press("ArrowDown");
+    await model.press("Enter");
+    await expect(model).toHaveValue("fixture-large");
+    await expect(models.getByRole("option")).toHaveCount(0);
+    await ways.pick(page, "Agent", "Codex");
+    await model.click();
+    await expect(page.getByText("Large offline model")).toHaveCount(0);
+    await model.press("Escape");
+  }
 
   // Slash commands act on the workspace and never reach the agent.
   await box.fill("/help");
@@ -680,9 +902,11 @@ test("session search, slash commands and desktop notification setting", async ({
   await expect(page.getByText(/\/verify: Run the project/)).toBeVisible();
   await box.fill("/model fixture-large");
   await box.press("Enter");
-  await expect(page.getByLabel("Model", { exact: true })).toHaveValue(
-    "fixture-large",
-  );
+  if (LOOK === "old")
+    await expect(page.getByLabel("Model", { exact: true })).toHaveValue(
+      "fixture-large",
+    );
+  else await changeDuringAConversation(page);
   await box.fill("/deploy");
   await box.press("Enter");
   await expect(page.getByText("Unknown command /deploy")).toBeVisible();
@@ -981,7 +1205,7 @@ test("session search, slash commands and desktop notification setting", async ({
     await page.keyboard.press("Enter");
     await expect(finds).toHaveCount(0);
     await expect(box).toBeFocused();
-    await expect(page.locator(".message.user")).toHaveCount(3);
+    await expect(page.locator(".message.user")).toHaveCount(6); // three are from the changes
     await older.click();
   } else {
     await finds.getByRole("button", { name: /Sample project/ }).click();

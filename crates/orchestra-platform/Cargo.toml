@@ -15,7 +15,8 @@ workspace = true
 # (PR 1D); the Win32_System_Console feature on 2026-12-08, for Ctrl+C (PR 2F). Only the
 # features that are used are turned on. Win32_Networking_WinSock on 2026-12-09, for the
 # app listener's SO_EXCLUSIVEADDRUSE (PR 3A). rustix's `termios` on 2026-12-24, to hide the
-# key typed at `openrouter-key`; it adds no crate.
+# key typed at `openrouter-key`; it adds no crate. Win32_System_Com and Win32_UI_Shell on
+# 2026-12-28, for the folder window.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.101.0", features = [
     "Win32_Foundation",
@@ -23,11 +24,13 @@ windows-sys = { version = "=0.101.0", features = [
     "Win32_Security",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
+    "Win32_System_Com",
     "Win32_System_Console",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_UI_Shell",
 ] }
 
 [target.'cfg(unix)'.dependencies]

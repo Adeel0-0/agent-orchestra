@@ -1,10 +1,10 @@
 import { useEffect, type FormEvent, type RefObject } from "react";
 import { X } from "lucide-react";
-import { ACCESS_LEVELS, accessName } from "./access";
 import { FixCommand } from "./AgentTable";
-import { AGENTS, notReady } from "./agents";
+import { notReady } from "./agents";
+import type { Api } from "./api";
 import { ErrorLine } from "./ErrorLine";
-import { ModelPicker } from "./ModelPicker";
+import { Menu, MenuChoice, MenuList } from "./Menu";
 import {
   cast,
   MAX_ENTRANTS,
@@ -18,7 +18,8 @@ import {
   type Task,
 } from "./newTask";
 import { PendingImages, takesImages } from "./PendingImages";
-import type { Health, Model, Project, Run, Session } from "./types";
+import { AccessMenu, AgentMenu, ModelMenu } from "./Pickers";
+import type { Health, Project, Run, Session } from "./types";
 
 const KINDS: [kind: Kind, name: string, about: string][] = [
   ["one", "One agent", "One conversation. You follow it and answer."],
@@ -35,6 +36,16 @@ const START: Record<Kind, string> = {
   race: "Start race",
   relay: "Start relay",
 };
+
+/** Where one agent can work. */
+const PLACES = [
+  [false, "Project folder", "It changes your files directly."],
+  [
+    true,
+    "Separate copy",
+    "It works in another folder on a new Git branch. You decide what to merge.",
+  ],
+] as const;
 
 /** In the header: where the new session will be. */
 export function NewSessionTitle({
@@ -86,42 +97,10 @@ const Choice = ({
   </div>
 );
 
-function Pick({
-  label,
-  value,
-  strong,
-  options,
-  onChange,
-  box,
-}: {
-  label: string;
-  value: string;
-  strong?: boolean;
-  options: readonly (readonly [value: string, name: string])[];
-  onChange: (value: string) => void;
-  box?: RefObject<HTMLSelectElement | null>;
-}) {
-  return (
-    <span className={strong ? "chip strong" : "chip"}>
-      <select
-        aria-label={label}
-        ref={box}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {options.map(([id, name]) => (
-          <option key={id} value={id}>
-            {name}
-          </option>
-        ))}
-      </select>
-    </span>
-  );
-}
-
 /** The page of a new session. The task is the page; who does it stands beside it, and what
  * Start will do below it. */
 export function NewSession({
+  api,
   task,
   change,
   project,
@@ -139,6 +118,7 @@ export function NewSession({
   removeImage,
   start,
 }: {
+  api: Api;
   task: Task;
   change: (part: Partial<Task>) => void;
   project: Project;
@@ -153,7 +133,7 @@ export function NewSession({
   dismiss: () => void;
   starting: boolean;
   box: RefObject<HTMLTextAreaElement | null>;
-  agentBox: RefObject<HTMLSelectElement | null>;
+  agentBox: RefObject<HTMLElement | null>;
   addImages: (files: File[]) => void;
   removeImage: (index: number) => void;
   start: () => void;
@@ -165,30 +145,18 @@ export function NewSession({
     field?.setSelectionRange(field.value.length, field.value.length);
   }, [box]);
 
-  // The list says who can't start. For the chosen one that is said below, with what helps.
-  const agents = (chosen: string) =>
-    AGENTS.map(({ id, name }) => {
-      const missing = id === chosen ? null : notReady(health, id);
-      return [
-        id,
-        missing ? `${name}, ${missing.word.toLowerCase()}` : name,
-      ] as const;
-    });
-  const modelsOf = (id: string): readonly Model[] =>
-    health.find((item) => item.id === id)?.models ?? [];
   const agent = (
     label: string,
     value: Slot,
     onChange: (next: Slot) => void,
     first?: boolean,
   ) => (
-    <Pick
+    <AgentMenu
       label={`${label} agent`}
-      strong
       value={value.player}
-      options={agents(value.player)}
-      onChange={(player) => onChange(slot(player))}
-      box={first ? agentBox : undefined}
+      health={health}
+      button={first ? agentBox : undefined}
+      change={(player) => onChange(slot(player))}
     />
   );
   const model = (
@@ -196,15 +164,12 @@ export function NewSession({
     value: Slot,
     onChange: (next: Slot) => void,
   ) => (
-    <ModelPicker
+    <ModelMenu
+      api={api}
       label={`${label} model`}
-      placeholder={
-        value.player === "openrouter" ? "Choose a model" : "Agent default"
-      }
-      value={value.model}
-      models={modelsOf(value.player)}
-      disabled={false}
-      onChange={(next) => onChange({ ...value, model: next })}
+      player={value.player}
+      value={value}
+      change={(choice) => onChange({ ...value, ...choice })}
     />
   );
   const setEntrant = (index: number) => (next: Slot) =>
@@ -215,8 +180,13 @@ export function NewSession({
   const missing = [...new Set(cast(task).map(({ player }) => player))]
     .map((id) => notReady(health, id))
     .filter((row) => row !== null);
-  const one = { player: task.agent, model: task.model },
-    setOne = (next: Slot) => change({ agent: next.player, model: next.model });
+  const one = {
+      player: task.agent,
+      model: task.model,
+      effort: task.effort,
+    },
+    setOne = ({ player, ...choice }: Slot) =>
+      change({ agent: player, ...choice });
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     if (!starting && task.text.trim()) start();
@@ -289,25 +259,35 @@ export function NewSession({
                 </Choice>
                 <Choice name="Model">{model("Session", one, setOne)}</Choice>
                 <Choice name="Access">
-                  <Pick
-                    label="Access: Session permissions"
+                  <AccessMenu
+                    label="Session permissions"
+                    player={task.agent}
                     value={task.access}
-                    options={ACCESS_LEVELS.map((id) => [id, accessName(id)])}
-                    onChange={(access) => change({ access })}
+                    change={(access) => change({ access })}
                   />
                 </Choice>
                 <Choice name="Works in">
-                  <Pick
+                  <Menu
                     label="Works in"
-                    value={task.separate ? "separate" : "folder"}
-                    options={[
-                      ["folder", "Project folder"],
-                      ["separate", "Separate copy"],
-                    ]}
-                    onChange={(place) =>
-                      change({ separate: place === "separate" })
-                    }
-                  />
+                    text={task.separate ? "Separate copy" : "Project folder"}
+                  >
+                    {(close) => (
+                      <MenuList label="Works in">
+                        {PLACES.map(([separate, name, about]) => (
+                          <MenuChoice
+                            key={name}
+                            name={name}
+                            about={about}
+                            chosen={task.separate === separate}
+                            choose={() => {
+                              close();
+                              change({ separate });
+                            }}
+                          />
+                        ))}
+                      </MenuList>
+                    )}
+                  </Menu>
                 </Choice>
               </>
             )}
@@ -377,12 +357,23 @@ export function NewSession({
                   )}
                 </Choice>
                 <Choice name="Rounds">
-                  <Pick
-                    label="Review rounds"
-                    value={String(task.rounds)}
-                    options={ROUNDS.map((n) => [String(n), `Up to ${n}`])}
-                    onChange={(rounds) => change({ rounds: Number(rounds) })}
-                  />
+                  <Menu label="Review rounds" text={`Up to ${task.rounds}`}>
+                    {(close) => (
+                      <MenuList label="Review rounds">
+                        {ROUNDS.map((rounds) => (
+                          <MenuChoice
+                            key={rounds}
+                            name={`Up to ${rounds}`}
+                            chosen={task.rounds === rounds}
+                            choose={() => {
+                              close();
+                              change({ rounds });
+                            }}
+                          />
+                        ))}
+                      </MenuList>
+                    )}
+                  </Menu>
                 </Choice>
               </>
             )}

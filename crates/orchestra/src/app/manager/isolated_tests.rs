@@ -126,6 +126,7 @@ impl Review {
         let new = NewSession {
             player: &player,
             model: &Value::Null,
+            effort: &Value::Null,
             permission: &mode,
             title: &Value::Null,
         };
@@ -166,6 +167,7 @@ impl Review {
         let new = NewSession {
             player,
             model: &Value::Null,
+            effort: &Value::Null,
             permission: &mode,
             title: &Value::Null,
         };
@@ -296,6 +298,7 @@ fn isolated_sessions_run_turns_in_parallel_without_touching_each_other() {
         let new = NewSession {
             player: &player,
             model: &Value::Null,
+            effort: &Value::Null,
             permission: &mode,
             title: &Value::Null,
         };

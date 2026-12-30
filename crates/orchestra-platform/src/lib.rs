@@ -5,6 +5,7 @@
 //! (owner, 2026-12-03), and only in the Windows modules that call the system directly.
 //! Every `unsafe` block there says why it is sound.
 
+pub mod dialog;
 pub mod find;
 pub mod gopath;
 #[cfg(windows)]

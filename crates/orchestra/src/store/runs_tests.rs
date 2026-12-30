@@ -63,6 +63,7 @@ fn full_state() -> RunState {
                 slot: 0,
                 player: "codex".to_owned(),
                 model: None,
+                effort: Some("max".to_owned()),
                 worktree: "D:\\w".to_owned(),
                 active: true,
             },
@@ -72,6 +73,7 @@ fn full_state() -> RunState {
                 slot: 2,
                 player: "claude".to_owned(),
                 model: Some("m<1>".to_owned()),
+                effort: None,
                 worktree: "D:\\w".to_owned(),
                 active: false,
             },
@@ -125,8 +127,8 @@ fn the_state_is_stored_as_go_writes_it() {
         f.stored(&run.id),
         concat!(
             r#"{"prompt":"Fix \u003ca\u003e \u0026 \"b\"\u2028","max_rounds":3,"#,
-            r#""members":[{"session_id":"s1","role":"implementer","slot":0,"player":"codex","model":null,"worktree":"D:\\w","active":true},"#,
-            r#"{"session_id":"s2","role":"reviewer","slot":2,"player":"claude","model":"m\u003c1\u003e","worktree":"D:\\w","active":false}],"#,
+            r#""members":[{"session_id":"s1","role":"implementer","slot":0,"player":"codex","model":null,"effort":"max","worktree":"D:\\w","active":true},"#,
+            r#"{"session_id":"s2","role":"reviewer","slot":2,"player":"claude","model":"m\u003c1\u003e","effort":null,"worktree":"D:\\w","active":false}],"#,
             r#""rounds":[{"round":1,"implementer":"s1","reviewer":"s2","verdict":"approve","review":"ok"}],"#,
             r#""verify":{"s1":{"ok":true,"message":"yes"},"s2":{"ok":false,"message":"no"}},"#,
             r#""winner":"s1","error":"bad","notes":["n"]}"#
@@ -304,4 +306,14 @@ fn saved_states_are_read_as_go_reads_them() {
         );
         assert!(f.store.runs(&f.pid).is_err());
     }
+}
+
+/// A run saved by 0.1.0 has no effort for its agents.
+#[test]
+fn a_run_of_version_0_1_0_reads_without_an_effort() {
+    let state = RunState::decode(
+        r#"{"prompt":"x","members":[{"session_id":"s1","role":"entrant","slot":1,"player":"codex","model":null,"worktree":"w","active":true}],"rounds":[],"verify":{},"notes":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(state.members[0].effort, None);
 }

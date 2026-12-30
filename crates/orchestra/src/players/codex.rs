@@ -372,6 +372,10 @@ impl CliBackend for CodexBackend {
         if !opts.model.is_empty() {
             common.extend(["-m".to_owned(), opts.model.clone()]);
         }
+        if !opts.effort.is_empty() {
+            let effort = format!("model_reasoning_effort={}", opts.effort);
+            common.extend(["-c".to_owned(), effort]);
+        }
         let mut argv: Vec<String> = vec!["codex".to_owned(), "exec".to_owned()];
         if opts.session_id.is_empty() {
             argv.extend(common);
