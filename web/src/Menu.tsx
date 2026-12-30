@@ -7,6 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import { Check } from "lucide-react";
 
 const ITEMS =
@@ -46,6 +47,13 @@ function next(items: HTMLElement[], from: number, key: string) {
   return items[step > 0 ? 0 : items.length - 1];
 }
 
+/** Where the keyboard goes in a menu that opens: its field, else what is chosen. */
+const firstOf = (menu: HTMLElement) =>
+  menu.querySelector<HTMLElement>("input") ??
+  menu.querySelector<HTMLElement>('[aria-checked="true"]') ??
+  menu.querySelector<HTMLElement>(ITEMS) ??
+  menu;
+
 /** A button that says the choice, and a menu with what else there is. */
 export function Menu({
   label,
@@ -71,29 +79,38 @@ export function Menu({
   const own = useRef<HTMLButtonElement>(null),
     menu = useRef<HTMLDivElement>(null),
     id = useId();
-  const [open, setOpen] = useState(false);
+  // The menu has its content (`open`) before the browser shows it (`shown`).
+  const [open, setOpen] = useState(false),
+    [shown, setShown] = useState(false);
   const close = () => {
     menu.current?.hidePopover();
     own.current?.focus({ preventScroll: true });
   };
-  // At once, so that what is typed right after the click goes into the menu.
+  /** The browser says that it has shown a menu a moment later, and what was typed until then
+   * would be lost. So the content is there before, and the browser itself puts the focus on
+   * what has `autofocus` while it shows the menu. */
+  function prepare(box: HTMLElement) {
+    opened?.();
+    flushSync(() => setOpen(true));
+    firstOf(box).setAttribute("autofocus", "");
+  }
   useLayoutEffect(() => {
     const box = menu.current,
       at = own.current;
-    if (!open || !box || !at) return;
+    if (!shown || !box || !at) return;
     place(box, at);
-    const first =
-      box.querySelector<HTMLElement>("input") ??
-      box.querySelector<HTMLElement>('[aria-checked="true"]') ??
-      box.querySelector<HTMLElement>(ITEMS) ??
-      box;
-    first.focus({ preventScroll: true });
-    first.scrollIntoView({ block: "nearest" });
+    for (const part of [box, ...box.querySelectorAll("[autofocus]")])
+      part.removeAttribute("autofocus");
+    const inside = box.contains(document.activeElement)
+      ? (document.activeElement as HTMLElement)
+      : firstOf(box);
+    inside.focus({ preventScroll: true });
+    inside.scrollIntoView({ block: "nearest" });
     // The list may grow when the agent has answered.
     const watch = new ResizeObserver(() => place(box, at));
     for (const part of box.children) watch.observe(part);
     return () => watch.disconnect();
-  }, [open]);
+  }, [shown]);
   function keys(event: KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
@@ -155,9 +172,13 @@ export function Menu({
         popover="auto"
         tabIndex={-1}
         onBeforeToggle={(event) => {
-          if (event.newState === "open") opened?.();
+          if (event.newState === "open") prepare(event.currentTarget);
         }}
-        onToggle={(event) => setOpen(event.newState === "open")}
+        onToggle={(event) => {
+          const now = event.newState === "open";
+          setOpen(now);
+          setShown(now);
+        }}
         onKeyDown={keys}
         onBlur={(event) => {
           // A key such as F8 went elsewhere. The button closes the menu by itself.

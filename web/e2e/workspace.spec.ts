@@ -852,7 +852,15 @@ test("session search, slash commands and desktop notification setting", async ({
     const choice = page.getByRole("button", { name: /^Model: / });
     await ways.pick(page, "Agent", "OpenRouter");
     await expect(choice).toHaveAccessibleName("Model: Choose a model");
-    await choice.focus();
+    // The field has the focus as soon as the menu is asked for, not a moment later: on a busy
+    // computer the first letters were lost.
+    const focused = await choice.evaluate((button: HTMLButtonElement) => {
+      button.click();
+      return document.activeElement?.getAttribute("aria-label");
+    });
+    expect(focused).toBe("Find or name a model");
+    await page.keyboard.press("Escape");
+    await expect(choice).toBeFocused();
     await page.keyboard.press("Enter");
     // What is typed at once goes into the menu.
     await page.keyboard.type("large");
