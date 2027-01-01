@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { MAX_WAIT, QUIET, refresher } from "./settled";
+import { isFreshEvent, MAX_WAIT, QUIET, refresher } from "./settled";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -97,4 +97,29 @@ test("after it is stopped nothing is asked", async () => {
   await end();
   await vi.advanceTimersByTimeAsync(MAX_WAIT * 5);
   expect(run).toHaveBeenCalledTimes(1);
+});
+
+test("a change that just happened is asked about at once", async () => {
+  const { run, end } = slow();
+  const refresh = refresher(run);
+  refresh.seen(true, true);
+  expect(run).toHaveBeenCalledTimes(1);
+  // While that one runs, more of them wait together, and go as soon as it is done.
+  refresh.seen(true, true);
+  refresh.seen(true, true);
+  expect(run).toHaveBeenCalledTimes(1);
+  await end();
+  expect(run).toHaveBeenCalledTimes(2);
+  await end();
+  await vi.advanceTimersByTimeAsync(MAX_WAIT * 5);
+  expect(run).toHaveBeenCalledTimes(2);
+});
+
+test("an event is fresh by its own time", () => {
+  const now = 1_000_000;
+  expect(isFreshEvent({ timestamp: 1000 }, now)).toBe(true);
+  expect(isFreshEvent({ timestamp: 999 }, now)).toBe(true);
+  expect(isFreshEvent({ timestamp: 900 }, now)).toBe(false);
+  expect(isFreshEvent({ timestamp: 1100 }, now)).toBe(false); // another clock
+  expect(isFreshEvent({}, now)).toBe(false);
 });

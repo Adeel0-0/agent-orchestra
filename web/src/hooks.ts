@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Api } from "./api";
 import { keep, kept } from "./kept";
 import type { StreamEvent, Theme } from "./types";
-import { refresher } from "./settled";
+import { isFreshEvent, refresher } from "./settled";
 import { changesSession, mergeEvents } from "./timeline";
 
 const NO_EVENTS: StreamEvent[] = [];
@@ -64,7 +64,10 @@ export function useSessionEvents(
           const event = JSON.parse(message.data) as StreamEvent;
           if (Number.isInteger(event.seq) && typeof event.type === "string") {
             pending.push(event);
-            refresh.seen(changesSession(event.type));
+            refresh.seen(
+              changesSession(event.type),
+              isFreshEvent(event, Date.now()),
+            );
           }
         } catch {
           /* malformed data never becomes HTML */
