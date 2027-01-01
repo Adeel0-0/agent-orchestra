@@ -35,13 +35,14 @@ const ROOT: &str = "ORCHESTRA_E2E_ROOT";
 /// How long the one-use addresses last.
 const LINK_TTL: Duration = Duration::from_secs(120);
 /// The addresses in the ready line, one per browser test.
-const LINKS: [&str; 6] = [
+const LINKS: [&str; 7] = [
     "url",
     "review_url",
     "run_url",
     "ui_url",
     "image_url",
     "pr_url",
+    "replay_url",
 ];
 
 fn main() -> ExitCode {

@@ -21,6 +21,7 @@ let child: ChildProcessWithoutNullStreams,
   uiUrl: string,
   imageUrl: string,
   prUrl: string,
+  replayUrl: string,
   project: string;
 const fixtureErrors: string[] = [];
 // All tests run in the look that ORCHESTRA_E2E_LOOK names: "new" (when it isn't set) or "old".
@@ -302,6 +303,7 @@ type Ready = {
   ui_url: string;
   image_url: string;
   pr_url: string;
+  replay_url: string;
   project: string;
 };
 /** Starts a server of its own, on a port of its own as every start of Orchestra. */
@@ -367,6 +369,7 @@ test.beforeAll(async () => {
     ui_url: uiUrl,
     image_url: imageUrl,
     pr_url: prUrl,
+    replay_url: replayUrl,
     project,
   } = ready);
 });
@@ -1217,9 +1220,11 @@ test("session search, slash commands and desktop notification setting", async ({
     name: "Changes",
     exact: true,
   });
-  await page.route("**/api/sessions/*/diff", (route) =>
-    route.fulfill({ status: 500, json: { error: "Git took too long" } }),
-  );
+  let refused = 0;
+  await page.route("**/api/sessions/*/diff", (route) => {
+    refused++;
+    return route.fulfill({ status: 500, json: { error: "Git took too long" } });
+  });
   await page.route("**/api/sessions/*/review", (route) =>
     route.fulfill({
       json: {
@@ -1246,6 +1251,9 @@ test("session search, slash commands and desktop notification setting", async ({
   await expect(changes.getByRole("button", { name: "Merge" })).toHaveCount(0);
   await expect(changes.getByRole("button", { name: "Discard" })).toBeVisible();
   await page.screenshot({ path: "test-results/changes-failed.png" });
+  // The page asks when the session opens and once more after its old events. Only then is
+  // nothing but the button left to ask again.
+  await expect.poll(() => refused).toBe(2);
   await page.unroute("**/api/sessions/*/diff");
   await changes.getByRole("button", { name: "Try again" }).click();
   await expect(changes).not.toContainText("Couldn’t read the changes");
@@ -1821,4 +1829,118 @@ test("pull request: an address changed by an agent has to be confirmed", async (
   await page.close();
   git("-C", project, "remote", "remove", "origin");
   rmSync(folder, { recursive: true, force: true });
+});
+
+test("opening a long session asks for its state a few times, not once per old turn", async ({
+  page,
+}) => {
+  const browserErrors: string[] = [];
+  page.on("pageerror", (error) => browserErrors.push(error.message));
+  await page.route("**/api/projects", (route) =>
+    route.fulfill({
+      json: [
+        { id: "far", path: "/far", name: "api-server" },
+        { id: "next", path: "/next", name: "web-shop" },
+      ],
+    }),
+  );
+  const session = {
+    id: "long-session",
+    project_id: "far",
+    player: "codex",
+    model: null,
+    permission: "edit",
+    title: "Long work",
+    status: "idle",
+    backend_session_id: null,
+    worktree: null,
+    created: 1,
+    updated: 2,
+  };
+  const asked = { sessions: 0, diff: 0, review: 0 };
+  await page.route("**/api/projects/far/sessions", (route) => {
+    asked.sessions++;
+    return route.fulfill({ json: [session] });
+  });
+  await page.route("**/api/projects/next/sessions", (route) =>
+    route.fulfill({
+      json: [
+        { ...session, id: "next-session", project_id: "next", title: "Cart" },
+      ],
+    }),
+  );
+  await page.route("**/api/sessions/next-session/*", (route) =>
+    route.fulfill({ status: 404, json: { error: "none" } }),
+  );
+  await page.routeWebSocket(/next-session\/events/, (ws) =>
+    ws.send(
+      JSON.stringify({ seq: 1, type: "message.user", text: "Fix the cart" }),
+    ),
+  );
+  await page.route("**/api/projects/*/runs", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.route("**/api/sessions/long-session/diff", (route) => {
+    asked.diff++;
+    return route.fulfill({
+      json: { available: true, diff: "", untracked: [], truncated: false },
+    });
+  });
+  await page.route("**/api/sessions/long-session/review", (route) => {
+    asked.review++;
+    return route.fulfill({ status: 404, json: { error: "none" } });
+  });
+  const turns = 200;
+  const old: string[] = [];
+  const event = (type: string, more: object = {}) =>
+    old.push(
+      JSON.stringify({ seq: old.length + 1, timestamp: 1, type, ...more }),
+    );
+  for (let i = 1; i <= turns; i++) {
+    event("message.user", { text: `Question ${i}` });
+    event("file.changed", { path: `file${i}.ts`, kind: "update" });
+    event("text.delta", { text: `Answer ${i}` });
+    event("turn.completed", { stop_reason: "end_turn" });
+  }
+  const sockets: WebSocketRoute[] = [];
+  const addresses: string[] = [];
+  await page.routeWebSocket(/long-session\/events/, (ws) => {
+    sockets.push(ws);
+    addresses.push(ws.url());
+    const after = Number(new URL(ws.url()).searchParams.get("after"));
+    for (const line of old.slice(after)) ws.send(line);
+  });
+  await page.goto(replayUrl);
+  await page.getByRole("button", { name: "Long work" }).first().click();
+  await expect(page.getByText(`Answer ${turns}`)).toBeVisible();
+  await page.waitForTimeout(1500); // longer than a change may wait
+  for (const [what, times] of Object.entries(asked))
+    expect(times, `${what}: ${JSON.stringify(asked)}`).toBeLessThanOrEqual(6);
+
+  // A turn that ends now still asks, also after the connection was lost.
+  const before = { ...asked };
+  event("turn.completed", { stop_reason: "end_turn" });
+  sockets.at(-1)!.send(old.at(-1)!);
+  await expect.poll(() => asked.diff).toBe(before.diff + 1);
+  await expect.poll(() => asked.review).toBe(before.review + 1);
+  event("turn.completed", { stop_reason: "end_turn" });
+  await sockets.at(-1)!.close();
+  await expect.poll(() => asked.diff).toBe(before.diff + 2);
+  expect(addresses.at(-1)).toContain(`after=${old.length - 1}`);
+
+  // A turn ends just before the user opens another project, and the page is due to ask in the
+  // middle of the change. The other project's session opens all the same.
+  event("turn.completed", { stop_reason: "end_turn" });
+  sockets.at(-1)!.send(old.at(-1)!);
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "web-shop", exact: true })
+    .evaluate((button: HTMLElement) => {
+      button.click();
+      const until = performance.now() + 300;
+      while (performance.now() < until);
+    });
+  await expect(page.getByText("Fix the cart")).toBeVisible();
+  expect(browserErrors).toEqual([]);
+  await page.close();
 });

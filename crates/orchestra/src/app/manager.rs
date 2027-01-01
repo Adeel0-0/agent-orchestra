@@ -654,18 +654,24 @@ impl Manager {
             }
             return self.confirm_stopped(sid);
         };
-        {
-            let ended = lock(&turn.ended);
-            if !*ended {
-                with_store(&self.store, |store| {
-                    store.update_session_status(sid, "cancelling")
-                })?;
-                // Cancelling the context stops the player and kills its process tree.
-                turn.ctx.cancel();
-            }
-        }
+        self.signal(sid, &turn)?;
         turn.done.wait();
         Ok(())
+    }
+
+    /// Tells a turn to stop, without waiting for its end.
+    fn signal(&self, sid: &str, turn: &Turn) -> Result<(), ApiError> {
+        let ended = lock(&turn.ended);
+        if *ended {
+            return Ok(());
+        }
+        let saved = with_store(&self.store, |store| {
+            store.update_session_status(sid, "cancelling")
+        });
+        // Cancelling the context stops the player and kills its process tree, also when the
+        // status could not be saved: the agent must not go on then.
+        turn.ctx.cancel();
+        saved
     }
 
     /// Go's `confirmStopped`: unblocks the session, checking everything again under
@@ -805,11 +811,11 @@ impl Manager {
         !requests.is_empty()
     }
 
-    /// Go's `Close`: refuses new turns and runs, then cancels running ones and waits for
-    /// the turns' cleanup; run coordinators end as background jobs. The app drops
-    /// subscribers itself. It blocks.
+    /// Refuses new turns and runs, tells all running ones to stop, then waits for the turns'
+    /// cleanup (Go's `Close` stopped and waited for one turn after the other). Run
+    /// coordinators end as background jobs. The app drops subscribers itself. It blocks.
     pub(crate) fn close(&self) {
-        let running: Vec<String> = {
+        let running: Vec<(String, Arc<Turn>)> = {
             let _start = lock(&self.start_mu);
             let mut state = self.state();
             state.closed = true;
@@ -821,15 +827,18 @@ impl Manager {
                 .turns
                 .iter()
                 .filter(|(_, t)| t.running())
-                .map(|(sid, _)| sid.clone())
+                .map(|(sid, turn)| (sid.clone(), Arc::clone(turn)))
                 .collect()
         };
-        for sid in running {
-            if let Err(err) = self.cancel(&sid, false) {
+        for (sid, turn) in &running {
+            if let Err(err) = self.signal(sid, turn) {
                 self.log(&format!(
                     "orchestra app: cancelling session {sid} at shutdown: {err}"
                 ));
             }
+        }
+        for (_, turn) in &running {
+            turn.done.wait();
         }
     }
 

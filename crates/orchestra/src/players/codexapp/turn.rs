@@ -14,8 +14,8 @@ pub(super) struct Turn<'a> {
     /// The thread and turn ids, read by the cancel thread.
     pub(super) ids: Arc<Mutex<(String, String)>>,
     pub(super) thread_id: String,
-    /// `fileChange` item id to paths.
-    pub(super) files: HashMap<String, Vec<String>>,
+    /// Thread and `fileChange` item id to paths.
+    pub(super) files: HashMap<(String, String), Vec<String>>,
     /// Input, output and cached input tokens of this turn.
     pub(super) usage: [i64; 3],
     /// Makes approval ids unique across turns (server ids restart at 0).
@@ -258,7 +258,7 @@ impl Turn<'_> {
             input.insert("network".to_owned(), network.clone());
         }
         if method == "item/fileChange/requestApproval" {
-            let paths = self.files.get(as_str(params.get("itemId")));
+            let paths = self.files.get(&self.item_key(params, "itemId", params));
             tool = "edit_file";
             input = data([(
                 "paths",
@@ -314,7 +314,45 @@ impl Turn<'_> {
         ));
     }
 
+    /// Whether a message comes from a helper agent: Codex runs each in a thread of its own,
+    /// on the same connection. One that names no thread is ours.
+    fn is_helpers(&self, params: &Map) -> bool {
+        let thread = as_str(params.get("threadId"));
+        !thread.is_empty() && !self.thread_id.is_empty() && thread != self.thread_id
+    }
+
+    /// The key in `files` of the item whose id `holder` has under `name`.
+    fn item_key(&self, params: &Map, name: &str, holder: &Map) -> (String, String) {
+        let thread = match as_str(params.get("threadId")) {
+            "" => self.thread_id.as_str(),
+            thread => thread,
+        };
+        (thread.to_owned(), as_str(holder.get(name)).to_owned())
+    }
+
+    /// Whether `turn` is a turn of our thread other than the one we started.
+    fn another_turn(&self, turn: &Map) -> bool {
+        let id = as_str(turn.get("id"));
+        let ours = &self.ids.lock().unwrap_or_else(PoisonError::into_inner).1;
+        !id.is_empty() && !ours.is_empty() && id != ours
+    }
+
     fn notification(&mut self, method: &str, params: &Map) {
+        // A helper agent's words, tokens and end are not our turn's: our agent says what came
+        // of it. What it runs and changes is done to the project, so that is shown as ours.
+        let helper = self.is_helpers(params);
+        if helper
+            && matches!(
+                method,
+                "item/agentMessage/delta"
+                    | "item/reasoning/summaryTextDelta"
+                    | "item/reasoning/textDelta"
+                    | "thread/tokenUsage/updated"
+                    | "turn/completed"
+            )
+        {
+            return;
+        }
         let delta = as_str(params.get("delta")).to_owned();
         match method {
             "item/agentMessage/delta" if !delta.is_empty() => {
@@ -330,7 +368,7 @@ impl Turn<'_> {
                     data([("id", id), ("chunk", text(delta))]),
                 ));
             }
-            "item/started" => self.item_started(map_of(params, "item")),
+            "item/started" => self.item_started(params),
             "item/completed" => self.item_completed(map_of(params, "item")),
             "thread/tokenUsage/updated" => {
                 let last = map_of(map_of(params, "tokenUsage"), "last");
@@ -338,17 +376,33 @@ impl Turn<'_> {
                 self.usage[1] = self.usage[1].wrapping_add(int_of(last.get("outputTokens")));
                 self.usage[2] = self.usage[2].wrapping_add(int_of(last.get("cachedInputTokens")));
             }
-            "error" => {
-                if let Some(e) = as_map(params.get("error")) {
-                    let m = as_str(e.get("message"));
-                    if !m.is_empty() {
-                        self.emit(error_event(m));
-                    }
+            "error" => self.error(params, helper),
+            "turn/completed" => {
+                let turn = map_of(params, "turn");
+                if !self.another_turn(turn) {
+                    self.turn_completed(turn);
                 }
             }
-            "turn/completed" => self.turn_completed(map_of(params, "turn")),
             _ => {}
         }
+    }
+
+    /// An error event marks the whole turn as failed and holds the queue, so an error that
+    /// Codex tries again after, or that only a helper agent had, is a notice.
+    fn error(&mut self, params: &Map, helper: bool) {
+        let message = as_str(map_of(params, "error").get("message"));
+        if message.is_empty() {
+            return;
+        }
+        let notice = if helper {
+            format!("A helper agent of Codex reported an error: {message}")
+        } else if params.get("willRetry") == Some(&Value::Bool(true)) {
+            message.to_owned()
+        } else {
+            self.emit(error_event(message));
+            return;
+        };
+        self.emit(Event::new(NOTICE, data([("message", text(notice))])));
     }
 
     fn turn_completed(&mut self, turn: &Map) {
@@ -375,7 +429,8 @@ impl Turn<'_> {
         self.done = true;
     }
 
-    fn item_started(&mut self, item: &Map) {
+    fn item_started(&mut self, params: &Map) {
+        let item = map_of(params, "item");
         let id = as_str(item.get("id")).to_owned();
         match as_str(item.get("type")) {
             "commandExecution" => {
@@ -391,7 +446,8 @@ impl Turn<'_> {
             }
             "fileChange" => {
                 let paths = self.change_paths(item);
-                self.files.insert(id.clone(), paths.clone());
+                let key = self.item_key(params, "id", item);
+                self.files.insert(key, paths.clone());
                 let paths = Value::Array(paths.into_iter().map(text).collect());
                 self.emit(Event::new(
                     TOOL_STARTED,
