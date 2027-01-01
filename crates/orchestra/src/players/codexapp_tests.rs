@@ -1079,3 +1079,236 @@ fn a_cancel_watcher_that_cannot_start_stops_the_turn() {
         "the player talked to a server it could not watch"
     );
 }
+
+/// Plays one turn whose messages after the handshake come from `script`.
+fn play(script: impl FnOnce(&FakeServer)) -> Recorder {
+    let (dir, server) = (TempDir::new("app"), Arc::new(FakeServer::default()));
+    let p = new_app(Options::default(), &server, &dir);
+    let rec = Recorder::default();
+    let result = std::thread::scope(|s| {
+        let _stop = StopOnFailure(&server);
+        let turn = s.spawn(|| {
+            p.send(&Context::new(), "hi", &mut |e| {
+                if e.kind == PERMISSION_REQUESTED {
+                    assert_eq!(p.answer_permission(e.str("request_id"), true), Ok(()));
+                }
+                rec.push(e);
+            })
+        });
+        server.handshake("thread/start");
+        script(&server);
+        join_within(&server, turn)
+    });
+    assert_eq!(result, Ok(()));
+    rec
+}
+
+/// A notification's params, from `thread`, with `more` beside the ids.
+fn from_thread<const N: usize>(thread: &str, turn: &str, more: [(&str, Value); N]) -> Value {
+    let mut params = data([("threadId", text(thread)), ("turnId", text(turn))]);
+    params.extend(data(more));
+    Value::Object(params)
+}
+
+fn turn_note(server: &FakeServer, method: &str, thread: &str, turn: &str, status: &str) {
+    server.notify(
+        method,
+        obj([
+            ("threadId", text(thread)),
+            ("turn", obj([("id", text(turn)), ("status", text(status))])),
+        ]),
+    );
+}
+
+fn say(server: &FakeServer, thread: &str, turn: &str, words: &str) {
+    for method in ["item/agentMessage/delta", "item/reasoning/textDelta"] {
+        server.notify(
+            method,
+            from_thread(
+                thread,
+                turn,
+                [("itemId", text("m")), ("delta", text(words))],
+            ),
+        );
+    }
+}
+
+fn spend(server: &FakeServer, thread: &str, turn: &str, tokens: f64) {
+    let last = obj([
+        ("inputTokens", Value::Number(tokens)),
+        ("outputTokens", Value::Number(tokens)),
+        ("cachedInputTokens", Value::Number(tokens)),
+    ]);
+    server.notify(
+        "thread/tokenUsage/updated",
+        from_thread(thread, turn, [("tokenUsage", obj([("last", last)]))]),
+    );
+}
+
+/// Codex's helper agents run in threads of their own on the same connection. Their end is
+/// not the end of our turn, and their words and tokens are not our agent's.
+#[test]
+fn a_helper_agent_does_not_end_or_mix_into_the_turn() {
+    let rec = play(|server| {
+        turn_note(server, "turn/started", "thread-1", "turn-1", "inProgress");
+        turn_note(server, "turn/started", "helper", "turn-h", "inProgress");
+        say(server, "helper", "turn-h", "helper words");
+        spend(server, "helper", "turn-h", 1000.0);
+        turn_note(server, "turn/completed", "helper", "turn-h", "failed");
+        say(server, "thread-1", "turn-1", "main words");
+        spend(server, "thread-1", "turn-1", 5.0);
+        turn_note(server, "turn/completed", "thread-1", "turn-1", "completed");
+    });
+    assert_eq!(
+        rec.kinds(),
+        "session.started,text.delta,reasoning.delta,usage,turn.completed"
+    );
+    assert_eq!(rec.find(TEXT_DELTA).unwrap().str("text"), "main words");
+    assert_eq!(rec.find(REASONING_DELTA).unwrap().str("text"), "main words");
+    let usage = rec.find(USAGE).unwrap();
+    for key in ["input_tokens", "output_tokens", "cached_input_tokens"] {
+        assert_eq!(usage.data.get(key), Some(&Value::Number(5.0)), "{key}");
+    }
+    assert_eq!(
+        rec.find(TURN_COMPLETED).unwrap().str("stop_reason"),
+        "end_turn"
+    );
+}
+
+/// The end of another turn in our own thread isn't ours either.
+#[test]
+fn another_turn_of_the_same_thread_does_not_end_ours() {
+    let rec = play(|server| {
+        turn_note(server, "turn/completed", "thread-1", "turn-0", "failed");
+        say(server, "thread-1", "turn-1", "still here");
+        server.complete_turn("completed", "");
+    });
+    assert_eq!(rec.find(TEXT_DELTA).unwrap().str("text"), "still here");
+    assert_eq!(
+        rec.find(TURN_COMPLETED).unwrap().str("stop_reason"),
+        "end_turn"
+    );
+}
+
+/// What a helper agent asks for, runs and changes belongs to the session: the user has to
+/// answer it and see it. Its items may have the same ids as ours.
+#[test]
+fn a_helper_agents_approvals_commands_and_changes_are_kept() {
+    let rec = play(|server| {
+        let change = |path: &str, status: &str| {
+            obj([
+                ("type", text("fileChange")),
+                ("id", text("item-1")),
+                ("status", text(status)),
+                (
+                    "changes",
+                    Value::Array(vec![obj([
+                        ("path", text(path)),
+                        ("kind", obj([("type", text("add"))])),
+                    ])]),
+                ),
+            ])
+        };
+        let note = |method: &str, thread: &str, item: Value| {
+            server.notify(method, from_thread(thread, "t", [("item", item)]));
+        };
+        note("item/started", "helper", change("helper.txt", "inProgress"));
+        note("item/started", "thread-1", change("main.txt", "inProgress"));
+        server.send(&obj([
+            ("jsonrpc", text("2.0")),
+            ("id", Value::Number(0.0)),
+            ("method", text("item/fileChange/requestApproval")),
+            (
+                "params",
+                from_thread("helper", "turn-h", [("itemId", text("item-1"))]),
+            ),
+        ]));
+        let answer = server.next();
+        assert_eq!(as_str(map_of(&answer, "result").get("decision")), "accept");
+        note(
+            "item/completed",
+            "helper",
+            change("helper.txt", "completed"),
+        );
+        server.notify(
+            "item/commandExecution/outputDelta",
+            from_thread(
+                "helper",
+                "turn-h",
+                [("itemId", text("exec-h")), ("delta", text("out"))],
+            ),
+        );
+        turn_note(server, "turn/completed", "helper", "turn-h", "completed");
+        server.complete_turn("completed", "");
+    });
+    assert_eq!(
+        rec.kinds(),
+        "session.started,tool.started,tool.started,permission.requested,file.changed,\
+         tool.finished,tool.output,usage,turn.completed"
+    );
+    let asked = input_of(&rec.find(PERMISSION_REQUESTED).unwrap());
+    assert_eq!(
+        as_slice(asked.get("paths")),
+        [text("helper.txt")],
+        "the approval names the files of another agent's change"
+    );
+    assert_eq!(rec.find(FILE_CHANGED).unwrap().str("path"), "helper.txt");
+}
+
+/// An error that Codex tries again after, and one that only ends a helper agent, are said
+/// but are not errors: an error event marks the whole turn as failed and holds the queue.
+#[test]
+fn errors_that_do_not_end_the_turn_are_notices() {
+    let rec = play(|server| {
+        let error = |message: &str| obj([("message", text(message))]);
+        server.notify(
+            "error",
+            from_thread(
+                "thread-1",
+                "turn-1",
+                [
+                    ("error", error("Reconnecting... 1/5")),
+                    ("willRetry", Value::Bool(true)),
+                ],
+            ),
+        );
+        server.notify(
+            "error",
+            from_thread(
+                "helper",
+                "turn-h",
+                [
+                    ("error", error("no such model")),
+                    ("willRetry", Value::Bool(false)),
+                ],
+            ),
+        );
+        server.complete_turn("completed", "");
+    });
+    assert_eq!(
+        rec.kinds(),
+        "session.started,notice,notice,usage,turn.completed"
+    );
+    let events = rec.events.lock().unwrap();
+    assert_eq!(events[1].str("message"), "Reconnecting... 1/5");
+    assert_eq!(
+        events[2].str("message"),
+        "A helper agent of Codex reported an error: no such model"
+    );
+}
+
+#[test]
+fn an_error_without_another_try_stays_an_error() {
+    for more in [None, Some(false)] {
+        let rec = play(|server| {
+            let mut params = data([("error", obj([("message", text("out of credit"))]))]);
+            if let Some(retry) = more {
+                params.insert("willRetry".into(), Value::Bool(retry));
+            }
+            server.notify("error", Value::Object(params));
+            server.complete_turn("failed", "out of credit");
+        });
+        assert_eq!(rec.find(ERROR).unwrap().str("message"), "out of credit");
+        assert!(rec.find(NOTICE).is_none());
+    }
+}

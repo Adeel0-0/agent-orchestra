@@ -859,6 +859,70 @@ fn session_close_cancels_running_turns_and_refuses_new_ones() {
     assert!(is_conflict(&f.start_err(&f.sid, &s("after close"))));
 }
 
+/// Rust only: closing stops every agent first and then waits for all, so agents that are
+/// slow to stop don't add up.
+#[test]
+fn closing_stops_all_agents_before_it_waits_for_one() {
+    let f = Fixture::new("close-all");
+    let other = f.project.with_file_name("other");
+    fs::create_dir_all(&other).unwrap();
+    let second = f.with_store(|st| {
+        let pid = st.add_project(&s(&other.to_string_lossy()))?.id;
+        Ok(new_session(st, &pid, "codex"))
+    });
+    // Each agent needs the other one to be told to stop before it ends itself.
+    let told = [Arc::new(Gate::default()), Arc::new(Gate::default())];
+    let started = [Arc::new(Gate::default()), Arc::new(Gate::default())];
+    let met = Arc::new(Mutex::new(0));
+    for (i, sid) in [&f.sid, &second].into_iter().enumerate() {
+        let player = ControlledPlayer::new();
+        let (begun, mine, theirs) = (
+            Arc::clone(&started[i]),
+            Arc::clone(&told[i]),
+            Arc::clone(&told[1 - i]),
+        );
+        let met = Arc::clone(&met);
+        player.set_send(Box::new(move |ctx, _, _| {
+            begun.set();
+            ctx.wait();
+            mine.set();
+            let until = Context::new();
+            let limit = until.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(2));
+                limit.cancel();
+            });
+            if theirs.wait_or(&until) {
+                *lock(&met) += 1;
+            }
+            Err(SendError::Cancelled)
+        }));
+        *lock(&f.player) = player;
+        f.manager.start(sid, &s("long"), &[]).unwrap();
+        started[i].wait();
+    }
+    f.manager.close();
+    assert_eq!(
+        *lock(&met),
+        2,
+        "one agent was waited for before the other was stopped"
+    );
+    for sid in [&f.sid, &second] {
+        assert_eq!(f.with_store(|st| st.session(sid)).status, "cancelled");
+    }
+}
+
+/// Rust only: an agent is stopped at shutdown even if that can't be written down.
+#[test]
+fn closing_stops_an_agent_whose_status_cannot_be_saved() {
+    let f = Fixture::new("close-unsaved");
+    f.start("long");
+    f.player().started.wait();
+    drop(lock(&f.store).take());
+    f.manager.close();
+    assert!(f.player().cancelled(), "the agent went on");
+}
+
 /// Rust only: a closed or discarded session takes no more turns (Go's `closedStatus`
 /// check in `StartWithImages`).
 #[test]

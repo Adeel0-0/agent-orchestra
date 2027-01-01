@@ -538,21 +538,13 @@ export function App({ api }: { api: Api }) {
     setReview(null);
     void refreshReview();
   }, [refreshReview]);
-  const settled = () => {
-    void refreshSessions().catch((e) => setError(message(e)));
-    void refreshDiff();
-    void refreshReview();
-  };
+  // Not while another project opens: its first list, which chooses the session, is on its way,
+  // and a newer request for the same list would take its place.
+  const settled = () =>
+    loadedFor === projectId
+      ? Promise.all([refreshSessions(), refreshDiff(), refreshReview()])
+      : undefined;
   const { events, connection } = useSessionEvents(api, sessionId, settled);
-  const lastType = events.at(-1)?.type ?? "";
-  useEffect(() => {
-    // Review and verify events change branch, diff and badge state.
-    if (lastType.startsWith("review.") || lastType === "verify.result") {
-      void refreshReview();
-      void refreshDiff();
-      void refreshSessions().catch(() => undefined);
-    }
-  }, [lastType, events.length, refreshReview, refreshDiff, refreshSessions]);
   const verify = latestVerify(events);
   // Desktop notifications for the open session while the tab is in the background.
   // Events already in the transcript when a session opens are never announced.
@@ -1084,7 +1076,7 @@ export function App({ api }: { api: Api }) {
     try {
       await api.request(`/api/sessions/${sessionId}/cancel`, "POST");
       setStarting(false);
-      settled();
+      void settled();
     } catch (e) {
       setError(message(e));
     }
@@ -1096,7 +1088,7 @@ export function App({ api }: { api: Api }) {
       await api.request(`/api/sessions/${sessionId}/cancel`, "POST", {
         confirm_stopped: true,
       });
-      settled();
+      void settled();
     } catch (e) {
       setError(message(e));
     }

@@ -42,6 +42,15 @@ export function mergeEvents(
       map.set(event.seq, event);
   return [...map.values()].sort((a, b) => a.seq - b.seq);
 }
+/** Whether an event may have changed the session's state, its files or its branch, which the
+ * page has to ask the server for. */
+export const changesSession = (type: string) =>
+  [
+    "turn.completed",
+    "session.changed",
+    "file.changed",
+    "verify.result",
+  ].includes(type) || type.startsWith("review.");
 /** What holds from here on, when the user has changed the session; null for only a title. */
 function changeWords(event: StreamEvent): string | null {
   const parts: string[] = [];

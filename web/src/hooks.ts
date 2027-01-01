@@ -2,16 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import type { Api } from "./api";
 import { keep, kept } from "./kept";
 import type { StreamEvent, Theme } from "./types";
-import { mergeEvents } from "./timeline";
+import { isFreshEvent, refresher } from "./settled";
+import { changesSession, mergeEvents } from "./timeline";
 
 const NO_EVENTS: StreamEvent[] = [];
 
-/** The open session's events. Right after another session is chosen they are empty, never
+/** The open session's events. `onSettled` asks for what they changed: once for all the old events
+ * when a session opens, and soon after a change in a running one. Right after another session is chosen they are empty, never
  * the earlier session's: what the page sends depends on them. */
 export function useSessionEvents(
   api: Api,
   session: string | null,
-  onSettled: () => void,
+  onSettled: () => unknown,
 ) {
   const [view, setView] = useState<{
     session: string | null;
@@ -44,6 +46,10 @@ export function useSessionEvents(
       cache.current.set(sid, next);
       if (!stopped) setEvents(next);
     }
+    const refresh = refresher(() => {
+      flush();
+      return callback.current();
+    });
     function open() {
       if (stopped) return;
       setConnection(attempt ? "reconnecting" : "connecting");
@@ -58,14 +64,10 @@ export function useSessionEvents(
           const event = JSON.parse(message.data) as StreamEvent;
           if (Number.isInteger(event.seq) && typeof event.type === "string") {
             pending.push(event);
-            if (
-              event.type === "turn.completed" ||
-              event.type === "session.changed" ||
-              event.type === "file.changed"
-            ) {
-              flush();
-              callback.current();
-            }
+            refresh.seen(
+              changesSession(event.type),
+              isFreshEvent(event, Date.now()),
+            );
           }
         } catch {
           /* malformed data never becomes HTML */
@@ -85,6 +87,7 @@ export function useSessionEvents(
     return () => {
       flush();
       stopped = true;
+      refresh.stop();
       clearInterval(interval);
       clearTimeout(timer);
       socket?.close();
