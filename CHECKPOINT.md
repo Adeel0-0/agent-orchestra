@@ -1814,3 +1814,11 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Change:** `registry::check_all` runs every agent's check on a thread of its own; the results keep their order. It is used by the app and by `orchestra doctor`.
 - **Measured** with made-up agents that take 1 s for each command: `orchestra doctor` 5.1 s before, 2.0 s now. It takes as long as the slowest agent.
 - **Next:** 1.8 (join text pieces), if it stays simple.
+
+## 2027-01-02 Claude: phase 1 is closed
+
+- **Status / writer:** done; no writer. Merged: part A (#100), 1.5 (#101), 1.6 (#102), each with all checks green on GitHub.
+- **Owner's decision (2 January):** 1.8 (join text pieces for about 50 ms before saving) is skipped. A save costs 0.2 ms here (Linux, release) and was measured at about 1.5 ms before, so 1,000 pieces cost 0.2 to 1.5 s over a whole answer. It needs a timer beside every turn that also saves the last piece at a cancel, an approval, an error and the end of the app, and a crash could lose the last moment of text. With it goes the test that counts saved rows (1.7). If long answers feel slow, measure on the owner's PC first.
+- **Left from phase 1:** 1.4 (answers drawn again, filling tool cards on open) and its test. `Transcript.tsx` and `TranscriptRow.tsx` belong to `ux-answers` until that is merged.
+- **Never tried:** a real Codex helper agent, the checks of the real agents at the same time, macOS.
+- **Next:** later phases of the T3 research need the owner's approval.
