@@ -217,7 +217,11 @@ impl Hub {
         sid: &str,
         after: i64,
     ) -> Result<Subscription, ApiError> {
-        let latest = with_store(store, |store| store.last_seq(sid))?;
+        let latest = with_store(store, |store| {
+            let latest = store.last_seq(sid)?;
+            store.check_mirror(sid);
+            Ok(latest)
+        })?;
         if after < 0 || after > latest {
             return Err(ApiError::Request(
                 "after must be a sequence between zero and the last stored event".to_owned(),

@@ -1798,3 +1798,12 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Checks:** fmt, clippy, 1,064 Rust tests passed (1 failed, see above), none skipped; `test_program.py` 19 of 19; 218 unit tests of the page; browser tests 7 of 7 in both looks in a copy without the two steps that fail here. Each fault had a test that failed first. Reviews by reading: `security-reviewer` no findings; `code-reviewer` no faults, and one doubt about the test of opening another project, which did fail in both looks without the fix. **Not run:** Windows, macOS, a real Codex helper agent.
 - **Pull request #100:** the first run on GitHub failed in the old look's browser tests, a real fault of this change: who left a session within 0.1 s of its end was told later that it had finished. A change that just happened (by the event's own time) is now asked about at once; only old events wait. 220 unit tests of the page.
 - **Next:** GitHub's checks (Windows above all) and the owner's merge; then part B: 1.5 (repair at startup only what was running), 1.6 (agent checks at the same time), 1.8 (join text pieces), each on its own.
+
+## 2027-01-02 Claude: phase 1, part B, 1.5 (a start repairs only what was running)
+
+- **Status / writer:** part A is merged (#100). This part is done and reviewed; writer Claude (cloud session, Linux). Branch `claude/phase-1-repair-speed-6055f0-03aju3`, on `3b8c269`. The owner asked for part B; each point is its own pull request.
+- **Change:** `Store::open` compared the transcript file of every session with the journal. Now only sessions that were running are repaired at the start; any other once after each start, when it is opened (`Hub::subscribe`) or before its next event (`Store::check_mirror`). The journal is the saved data and is unchanged.
+- **Measured** (Linux, release, files in memory, 200 sessions with 3,000 events, 276 MB): 0.14 s before, under 1 ms now. Opening a session costs 0.7 ms once.
+- **Also:** a transcript that can't be repaired no longer keeps the app from starting after a crash; it is a warning.
+- **Known:** a damaged transcript of a session that nobody uses stays damaged on the disk until it is opened.
+- **Next:** 1.6 (agent checks at the same time), then 1.8 (join text pieces), if it stays simple.

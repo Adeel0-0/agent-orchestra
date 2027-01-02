@@ -7,7 +7,7 @@
 //! (`search.go`) and attachments (`attachments.go`). Rust and Go must be able to open the same folder one after the other, so
 //! every statement, PRAGMA and payload byte matches Go's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
@@ -294,12 +294,15 @@ pub struct Store {
     root: PathBuf,
     transcripts: PathBuf,
     warnings: Vec<String>,
+    /// The sessions whose transcript mirror was compared with the journal since the start.
+    checked: HashSet<String>,
 }
 
 impl Store {
     /// Opens (creating if needed) the data folder `root`, takes its `server.lock`, marks
-    /// turns and runs interrupted by an abrupt stop, and repairs transcript mirrors:
-    /// Go's `OpenStore`. Unlike Go, an empty `root` is not replaced by `~/.orchestra`;
+    /// turns and runs interrupted by an abrupt stop, and repairs the transcript mirrors of
+    /// those sessions: Go's `OpenStore`, which repaired all. The others are repaired when they
+    /// are used ([`Store::check_mirror`]). Unlike Go, an empty `root` is not replaced by `~/.orchestra`;
     /// the caller passes the folder.
     ///
     /// # Errors
@@ -334,6 +337,7 @@ impl Store {
             root: root.to_path_buf(),
             transcripts,
             warnings: Vec::new(),
+            checked: HashSet::new(),
         };
         store.recover()?;
         Ok(store)
@@ -398,7 +402,7 @@ impl Store {
                             Value::String("interrupted".to_owned()),
                         ),
                     ]);
-                    self.append(&id, &event, None)?;
+                    self.append(&id, &event, None)?; // repairs its transcript, too
                 }
                 // Already shown as needing confirmation.
                 "interrupted" | "cleanup_failed" => {}
@@ -411,9 +415,22 @@ impl Store {
                     }
                 }
             }
-            self.repair(&id)?;
         }
         Ok(())
+    }
+
+    /// Repairs the session's transcript mirror if it doesn't match the journal, once after
+    /// each start: when the session is opened, and before its first new event. A failure is a
+    /// warning, as the journal has everything.
+    pub(crate) fn check_mirror(&mut self, sid: &str) {
+        if !self.checked.insert(sid.to_owned()) {
+            return;
+        }
+        if let Err(err) = self.repair(sid) {
+            self.warn(format!(
+                "orchestra app: transcript repair failed for session {sid}: {err}"
+            ));
+        }
     }
 
     /// One session, or [`StoreError::NotFound`] ("Unknown session").
@@ -567,7 +584,7 @@ impl Store {
     /// session id; `message.user` and `turn.completed` set the session's status with the
     /// event, and `message.user` also records that the turn's cleanup is pending. The
     /// JSONL mirror is written afterwards; if that fails, the store keeps a warning
-    /// (Go logs it) and the next open repairs the mirror.
+    /// (Go logs it) and the mirror is repaired when the session is used after the next start.
     ///
     /// # Errors
     ///
@@ -635,6 +652,9 @@ impl Store {
         event: &BTreeMap<String, Value>,
         also: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<(), StoreError>,
     ) -> Result<Record, StoreError> {
+        if plain_session_id(sid) {
+            self.check_mirror(sid); // else the new line would follow a gap
+        }
         let tx = self.conn.transaction()?;
         let seq: i64 = tx.query_row(
             "SELECT COALESCE(MAX(seq),0)+1 FROM events WHERE session_id=?",

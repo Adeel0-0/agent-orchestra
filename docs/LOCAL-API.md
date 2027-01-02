@@ -217,10 +217,12 @@ Default files are under `~/.orchestra/`:
 
 - `orchestra.db`: projects, sessions, settings, authoritative event journal and
   atomic player-state snapshots.
-- `sessions/<id>.jsonl`: readable transcript mirrors, repaired from the journal on
-startup if missing or the byte length disagrees with the durable journal. Complete
-same-size mirrors are not rewritten; this lightweight check does not detect
-same-length manual corruption.
+- `sessions/<id>.jsonl`: readable transcript mirrors, repaired from the journal if
+  missing or if the byte length disagrees with the durable journal. This is checked once
+  after each start: at once for a session whose turn was interrupted, and for any other
+  when it is opened or gets its next event. Until then a damaged file stays as it is.
+  Complete same-size mirrors are not rewritten; this lightweight check does not detect
+  same-length manual corruption.
 - `server.lock`: OS-held single-server lock for that data directory. Closing/crashing
   the process releases it; the file itself can remain.
 

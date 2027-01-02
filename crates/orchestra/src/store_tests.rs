@@ -219,9 +219,85 @@ fn partial_transcript_mirror_is_repaired_from_journal() {
     f.store.take().unwrap().close().unwrap();
     fs::write(&path, "{partial").unwrap();
     f.store = Some(open_store(&f.data));
+    f.store().check_mirror(&sid);
     let data = fs::read_to_string(&path).unwrap();
     assert_eq!(field(data.trim_end(), "text").as_deref(), Some("durable"));
     assert!(!path.with_extension("tmp").exists());
+}
+
+/// Rust only: a start looks at the transcripts of the sessions that were running, and at no
+/// others: with many long conversations that took long. The others wait until they are used.
+#[test]
+fn a_start_repairs_only_what_was_running() {
+    for (status, repaired) in [
+        ("running", true),
+        ("waiting_permission", true),
+        ("cancelling", true),
+        ("idle", false),
+        ("interrupted", false),
+        ("merged", false),
+    ] {
+        let mut f = Fixture::new("repair-running");
+        let sid = f.session();
+        f.store().append(&sid, &text_event("one"), None).unwrap();
+        f.store().update_session_status(&sid, status).unwrap();
+        let path = f.store().transcript_path(&sid);
+        fs::write(&path, "{partial").unwrap();
+        f.reopen();
+        assert_eq!(mirrors_the_journal(&mut f, &sid), repaired, "{status}");
+    }
+}
+
+/// Whether the transcript file holds exactly what the journal does.
+fn mirrors_the_journal(f: &mut Fixture, sid: &str) -> bool {
+    let events = f.store().events(sid, 0, 1000).unwrap();
+    let journal: String = events.iter().map(|e| format!("{}\n", e.payload)).collect();
+    fs::read_to_string(f.store().transcript_path(sid)).is_ok_and(|mirror| mirror == journal)
+}
+
+/// Rust only: a damaged or missing transcript is whole again after the next event, too, not
+/// only after the session was opened.
+#[test]
+fn a_new_event_repairs_the_transcript_first() {
+    for damaged in [Some("{partial"), None] {
+        let mut f = Fixture::new("repair-append");
+        let sid = f.session();
+        f.store().append(&sid, &text_event("one"), None).unwrap();
+        let path = f.store().transcript_path(&sid);
+        match damaged {
+            Some(text) => fs::write(&path, text).unwrap(),
+            None => fs::remove_file(&path).unwrap(),
+        }
+        f.reopen();
+        f.store().append(&sid, &text_event("two"), None).unwrap();
+        assert!(mirrors_the_journal(&mut f, &sid), "{damaged:?}");
+        assert!(f.store().take_warnings().is_empty());
+    }
+}
+
+/// Rust only: a transcript that can't be repaired is said, and the session still works.
+#[test]
+fn a_transcript_that_cannot_be_repaired_is_only_a_warning() {
+    let mut f = Fixture::new("repair-fails");
+    let sid = f.session();
+    let path = f.store().transcript_path(&sid);
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("in the way"), "x").unwrap();
+    f.store().check_mirror(&sid);
+    let warnings = f.store().take_warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].starts_with(&format!(
+            "orchestra app: transcript repair failed for session {sid}: "
+        )),
+        "{warnings:?}"
+    );
+    f.store().append(&sid, &text_event("x"), None).unwrap();
+    assert_eq!(f.store().events(&sid, 0, 10).unwrap().len(), 1);
+    // Nor does it keep the app from starting after a crash.
+    f.store().update_session_status(&sid, "running").unwrap();
+    f.reopen();
+    assert_eq!(f.status(&sid), "interrupted");
 }
 
 /// Go: `TestStoreStartupKeepsCompleteTranscriptFileUntouched`.
@@ -246,6 +322,7 @@ fn startup_keeps_complete_transcript_file_untouched() {
         .set_modified(old)
         .unwrap();
     f.reopen();
+    f.store().check_mirror(&sid);
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), old);
 }
 
@@ -679,6 +756,7 @@ fn only_the_newest_warnings_are_kept() {
         .unwrap();
     // A folder where the mirror should be makes every mirror write fail.
     for id in [&sid, &other] {
+        f.store().check_mirror(id);
         let path = f.store().transcript_path(id);
         let _ = fs::remove_file(&path);
         fs::create_dir(&path).unwrap();
@@ -773,6 +851,7 @@ fn startup_skips_session_id_that_leaves_transcript_folder() {
     f.session();
     plant_session_row(&mut f, "../escaped");
     f.reopen();
+    f.store().check_mirror("../escaped");
     for name in ["escaped.jsonl", "escaped.tmp"] {
         assert!(
             fs::symlink_metadata(f.data.join(name)).is_err(),
@@ -797,6 +876,7 @@ fn append_does_not_follow_hardlinked_transcript() {
     let victim = f.root.join("victim.txt");
     fs::write(&victim, "keep").unwrap();
     let path = f.store().transcript_path(&sid);
+    f.store().check_mirror(&sid); // else the append repairs it first
     let _ = fs::remove_file(&path);
     if let Err(err) = fs::hard_link(&victim, &path) {
         eprintln!("skipped: hard links unavailable: {err}");
@@ -842,6 +922,7 @@ fn repair_does_not_follow_planted_temp_symlink() {
     let path = sessions.join(format!("{sid}.jsonl"));
     fs::write(&path, "{partial").unwrap();
     f.store = Some(open_store(&f.data));
+    f.store().check_mirror(&sid);
     assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
     assert!(fs::read_to_string(&path).unwrap().contains("\"durable\""));
 }
@@ -854,14 +935,16 @@ fn append_does_not_follow_planted_transcript_symlink() {
     let victim = f.root.join("victim.txt");
     fs::write(&victim, "keep").unwrap();
     let path = f.store().transcript_path(&sid);
+    f.store().check_mirror(&sid); // else the append repairs it first
     let _ = fs::remove_file(&path);
     if !symlink_or_skip(&victim, &path) {
         return;
     }
     f.store().append(&sid, &text_event("x"), None).unwrap();
     assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
-    // The next start replaces the link with a real file rebuilt from the journal.
+    // Opening it after the next start replaces the link with a real file rebuilt from the journal.
     f.reopen();
+    f.store().check_mirror(&sid);
     assert!(fs::symlink_metadata(&path).unwrap().is_file());
     assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
 }
@@ -882,6 +965,7 @@ fn repair_replaces_symlink_even_when_target_size_matches() {
         return;
     }
     f.store = Some(open_store(&f.data));
+    f.store().check_mirror(&sid);
     assert!(fs::symlink_metadata(&path).unwrap().is_file());
 }
 
@@ -892,6 +976,7 @@ fn append_does_not_block_on_planted_transcript_fifo() {
     let mut f = Fixture::new("fifo");
     let sid = f.session();
     let path = f.store().transcript_path(&sid);
+    f.store().check_mirror(&sid); // else the append repairs it first
     let _ = fs::remove_file(&path);
     let made = std::process::Command::new("mkfifo")
         .arg(&path)
@@ -930,6 +1015,7 @@ fn repair_removes_a_folder_planted_at_the_temp_name() {
     let path = sessions.join(format!("{sid}.jsonl"));
     fs::write(&path, "{partial").unwrap();
     f.store = Some(open_store(&f.data));
+    f.store().check_mirror(&sid);
     assert!(fs::read_to_string(&path).unwrap().contains("\"durable\""));
 }
 
@@ -957,6 +1043,7 @@ fn repair_removes_a_junction_planted_at_the_temp_name() {
     let path = sessions.join(format!("{sid}.jsonl"));
     fs::write(&path, "{partial").unwrap();
     f.store = Some(open_store(&f.data));
+    f.store().check_mirror(&sid);
     assert!(fs::read_to_string(&path).unwrap().contains("\"durable\""));
     assert_eq!(fs::read_to_string(victim.join("keep.txt")).unwrap(), "keep");
 }
