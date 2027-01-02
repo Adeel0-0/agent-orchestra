@@ -19,6 +19,8 @@ export type Session = {
   /** Seconds, by the server's clock. */
   created: number;
   updated: number;
+  /** Out of the list, until it gets a message. */
+  archived: boolean;
 };
 export type ReviewState = {
   isolated: boolean;

@@ -1,0 +1,110 @@
+/* The new look: what can be done with a session or a project in the sidebar. */
+:root[data-look="new"] {
+  .rail-row {
+    position: relative;
+  }
+  .rail-row > .menu-place {
+    position: absolute;
+    top: 1px;
+    right: var(--s2);
+  }
+  .menu-dots {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--ink2);
+    cursor: pointer;
+  }
+  .rail-row .project-item + .menu-place {
+    top: -1px;
+  }
+  .menu-dots:hover,
+  .menu-dots[aria-expanded="true"] {
+    color: var(--ink);
+  }
+  /* It comes where the row says how long ago it was. The room beside a title is always kept,
+     so nothing moves. */
+  .rail-row > .project-item {
+    padding-right: 36px;
+  }
+  .rail-row > .session-item.live {
+    padding-right: 36px;
+  }
+  @media (hover: hover) {
+    .rail-row:not(:hover, :focus-within) > .menu-place {
+      opacity: 0;
+    }
+    .rail-row:is(:hover, :focus-within) > .session-item:not(.live) .row-state {
+      visibility: hidden;
+    }
+  }
+  @media (hover: none) {
+    .rail-row > .session-item {
+      padding-right: 36px;
+    }
+  }
+  .row-action {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .row-action > * {
+    grid-column: 1;
+  }
+  .row-action.danger > .menu-name {
+    color: var(--fail);
+  }
+  .row-action[aria-disabled="true"] {
+    cursor: default;
+  }
+  .row-action[aria-disabled="true"] > .menu-name {
+    color: var(--off-ink);
+  }
+  .rename-field {
+    display: block;
+    width: calc(100% - 2 * var(--s4));
+    height: 30px;
+    margin: 0 var(--s4);
+    padding: 0 calc(var(--s4) - var(--thin));
+    border: var(--thin) solid var(--ink);
+    border-radius: 0;
+    background: var(--page);
+    color: var(--ink);
+    font: var(--plain) var(--text) / 20px var(--sans);
+  }
+  .rename-field:focus-visible {
+    outline: none;
+  }
+  .archived-fold {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    width: 100%;
+    height: 28px;
+    margin-top: var(--s2);
+    padding: 0 var(--s8);
+    border: 0;
+    background: none;
+    color: var(--ink3);
+    font-size: var(--text);
+    text-align: left;
+    cursor: pointer;
+  }
+  .archived-fold:hover {
+    color: var(--ink);
+  }
+  .archived-fold > svg {
+    margin-left: -3px;
+    transition: transform 0.12s var(--out);
+  }
+  .archived-fold[aria-expanded="true"] > svg {
+    transform: rotate(90deg);
+  }
+  .archived-fold > span {
+    margin-left: auto;
+  }
+}

@@ -386,7 +386,7 @@ fn api_change_session() {
     for (body, want) in [
         (
             "{}",
-            "Send at least one of model, effort, permission and title",
+            "Send at least one of model, effort, permission, title and archived",
         ),
         (r#"{"status":"idle"}"#, "Unexpected request fields"),
         (r#"{"player":"codex"}"#, "Unexpected request fields"),
@@ -431,7 +431,7 @@ fn api_change_session() {
     assert_eq!(r.code, 403);
     assert_eq!(session(&f, &sid).permission, "read-only");
     let r = f.get(&target, &[]);
-    assert_eq!((r.code, r.header("Allow")), (405, "PATCH"));
+    assert_eq!((r.code, r.header("Allow")), (405, "PATCH, DELETE"));
 }
 
 #[test]
@@ -448,4 +448,43 @@ fn a_running_turn_refuses_all_but_a_title() {
     player.proceed.set();
     f.app.inner.manager.wait(&sid);
     assert_eq!(patch(&f, &sid, r#"{"permission":"full"}"#).code, 200);
+}
+
+#[test]
+fn api_archive_delete_and_remove() {
+    let (f, folder, _) = fixture("remove-routes", ControlledPlayer::new());
+    let sid = new_session(&f, &folder, r#"{"player":"codex"}"#);
+    let pid = session(&f, &sid).project_id;
+    let r = patch(&f, &sid, r#"{"archived":true}"#);
+    assert!(
+        r.code == 200 && r.body.contains(r#""archived":true"#),
+        "{}",
+        r.body
+    );
+    let list = f.get(&format!("/api/projects/{pid}/sessions"), &[]);
+    assert!(list.body.contains(&sid), "{}", list.body);
+    let r = patch(&f, &sid, r#"{"archived":1}"#);
+    assert_eq!(
+        (r.code, text_field(&r, "error").as_str()),
+        (400, "archived must be true or false")
+    );
+
+    let delete = |path: &str| f.call("DELETE", path, None, &[]);
+    let path = format!("/api/sessions/{sid}");
+    assert_eq!(
+        f.call("DELETE", &path, None, &[("Authorization", "")]).code,
+        401
+    );
+    let r = delete(&path);
+    assert_eq!((r.code, r.body.as_str()), (200, "{}"));
+    assert_eq!(delete(&path).code, 404);
+    assert_eq!(delete("/api/sessions/%FF").code, 404);
+
+    let path = format!("/api/projects/{pid}");
+    let r = f.get(&path, &[]);
+    assert_eq!((r.code, r.header("Allow")), (405, "DELETE"));
+    let r = delete(&path);
+    assert_eq!((r.code, r.body.as_str()), (200, "{}"));
+    assert_eq!(f.get("/api/projects", &[]).body, "[]");
+    assert_eq!(delete("/api/projects/nope").code, 404);
 }

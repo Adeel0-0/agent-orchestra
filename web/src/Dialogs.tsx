@@ -105,6 +105,45 @@ export function RecoverDialog({
   );
 }
 
+/** Before a session is deleted for good. */
+export function DeleteDialog({
+  title,
+  agent,
+  error,
+  busy,
+  yes,
+  close,
+}: {
+  title: string;
+  agent: string;
+  error: string;
+  busy: boolean;
+  yes: () => void;
+  close: () => void;
+}) {
+  return (
+    <Dialog
+      title="Delete this session?"
+      label="Close question"
+      error={error}
+      close={close}
+    >
+      <p className="dialog-copy question">
+        <b>{title}</b>
+        <br />
+        The conversation and its pictures are deleted for good. Your project’s
+        files stay as they are, and so does what {agent} keeps itself about the
+        conversation.
+      </p>
+      <Actions cancel={close}>
+        <button className="button danger" disabled={busy} onClick={yes}>
+          Delete
+        </button>
+      </Actions>
+    </Dialog>
+  );
+}
+
 /** The old look's way to another project; the new one has `Finder.tsx`. */
 export function ProjectsDialog({
   projects,

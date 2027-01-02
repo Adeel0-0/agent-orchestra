@@ -257,19 +257,22 @@ async function changeDuringAConversation(page: Page) {
   await look(false);
   await expect(access).toHaveAccessibleName("Access: Edit");
   await deny.click();
-  await expect(deny).toHaveCount(0);
+  // The server refuses a change until the turn is over, which takes a moment on a busy computer.
+  await expect(page.locator(".turn-line").last()).toHaveClass(/\bdone\b/);
 
   // Another window changes the session: this one shows it at once.
-  await page.evaluate(
+  const answered = await page.evaluate(
     async ([url, authorization]) => {
-      await fetch(url, {
+      const response = await fetch(url, {
         method: "PATCH",
         headers: { authorization, "Content-Type": "application/json" },
         body: JSON.stringify({ permission: "read-only" }),
       });
+      return `${response.status} ${await response.text()}`;
     },
     [sessionAt, key],
   );
+  expect(answered).toMatch(/^200 /);
   await expect(note("From here on: access Read only.")).toBeVisible();
   await expect(access).toHaveAccessibleName("Access: Read only");
   expect(patches).toEqual([{ permission: "read-only" }]);
@@ -822,10 +825,15 @@ test("session search, slash commands and desktop notification setting", async ({
   // Looking at a session that is ready must not release it.
   const sessionList = page.locator(".session-list");
   await sessionList
-    .getByRole("button", { name: "Another test on the selected model" })
+    .getByRole("button", {
+      name: "Another test on the selected model",
+      exact: true,
+    })
     .click();
   await expect(page.locator(".message.user")).toHaveCount(1);
-  await sessionList.getByRole("button", { name: "Queue test one" }).click();
+  await sessionList
+    .getByRole("button", { name: "Queue test one", exact: true })
+    .click();
   await expect(sendNow).toBeVisible();
   await page.waitForTimeout(500);
   await expect(page.locator(".message.user")).toHaveCount(2);
@@ -976,6 +984,7 @@ test("session search, slash commands and desktop notification setting", async ({
   await expect(allow).toBeVisible();
   const reading = sessionList.getByRole("button", {
     name: "Another test on the selected model",
+    exact: true,
   });
   await reading.click();
   await expect(page.locator(".message.user")).toHaveCount(1);
@@ -1097,8 +1106,11 @@ test("session search, slash commands and desktop notification setting", async ({
   });
   const older = sessionList.getByRole("button", {
     name: "Another test on the selected model",
+    exact: true,
   });
-  await sessionList.getByRole("button", { name: "Queue test one" }).click();
+  await sessionList
+    .getByRole("button", { name: "Queue test one", exact: true })
+    .click();
   await older.click();
   await expect(page.locator(".message.user")).toHaveCount(1);
   send({ type: "message.user", text: "Split the module" });
@@ -1236,7 +1248,10 @@ test("session search, slash commands and desktop notification setting", async ({
     }),
   );
   await sessionList
-    .getByRole("button", { name: "Change the greeting to goodbye" })
+    .getByRole("button", {
+      name: "Change the greeting to goodbye",
+      exact: true,
+    })
     .click();
   await expect(changes).toContainText("Couldn’t read the changes");
   await expect(changes).toContainText("Git took too long");
@@ -2130,6 +2145,108 @@ test("answers: code, tables, copy, edit and send again, and nothing is read twic
     await page.getByRole("button", { name: /^Answers/ }).click();
     await expect(box).toHaveValue("half a thought");
   }
+  expect(browserErrors).toEqual([]);
+  await page.close();
+});
+
+test("sessions: rename, archive, delete, and remove the project", async ({
+  page,
+}) => {
+  test.skip(LOOK === "old", "the old look has no menus for it");
+  const browserErrors: string[] = [];
+  page.on("pageerror", (error) => browserErrors.push(error.message));
+  await page.goto(await freshLink());
+  const list = page.locator(".session-list"),
+    row = (title: string) =>
+      list.getByRole("button", { name: title, exact: true }),
+    said = page.locator(".transcript").getByText("The change is correct."),
+    fold = list.getByRole("button", { name: /^Archived/ });
+  const menu = async (title: string, entry: RegExp) => {
+    await page.getByRole("button", { name: `More: ${title}` }).click();
+    await page.getByRole("menuitem", { name: entry }).click();
+  };
+  for (const title of ["Tidy one", "Tidy two"]) {
+    await ways.start(page, title, { agent: "claude" });
+    await expect(said).toBeVisible();
+  }
+
+  // Escape in the field keeps the old name and does nothing else.
+  const field = page.getByRole("textbox", { name: "Session title" });
+  await menu("Tidy two", /^Rename/);
+  await expect(field).toBeFocused();
+  await field.fill("Nothing");
+  await field.press("Escape");
+  await expect(row("Tidy two")).toBeFocused();
+  await menu("Tidy two", /^Rename/);
+  await field.fill("Tidy <three>");
+  await field.press("Enter");
+  await expect(row("Tidy <three>")).toBeVisible();
+  await expect(row("Tidy two")).toHaveCount(0);
+
+  // The open session leaves the list: the one below it opens.
+  await menu("Tidy <three>", /^Archive/);
+  await expect(row("Tidy <three>")).toHaveCount(0);
+  await expect(row("Tidy one")).toHaveAttribute("aria-current", "true");
+  await page.goto(await freshLink());
+  await expect(fold).toHaveText("Archived 1");
+  await fold.click();
+  await row("Tidy <three>").click();
+  await expect(said).toBeVisible();
+  // A new message takes it out of the archive.
+  await ways.box(page).fill("And now?");
+  await ways.box(page).press("Enter");
+  await expect(said).toHaveCount(2);
+  await expect(fold).toHaveCount(0);
+
+  // The server answers late, and the user is somewhere else by then: they stay there, with what
+  // they wrote.
+  let answer = () => {};
+  const late = new Promise<void>((done) => (answer = done));
+  await page.route("**/api/sessions/*", async (route) => {
+    await late;
+    await route.continue();
+  });
+  await menu("Tidy <three>", /^Archive/);
+  await row("Tidy one").click();
+  await ways.box(page).fill("half a thought");
+  answer();
+  // Archived is still unfolded from before.
+  await expect(
+    page.locator(".archived").getByTitle(/^Tidy <three>/),
+  ).toBeVisible();
+  await expect(row("Tidy one")).toHaveAttribute("aria-current", "true");
+  await expect(ways.box(page)).toHaveValue("half a thought");
+  await page.unroute("**/api/sessions/*");
+  await menu("Tidy <three>", /^Back to the list/);
+  await expect(fold).toHaveCount(0);
+  await ways.box(page).fill("");
+  await row("Tidy <three>").click();
+
+  // Deleting asks first, and it is gone after a reload, too.
+  const question = page.getByRole("dialog", { name: "Delete this session?" });
+  await menu("Tidy <three>", /^Delete/);
+  await expect(question).toContainText("Tidy <three>");
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(row("Tidy <three>")).toBeVisible();
+  await menu("Tidy <three>", /^Delete/);
+  await question.getByRole("button", { name: "Delete" }).click();
+  await expect(question).toHaveCount(0);
+  await expect(row("Tidy <three>")).toHaveCount(0);
+  await expect(row("Tidy one")).toHaveAttribute("aria-current", "true");
+  await page.goto(await freshLink());
+  await expect(row("Tidy one")).toBeVisible();
+  await expect(row("Tidy <three>")).toHaveCount(0);
+
+  // The project leaves the list, and its folder brings it back as it was.
+  await menu("Sample project", /^Remove/);
+  await expect(
+    page.getByRole("button", { name: "Sample project", exact: true }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: /Open folder/ })
+    .first()
+    .click();
+  await expect(row("Tidy one")).toBeVisible();
   expect(browserErrors).toEqual([]);
   await page.close();
 });

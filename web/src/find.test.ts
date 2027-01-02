@@ -16,6 +16,7 @@ const session = (o: Partial<Session>): Session => ({
   worktree: null,
   created: 0,
   updated: 100,
+  archived: false,
   ...o,
 });
 const run = (o: Partial<Run>): Run => ({

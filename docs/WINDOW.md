@@ -47,6 +47,14 @@ what the agent did before stays. Point at a turn to see its times. Agents' words
 as HTML and load nothing from elsewhere; hidden characters in code are shown, and copied as
 shown. The old look draws tables and code, without the buttons.
 
+**Sessions and projects:** point at one in the sidebar and press **…** beside it. **Rename** a
+session in its place. **Archive** takes it out of the list, into **Archived** below; a new message
+or **Back to the list** brings it back. **Delete** removes the conversation and its pictures for
+good, after a question; your files stay, and so does what the agent's own program keeps. A session
+with a separate copy has to be merged or discarded first, and one of a race or a relay can only
+be archived. **Remove from the list** hides a project; open its folder again and everything is
+back. None of this is possible while an agent works there. Only the new look has these menus.
+
 **Needs you** in the sidebar and the line under the conversation list what waits in every
 project: requests first, then blocked, failed and finished work. The page asks the server for
 it every 3 seconds while an agent works, else every 20, and when the window gets the focus.

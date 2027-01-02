@@ -24,6 +24,7 @@ import { useSessionEvents, useTheme } from "./hooks";
 import { activity, latestVerify, splitDiff, type Entry } from "./timeline";
 import { Dialog, Speaker, Spoken } from "./Dialog";
 import {
+  DeleteDialog,
   FolderDialog,
   ProjectsDialog,
   RecoverDialog,
@@ -51,6 +52,7 @@ import { Rail } from "./Rail";
 import { SessionList } from "./SessionList";
 import { SettingsDialog } from "./SettingsDialog";
 import { Transcript } from "./Transcript";
+import { nextSession, noRemoval } from "./tidy";
 import { useFocusBack } from "./useFocusBack";
 import { useRail } from "./useRail";
 import { useRuns } from "./useRuns";
@@ -150,8 +152,9 @@ export function App({ api }: { api: Api }) {
     [starting, setStarting] = useState(false),
     [submitting, setSubmitting] = useState(false);
   const [dialog, setDialog] = useState<
-      "folder" | "settings" | "projects" | "recover" | null
+      "folder" | "settings" | "projects" | "recover" | "delete" | null
     >(null),
+    [doomed, setDoomed] = useState<Session | null>(null),
     [folder, setFolder] = useState(""),
     [modalBusy, setModalBusy] = useState(false);
   // The next session, while it is only a task. In the new look it is a page over the
@@ -264,7 +267,9 @@ export function App({ api }: { api: Api }) {
           return;
         setSessions(list);
         setLoadedFor(projectId);
-        const goal = list.find((item) => item.id === wanted.current) ?? list[0];
+        const goal =
+          list.find((item) => item.id === wanted.current) ??
+          list.find((item) => !item.archived);
         wanted.current = null;
         if (goal) {
           setSessionId(goal.id);
@@ -1146,6 +1151,109 @@ export function App({ api }: { api: Api }) {
       setError(message(e));
     }
   }
+  /** Opens what comes after a session that leaves the list, when it was the open one. */
+  function leaveSession(id: string) {
+    if (id !== sessionId) return;
+    const next = nextSession(listed, id);
+    if (next) pickSession(next.id);
+    else {
+      putDraftAway();
+      setSessionId(null);
+      if (isNew) openTask();
+    }
+  }
+  /** A project is out of the list; when it was the open one, the next one opens. */
+  function leaveProject(item: Project) {
+    const left = projects.filter((other) => other.id !== item.id);
+    setProjects(left);
+    if (item.id !== projectId) return;
+    if (left.length) openProject(left[0].id);
+    else {
+      putDraftAway();
+      setTaskOpen(false);
+      setRunView(null);
+      setProjectId(null);
+    }
+  }
+  // While the server answers, the user may have gone elsewhere or written something: what
+  // follows an answer looks at how things are then, not at how they were.
+  const leaveNow = useRef(leaveSession),
+    projectGone = useRef(leaveProject);
+  leaveNow.current = leaveSession;
+  projectGone.current = leaveProject;
+  /** A list that was asked for before a change would undo it. Another project's list may be on
+   * its way by now, and that one is needed. */
+  function dropOldLists(scope: typeof projectScope.current) {
+    if (projectScope.current === scope) ++scope.request;
+  }
+  /** What had the focus is gone with its row. */
+  const keepFocus = () =>
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) composer.current?.focus();
+    });
+  async function changeSession(item: Session, change: Partial<Session>) {
+    const scope = projectScope.current;
+    setError("");
+    try {
+      const changed = await api.request<Session>(
+        `/api/sessions/${item.id}`,
+        "PATCH",
+        change,
+      );
+      dropOldLists(scope);
+      setSessions((list) =>
+        list.map((other) => (other.id === item.id ? changed : other)),
+      );
+      return true;
+    } catch (e) {
+      setError(message(e));
+      return false;
+    }
+  }
+  async function archive(item: Session, archived: boolean) {
+    if (!(await changeSession(item, { archived }))) return;
+    setSpoken(`${item.title}: ${archived ? "archived" : "back in the list"}.`);
+    if (archived) {
+      leaveNow.current(item.id);
+      keepFocus();
+    }
+  }
+  async function deleteSession(item: Session) {
+    const scope = projectScope.current;
+    setError("");
+    setModalBusy(true);
+    try {
+      await api.request(`/api/sessions/${item.id}`, "DELETE");
+      dropOldLists(scope);
+      setDialog(null);
+      leaveNow.current(item.id);
+      // After it was left, which keeps what was written there.
+      const draft = drafts.current.get(item.id);
+      dropImages([...(draft?.images ?? []), ...(draft?.under?.images ?? [])]);
+      drafts.current.delete(item.id);
+      queues[item.id]?.forEach((one) => dropImages(one.images));
+      setQueues(({ [item.id]: _, ...others }) => others);
+      setSessions((list) => list.filter((other) => other.id !== item.id));
+      setSpoken(`${item.title}: deleted.`);
+      keepFocus();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setModalBusy(false);
+    }
+  }
+  async function removeProject(item: Project) {
+    setError("");
+    try {
+      await api.request(`/api/projects/${item.id}`, "DELETE");
+    } catch (e) {
+      setError(message(e));
+      return;
+    }
+    projectGone.current(item);
+    setSpoken(`${item.name}: removed from the list.`);
+    keepFocus();
+  }
   const projectName = (id: string) =>
     projects.find((item) => item.id === id)?.name ?? "";
   const current = useMemo(
@@ -1474,8 +1582,9 @@ export function App({ api }: { api: Api }) {
       setError(message(e));
     }
   }
-  // These two say it themselves, and what was read there isn't said again behind them.
-  const saysError = dialog === "folder" || dialog === "settings",
+  // These say it themselves, and what was read there isn't said again behind them.
+  const saysError =
+      dialog === "folder" || dialog === "settings" || dialog === "delete",
     pageError = isNew && saysError ? "" : error;
   const leaveDialog = () => {
     setDialog(null);
@@ -1544,6 +1653,11 @@ export function App({ api }: { api: Api }) {
           findProject={fromRail(() => setDialog("projects"))}
           refreshAgents={() => void refreshHealth()}
           openSettings={fromRail(() => setDialog("settings"))}
+          noRemoval={(id) => {
+            const state = lists.find((list) => list.projectId === id);
+            return state ? noRemoval(state.sessions, state.runs) : "";
+          }}
+          removeProject={(item) => void removeProject(item)}
         >
           <SessionList
             sessions={listed}
@@ -1573,6 +1687,15 @@ export function App({ api }: { api: Api }) {
             }}
             newSession={fromRail(() => openTask())}
             newRun={fromRail(() => openTask("race"))}
+            actions={{
+              rename: (item, title) => void changeSession(item, { title }),
+              archive: (item, archived) => void archive(item, archived),
+              remove: (item) => {
+                setError("");
+                setDoomed(item);
+                setDialog("delete");
+              },
+            }}
           />
         </Rail>
         {rail.over && <div className="rail-veil" onClick={rail.close} />}
@@ -1951,6 +2074,16 @@ export function App({ api }: { api: Api }) {
             error={error}
             busy={modalBusy}
             open={() => void addProject(folder)}
+            close={leaveDialog}
+          />
+        )}
+        {dialog === "delete" && doomed && (
+          <DeleteDialog
+            title={doomed.title}
+            agent={agentName(doomed.player)}
+            error={error}
+            busy={modalBusy}
+            yes={() => void deleteSession(doomed)}
             close={leaveDialog}
           />
         )}

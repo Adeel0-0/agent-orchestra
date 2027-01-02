@@ -9,6 +9,7 @@ import "./look-runs.css";
 import "./look-start.css";
 import "./look-menus.css";
 import "./look-answers.css";
+import "./look-tidy.css";
 
 showLook(storedLook());
 showTheme(storedTheme());

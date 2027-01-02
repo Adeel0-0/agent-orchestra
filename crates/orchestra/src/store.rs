@@ -25,6 +25,7 @@ mod attachments;
 mod choices;
 mod folder;
 mod projects;
+mod remove;
 mod runs;
 mod search;
 mod settings;
@@ -79,13 +80,14 @@ CREATE TABLE IF NOT EXISTS runs (
 ";
 
 /// What Go runs on its one connection when it opens the store, in order.
-const OPEN_STATEMENTS: [&str; 6] = [
+const OPEN_STATEMENTS: [&str; 7] = [
     "PRAGMA busy_timeout=5000",
     "PRAGMA foreign_keys=ON",
     "PRAGMA journal_mode=WAL",
     SCHEMA,
     RUNS_SCHEMA,
     choices::CHOICES_SCHEMA,
+    remove::REMOVE_SCHEMA,
 ];
 
 /// The highest `PRAGMA user_version` this program can work with. A later version raises it
@@ -93,10 +95,9 @@ const OPEN_STATEMENTS: [&str; 6] = [
 const KNOWN_VERSION: i64 = 0;
 
 /// What [`scan_session`] reads, from [`SESSION_TABLES`].
-const SESSION_COLUMNS: &str = "sessions.id,sessions.project_id,sessions.player,sessions.model,sessions.title,sessions.worktree,sessions.backend_session_id,sessions.status,sessions.created,sessions.updated,sessions.permission,sessions.base_commit,choices.effort,COALESCE(choices.model_changed,0),COALESCE(choices.effort_changed,0)";
-const SESSION_COLUMN_COUNT: usize = 15;
-const SESSION_TABLES: &str =
-    "sessions LEFT JOIN session_choices AS choices ON choices.session_id=sessions.id";
+const SESSION_COLUMNS: &str = "sessions.id,sessions.project_id,sessions.player,sessions.model,sessions.title,sessions.worktree,sessions.backend_session_id,sessions.status,sessions.created,sessions.updated,sessions.permission,sessions.base_commit,choices.effort,COALESCE(choices.model_changed,0),COALESCE(choices.effort_changed,0),archived.session_id IS NOT NULL";
+const SESSION_COLUMN_COUNT: usize = 16;
+const SESSION_TABLES: &str = "sessions LEFT JOIN session_choices AS choices ON choices.session_id=sessions.id LEFT JOIN archived_sessions AS archived ON archived.session_id=sessions.id";
 
 /// Go's `blockedSQL`: sessions whose processes may still be running.
 const BLOCKED_SQL: &str = "(sessions.status IN ('cleanup_failed','interrupted')
@@ -166,6 +167,8 @@ pub struct Session {
     pub model_changed: bool,
     /// The same for the effort.
     pub effort_changed: bool,
+    /// It is out of the list, until it gets a message or the user takes it back.
+    pub archived: bool,
 }
 
 /// A session whose project needs recovery, with its project's folder.
@@ -511,6 +514,7 @@ impl Store {
     pub fn begin_cleanup(&mut self, sid: &str) -> Result<(), StoreError> {
         let tx = self.conn.transaction()?;
         tx.execute("INSERT OR IGNORE INTO cleanup_pending VALUES (?)", [sid])?;
+        remove::bring_back_for(&tx, sid)?;
         tx.commit()?;
         Ok(())
     }
@@ -625,6 +629,8 @@ impl Store {
             }
             if kind == MESSAGE_USER {
                 tx.execute("INSERT OR IGNORE INTO cleanup_pending VALUES (?)", [sid])?;
+                remove::set_archived(tx, sid, false)?;
+                remove::bring_back_for(tx, sid)?;
             }
             if kind == TURN_COMPLETED || kind == MESSAGE_USER {
                 let status = if kind == TURN_COMPLETED {
@@ -725,7 +731,7 @@ impl Store {
 
     /// Whether anything has happened yet in any session of a project (Go's
     /// `ProjectStarted`). A changed model, access or title ([`SESSION_CHANGED`]) is nothing
-    /// that happened: no agent ran.
+    /// that happened: no agent ran. What a deleted session did counts ([`Store::delete_session`]).
     ///
     /// # Errors
     ///
@@ -733,8 +739,9 @@ impl Store {
     pub fn project_started(&self, pid: &str) -> Result<bool, StoreError> {
         Ok(self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM events
-\t\t\tWHERE session_id IN (SELECT id FROM sessions WHERE project_id=?)
-\t\t\tAND substr(payload,1,length(?2))<>?2)",
+\t\t\tWHERE session_id IN (SELECT id FROM sessions WHERE project_id=?1)
+\t\t\tAND substr(payload,1,length(?2))<>?2)
+\t\t\tOR EXISTS(SELECT 1 FROM project_marks WHERE project_id=?1 AND started)",
             // Every payload begins with its type (`encode_record`).
             [pid, &format!("{{\"type\": \"{SESSION_CHANGED}\"")],
             |r| r.get(0),
@@ -896,6 +903,7 @@ fn scan_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
         effort: r.get(12)?,
         model_changed: r.get(13)?,
         effort_changed: r.get(14)?,
+        archived: r.get(15)?,
     })
 }
 

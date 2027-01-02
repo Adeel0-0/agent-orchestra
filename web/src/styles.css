@@ -2313,3 +2313,15 @@ kbd {
 :root[data-look="new"] .task-box svg {
   display: block;
 }
+
+.archived-fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+}

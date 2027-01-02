@@ -50,7 +50,9 @@ misclassified as client mistakes.
 | POST | `/api/folders/pick` | Empty object; native folder path or null, or an error in browser-only mode |
 | GET/POST | `/api/projects` | List projects / add `{"path":"D:/my-project"}` |
 | GET/POST | `/api/projects/{pid}/sessions` | List / create with `player`, optional `model`, `effort`, `title`, `permission`, `isolated` (`true`: own git worktree and branch) |
-| PATCH | `/api/sessions/{sid}` | Any of `model`, `effort` (string or null), `permission`, `title`; the session (below) |
+| DELETE | `/api/projects/{pid}` | Take a project out of the list; its folder and its sessions stay (below) |
+| PATCH | `/api/sessions/{sid}` | Any of `model`, `effort` (string or null), `permission`, `title`, `archived` (true or false); the session (below) |
+| DELETE | `/api/sessions/{sid}` | Delete a session for good (below) |
 | POST | `/api/sessions/{sid}/messages` | `{"prompt":"Explain the parser"}` |
 | POST | `/api/sessions/{sid}/cancel` | Cancel current turn; optional recovery confirmation described below |
 | POST | `/api/sessions/{sid}/permissions/{rid}` | `{"allow":true}` or `false` |
@@ -105,6 +107,23 @@ a conversation when none is named, so after going back to `null` Orchestra names
 one: for Claude Code the account's default, for Codex the model of its settings, else its
 default. Antigravity can't be told, nor can Codex with `ORCHESTRA_CODEX_TRANSPORT=exec`; they
 may keep the last one.
+
+## Archiving, deleting, removing
+
+- **Archive** (`{"archived":true}`): nothing is deleted. The list of sessions has archived ones
+  too, with `archived`, so that a page can show them apart. A new message takes a session out of
+  the archive, as `{"archived":false}` does.
+- **Delete** (`DELETE /api/sessions/{sid}`): the conversation with its transcript and pictures is
+  gone for good. Files of the project are not touched, and neither is what the agent's own
+  program keeps about the conversation. `orchestra.db` doesn't get smaller; the room is used
+  again, and until then parts of the text can still be found in the file. Event streams of the
+  session are closed. 409 if the session has its own copy of the project that was neither merged
+  nor discarded, and if it belongs to a race or a relay, also one that is over: archive it then.
+- **Remove a project** (`DELETE /api/projects/{pid}`): only out of the list. Opening the folder
+  again (`POST /api/projects`) brings it back with all its sessions, and so does anything that
+  begins in it, for example from another window that still shows it.
+- All three are refused with 409 while a turn, a review action, a race or a relay goes on there,
+  and while a session needs recovery.
 
 ## Isolated sessions and review (Phase 5)
 

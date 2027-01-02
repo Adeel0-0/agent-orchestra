@@ -186,12 +186,33 @@
   .turn-line {
     position: relative;
   }
+  /* In a narrow column the count of tokens gets shorter, not the words about the end. */
+  .turn-line:not(.open) > .line-words {
+    flex: none;
+    white-space: nowrap;
+  }
+  .line-usage {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .line-actions {
+    flex: none;
+  }
   .line-actions .message-time {
     z-index: 1;
     position: absolute;
     right: var(--s6);
     padding: 0 var(--s4);
     background: var(--page);
+  }
+  /* In a narrow column there is no rule to cover, only the buttons: it has a place of its own. */
+  @container pane (width < 640px) {
+    .line-actions .message-time {
+      position: static;
+      padding: 0;
+    }
   }
   /* Nothing moves when it comes. */
   @media (hover: hover) {

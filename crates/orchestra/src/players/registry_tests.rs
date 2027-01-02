@@ -296,6 +296,7 @@ fn a_changed_session_changes_the_next_turns_options() {
         effort: Some("max".into()),
         model_changed: true,
         effort_changed: true,
+        archived: false,
     };
     let now = options_for_session(&session, "/x");
     assert_eq!(

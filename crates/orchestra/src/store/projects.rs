@@ -8,6 +8,7 @@ use rusqlite::{OptionalExtension, params};
 
 use super::choices::{MAX_TITLE, check_effort, check_model, check_permission};
 use super::folder::{normcase, project_name, resolve_strict};
+use super::remove::bring_back;
 use super::{
     DEFAULT_PLAYERS, SESSION_COLUMNS, SESSION_TABLES, Session, Store, StoreError, now, scan_session,
 };
@@ -98,15 +99,18 @@ pub(crate) fn py_len(s: &str) -> usize {
 }
 
 impl Store {
-    /// Every project, most recently opened first (Go's `Projects`).
+    /// Every project that wasn't removed from the list, most recently opened first (Go's
+    /// `Projects`).
     ///
     /// # Errors
     ///
     /// [`StoreError::Sql`].
     pub fn projects(&self) -> Result<Vec<Project>, StoreError> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id,path,name,last_opened FROM projects ORDER BY last_opened DESC")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id,path,name,last_opened FROM projects
+             WHERE id NOT IN (SELECT project_id FROM project_marks WHERE removed)
+             ORDER BY last_opened DESC",
+        )?;
         let rows = stmt.query_map([], scan_project)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
@@ -157,6 +161,7 @@ impl Store {
             [&folder.normalized],
             scan_project,
         )?;
+        bring_back(&tx, &project.id)?;
         tx.commit()?;
         Ok(project)
     }
@@ -235,6 +240,7 @@ impl Store {
                 params![sid, effort],
             )?;
         }
+        bring_back(&tx, pid)?;
         tx.commit()?;
         self.session(&sid)
     }

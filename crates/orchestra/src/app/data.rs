@@ -89,6 +89,7 @@ pub(super) fn session_json(s: &Session) -> Result<String, ApiError> {
     f.text("permission", &s.permission);
     f.optional("base_commit", s.base_commit.as_deref());
     f.optional("effort", s.effort.as_deref());
+    f.boolean("archived", s.archived);
     Ok(f.finish())
 }
 

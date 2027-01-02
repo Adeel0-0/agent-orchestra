@@ -1,9 +1,12 @@
-import { useId } from "react";
-import { AlertTriangle, Plus } from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { AlertTriangle, ChevronRight, Plus } from "lucide-react";
 import { runTitle, sessionKey, runKey, type Need } from "./attention";
 import { useNewLook } from "./look";
+import { RenameField } from "./RenameField";
+import { RowMenu } from "./RowMenu";
 import { runDot, runStatus } from "./Runs";
 import { age, rowWords, type RowWords, type Sign } from "./sessionWords";
+import { noArchive, noDelete } from "./tidy";
 import type { Run, SearchHit, Session } from "./types";
 
 export function SignMark({ sign }: { sign?: Sign }) {
@@ -60,6 +63,77 @@ function Row({
   );
 }
 
+/** What can be done with a session in the list. */
+export type SessionActions = {
+  rename: (session: Session, title: string) => void;
+  archive: (session: Session, archived: boolean) => void;
+  /** Asks first. */
+  remove: (session: Session) => void;
+};
+
+/** A session's row with its menu. In the old look it is only the row. */
+function SessionRow({
+  item,
+  runs,
+  actions,
+  ...row
+}: Omit<Parameters<typeof Row>[0], "title" | "dot" | "updated"> & {
+  item: Session;
+  runs: readonly Run[];
+  actions: SessionActions;
+}) {
+  const isNew = useNewLook(),
+    [renaming, setRenaming] = useState(false),
+    place = useRef<HTMLDivElement>(null);
+  const shown = (
+    <Row title={item.title} dot={item.status} updated={item.updated} {...row} />
+  );
+  if (!isNew) return shown;
+  if (renaming)
+    return (
+      <RenameField
+        title={item.title}
+        save={(title) => actions.rename(item, title)}
+        done={(back) => {
+          setRenaming(false);
+          if (back)
+            requestAnimationFrame(() =>
+              place.current?.querySelector("button")?.focus(),
+            );
+        }}
+      />
+    );
+  return (
+    <div ref={place}>
+      <RowMenu
+        label={item.title}
+        actions={[
+          { name: "Rename", act: () => setRenaming(true) },
+          item.archived
+            ? {
+                name: "Back to the list",
+                act: () => actions.archive(item, false),
+              }
+            : {
+                name: "Archive",
+                about: "Out of the list. Nothing is deleted.",
+                not: noArchive(item, runs),
+                act: () => actions.archive(item, true),
+              },
+          {
+            name: "Delete…",
+            not: noDelete(item, runs),
+            danger: true,
+            act: () => actions.remove(item),
+          },
+        ]}
+      >
+        {shown}
+      </RowMenu>
+    </div>
+  );
+}
+
 const runWords = (run: Run, news: string | null): RowWords | null => {
   const text = runStatus[run.status] ?? run.status;
   if (run.status === "running" || run.status === "keeping")
@@ -89,6 +163,7 @@ export function SessionList({
   openRun,
   newSession,
   newRun,
+  actions,
 }: {
   sessions: readonly Session[];
   sessionId: string | null;
@@ -110,10 +185,32 @@ export function SessionList({
   openRun: (id: string) => void;
   newSession: () => void;
   newRun: () => void;
+  actions: SessionActions;
 }) {
-  const isNew = useNewLook();
+  const isNew = useNewLook(),
+    archived = sessions.filter((item) => item.archived),
+    // An archived session that is open can be seen in the list.
+    openedOne = archived.some((item) => item.id === sessionId),
+    [unfolded, setUnfolded] = useState(false),
+    showArchived = unfolded || openedOne;
   const newsOf = (key: string) =>
     needs.find((need) => need.key === key)?.kind ?? null;
+  const row = (item: Session) => (
+    <SessionRow
+      key={item.id}
+      item={item}
+      runs={runs}
+      actions={actions}
+      tip={`${item.title} — ${agentName(item.player)}`}
+      words={rowWords(
+        item.id === sessionId ? status : item.status,
+        agentName(item.player),
+        newsOf(sessionKey(item.id)),
+      )}
+      selected={shown && item.id === sessionId}
+      open={() => openSession(item.id)}
+    />
+  );
   return (
     <div className="session-list">
       {sessions.length > 0 && (
@@ -149,23 +246,7 @@ export function SessionList({
             </button>
           ))
         ))}
-      {!hits &&
-        sessions.map((item) => (
-          <Row
-            key={item.id}
-            title={item.title}
-            tip={`${item.title} — ${agentName(item.player)}`}
-            dot={item.status}
-            words={rowWords(
-              item.id === sessionId ? status : item.status,
-              agentName(item.player),
-              newsOf(sessionKey(item.id)),
-            )}
-            updated={item.updated}
-            selected={shown && item.id === sessionId}
-            open={() => openSession(item.id)}
-          />
-        ))}
+      {!hits && sessions.filter((item) => !item.archived).map(row)}
       {!isNew && (
         <button className="new-session-inline" onClick={newSession}>
           <Plus size={14} />
@@ -190,6 +271,19 @@ export function SessionList({
           <Plus size={14} />
           New run
         </button>
+      )}
+      {!hits && archived.length > 0 && (
+        <div className="archived">
+          <button
+            className="archived-fold"
+            aria-expanded={showArchived}
+            onClick={() => setUnfolded(!showArchived)}
+          >
+            <ChevronRight size={14} aria-hidden="true" />
+            Archived <span>{archived.length}</span>
+          </button>
+          {showArchived && archived.map(row)}
+        </div>
       )}
     </div>
   );

@@ -19,7 +19,8 @@ impl Manager {
     ///
     /// A 404 for an unknown session; a 400 for an invalid value; a 409 for anything but the
     /// title while a turn runs, while the session's run goes on, and for a merged or
-    /// discarded session.
+    /// discarded session, which can still be archived; for archiving also while it needs
+    /// recovery.
     pub(crate) fn change_session(&self, sid: &str, sent: &Map) -> Result<Session, ApiError> {
         let session = with_store(&self.store, |store| store.session(sid))?;
         let change = SessionChange::parse(&session.player, sent)?;
@@ -29,9 +30,19 @@ impl Manager {
             // between would run with the old access and show the new one.
             let _start = lock(&self.start_mu);
             self.check_changeable(sid)?;
+            if change.archives() {
+                let session = with_store(&self.store, |store| store.session(sid))?;
+                self.check_at_rest(&session)?;
+            }
             self.hub.publish_change(&self.store, sid, &change)?;
             // Made from the session as it was: the next turn needs a new one.
             self.forget_player(sid);
+        } else if change.archives() {
+            self.settle(sid);
+            let _start = lock(&self.start_mu);
+            let session = with_store(&self.store, |store| store.session(sid))?;
+            self.check_at_rest(&session)?;
+            self.hub.publish_change(&self.store, sid, &change)?;
         } else {
             self.hub.publish_change(&self.store, sid, &change)?;
         }
