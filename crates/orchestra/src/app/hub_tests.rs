@@ -83,6 +83,24 @@ fn text(rec: &Record) -> String {
     rec.payload[start..end].to_owned()
 }
 
+/// Opening a session repairs its transcript file, which a start leaves alone.
+#[test]
+fn subscribing_repairs_the_transcript() {
+    let f = Fixture::new("repair");
+    let rec = f.publish("a");
+    let data = f._dir.path().join("data");
+    let old = lock(&f.store).take().unwrap();
+    let path = old.transcript_path(&f.sid);
+    old.close().unwrap();
+    std::fs::write(&path, "{partial").unwrap();
+    *lock(&f.store) = Some(crate::store::tests::open_store(&data));
+    let _sub = f.subscribe(0);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!("{}\n", rec.payload)
+    );
+}
+
 /// Go: `TestSessionSubscribeRejectsOffsetsBeyondJournal`.
 #[test]
 fn subscribe_rejects_offsets_beyond_journal() {
