@@ -1,7 +1,9 @@
 //! The players that exist, and whether each one is installed and logged in on this
 //! machine (Go: `internal/registry`).
 
+use std::panic::resume_unwind;
 use std::sync::{LazyLock, PoisonError, RwLock};
+use std::thread;
 use std::time::Duration;
 
 use super::jsonvalues::{go_lower_char, truthy};
@@ -272,10 +274,30 @@ pub fn check(spec: &Spec) -> Health {
     h
 }
 
-/// Checks every registered player, in order (Go: `CheckAll`).
+/// Checks every registered player at the same time; the results are in order (Go:
+/// `CheckAll`, which checked one after the other).
 #[must_use]
 pub fn check_all() -> Vec<Health> {
-    all().iter().map(check).collect()
+    check_each(&all())
+}
+
+fn check_each(specs: &[Spec]) -> Vec<Health> {
+    thread::scope(|scope| {
+        let checks: Vec<_> = specs
+            .iter()
+            .map(|spec| {
+                let started = thread::Builder::new().spawn_scoped(scope, move || check(spec));
+                (spec, started)
+            })
+            .collect();
+        checks
+            .into_iter()
+            .map(|(spec, started)| match started {
+                Ok(running) => running.join().unwrap_or_else(|panic| resume_unwind(panic)),
+                Err(_) => check(spec), // no thread to be had: here, then
+            })
+            .collect()
+    })
 }
 
 /// [`check_all`] in the app server's form (Go: `playerHealth`).
