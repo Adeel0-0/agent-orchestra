@@ -1815,9 +1815,17 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Measured** with made-up agents that take 1 s for each command: `orchestra doctor` 5.1 s before, 2.0 s now. It takes as long as the slowest agent.
 - **Next:** 1.8 (join text pieces), if it stays simple.
 
+## 2027-01-02 Claude: phase 1 is closed
+
+- **Status / writer:** done; no writer. Merged: part A (#100), 1.5 (#101), 1.6 (#102), each with all checks green on GitHub.
+- **Owner's decision (2 January):** 1.8 (join text pieces for about 50 ms before saving) is skipped. A save costs 0.2 ms here (Linux, release) and was measured at about 1.5 ms before, so 1,000 pieces cost 0.2 to 1.5 s over a whole answer. It needs a timer beside every turn that also saves the last piece at a cancel, an approval, an error and the end of the app, and a crash could lose the last moment of text. With it goes the test that counts saved rows (1.7). If long answers feel slow, measure on the owner's PC first.
+- **Left from phase 1:** 1.4 (answers drawn again, filling tool cards on open) and its test. `Transcript.tsx` and `TranscriptRow.tsx` belong to `ux-answers` until that is merged.
+- **Never tried:** a real Codex helper agent, the checks of the real agents at the same time, macOS.
+- **Next:** later phases of the T3 research need the owner's approval.
+
 ## 2027-01-02 Claude: UX part 2, answers
 
-- **Status / writer:** in progress; writer Claude (session "phase 1", taken over from the UI/UX chat; owner, 2 January: "Finish UX answers"). Worktree `ux-answers`, branch `claude/ux-answers`, brought up to `main` `3478f2d`. Nothing committed.
+- **Status / writer:** done and reviewed; the owner asked for the pull request (2 January); writer Claude (session "phase 1", taken over from the UI/UX chat; owner, 2 January: "Finish UX answers"). Worktree `ux-answers`, branch `claude/ux-answers`, brought up to `main` `3478f2d`.
 - **Objective:** part 2 of `D:\orchestra-design\BUILD-UX.md` (copy, code colors, tables, try again, edit and send again, time of a message), and with it 1.4 of the T3 research (finished answers aren't drawn again, tool cards are filled when opened) and its test that counts.
 - **Limits:** page only. Only `remark-gfm` and `rehype-highlight` are new. No real agent turns. No commit, push or pull request without the owner.
 - **Built (2 January, uncommitted):** `Words.tsx` (drawing of all words, also on the run pages), `CopyButton.tsx`, `SentTime.tsx`, `drafts.ts`, `look-answers.css`; "Try again" and "Edit and send again" in `TurnView.tsx` and `App.tsx`; a finished turn is not drawn again (`unchanged` in `turns.ts`), tool cards are filled when opened.
