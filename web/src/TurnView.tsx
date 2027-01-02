@@ -1,15 +1,20 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronRight } from "lucide-react";
+import { CopyButton } from "./CopyButton";
 import { useNewLook } from "./look";
+import { SentTime } from "./SentTime";
 import type { Entry } from "./timeline";
+import { copyable } from "./tools";
 import { TranscriptRow, Usage, type RowContext } from "./TranscriptRow";
 import {
+  answerOf,
   doing,
   roomFor,
   spell,
   spent,
   stepWords,
   turnEnd,
+  unchanged,
   type Part,
   type Turn,
   type TurnEnd,
@@ -87,10 +92,13 @@ export function TurnLine({
   end,
   turn,
   agent,
+  children,
 }: {
   end: TurnEnd;
   turn: Turn;
   agent: string;
+  /** What can be done with the turn. */
+  children?: ReactNode;
 }) {
   return (
     <div className={`turn-line ${end.state}`}>
@@ -102,6 +110,7 @@ export function TurnLine({
           <Usage row={turn.usage} />
         </span>
       )}
+      {children}
       <i className="line-rule" aria-hidden="true" />
     </div>
   );
@@ -147,31 +156,79 @@ function Steps({
   );
 }
 
+/** What the user can do with the last message, when the session takes one. */
+export type Again = {
+  /** Sends it again, as it was. */
+  send: (row: Entry) => void;
+  /** Puts it into the message box. */
+  edit: (row: Entry) => void;
+};
+const AGAIN_ABOUT =
+  "Sends your message again, as a new one. What the agent did before stays.";
+const EDIT_ABOUT =
+  "Puts your message into the message box. It will be a new one; this one stays.";
+
 /** One prompt and what came of it. Both looks have the same rows in the same order, so
  * changing the look keeps what was opened. */
-export function TurnView({
+export const TurnView = memo(
+  TurnParts,
+  (drawn, now) =>
+    unchanged(drawn.turn, now.turn) &&
+    drawn.active === now.active &&
+    drawn.again === now.again &&
+    drawn.context === now.context,
+);
+
+function TurnParts({
   turn,
   active,
+  again,
   context,
 }: {
   turn: Turn;
   /** The agent works, and this is the last turn. */
   active: boolean;
+  /** Only for the last turn. */
+  again?: Again;
   context: RowContext;
 }) {
   const isNew = useNewLook(),
+    view = useRef<HTMLDivElement>(null),
     end = isNew ? turnEnd(turn, active) : null,
-    open = end?.state === "open" || end?.state === "waiting";
+    open = end?.state === "open" || end?.state === "waiting",
+    answer = end && !open ? answerOf(turn) : "",
+    // Right after a message is sent, the agent works but this turn is still the last one.
+    writes = active && turn.stop === undefined,
+    { prompt } = turn;
   const parts = end && !turn.parts.length ? [NO_PART] : turn.parts;
   return (
     <div
+      ref={view}
       className={
         end?.state === "open" && doing(turn).verb === "Writing"
           ? "turn being-written"
           : "turn"
       }
     >
-      {turn.prompt && <TranscriptRow row={turn.prompt} context={context} />}
+      {prompt && (
+        <TranscriptRow
+          row={prompt}
+          context={context}
+          actions={
+            isNew &&
+            again && (
+              <button
+                type="button"
+                className="quiet-button"
+                title={EDIT_ABOUT}
+                onClick={() => again.edit(prompt)}
+              >
+                Edit and send again
+              </button>
+            )
+          }
+        />
+      )}
       {parts.map((part, index) => {
         const last = index === parts.length - 1;
         return (
@@ -181,14 +238,48 @@ export function TurnView({
             )}
             <div className="say">
               {part.rest.map(
-                (row) =>
+                (row, at) =>
                   // In the new look the line has it.
                   !(end && row === turn.usage) && (
-                    <TranscriptRow key={row.key} row={row} context={context} />
+                    <TranscriptRow
+                      key={row.key}
+                      row={row}
+                      context={context}
+                      live={writes && last && at === part.rest.length - 1}
+                    />
                   ),
               )}
               {end && last && (
-                <TurnLine end={end} turn={turn} agent={context.agent} />
+                <TurnLine end={end} turn={turn} agent={context.agent}>
+                  {!open && (
+                    <span className="line-actions">
+                      {answer && (
+                        <CopyButton
+                          label="Copy answer"
+                          text={() => copyable(answer)}
+                          shown={() =>
+                            [
+                              ...view.current!.querySelectorAll(
+                                ".message.assistant .message-copy",
+                              ),
+                            ].at(-1)
+                          }
+                        />
+                      )}
+                      {again && prompt && (
+                        <button
+                          type="button"
+                          className="quiet-button"
+                          title={AGAIN_ABOUT}
+                          onClick={() => again.send(prompt)}
+                        >
+                          Try again
+                        </button>
+                      )}
+                      {turn.ended !== undefined && <SentTime at={turn.ended} />}
+                    </span>
+                  )}
+                </TurnLine>
               )}
             </div>
           </div>

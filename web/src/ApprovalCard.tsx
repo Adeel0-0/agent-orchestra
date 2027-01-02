@@ -93,7 +93,7 @@ export function Approval({
     >
       <div className="approval-heading">
         <ShieldCheck size={18} />
-        <strong>{ask.title}</strong>
+        <strong className="may-mark">{ask.title}</strong>
       </div>
       {ask.command !== null && (
         <Lines text={ask.command} className="command" label="Command" />

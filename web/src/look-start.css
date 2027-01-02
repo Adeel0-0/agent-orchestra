@@ -58,7 +58,7 @@
   /* The conversation behind the page has no mark, so the foot has it. */
   .workspace[data-page]:not(:has(.peek, .question))
     .foot-need:is(.approval, .blocked)
-    > span,
+    > .may-mark,
   .dialog:has(> .question) .dialog-heading h2 {
     margin: 0 calc(-1 * var(--s4));
     padding: 0 var(--s4);
@@ -792,7 +792,7 @@
     }
     .workspace[data-page]:not(:has(.peek, .question))
       .foot-need:is(.approval, .blocked)
-      > span,
+      > .may-mark,
     .dialog:has(> .question) .dialog-heading h2 {
       forced-color-adjust: none;
       background: Mark;

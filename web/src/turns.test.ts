@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { timeline } from "./timeline";
 import type { StreamEvent } from "./types";
 import {
+  answerOf,
   doing,
   roomFor,
   spell,
@@ -9,6 +10,7 @@ import {
   stepWords,
   turnEnd,
   turns,
+  unchanged,
 } from "./turns";
 
 /** Events in order, one second apart unless told otherwise. */
@@ -26,6 +28,64 @@ const started = (id: string, name = "Bash", input: unknown = { command: id }) =>
   ["tool.started", { id, name, input }] as [string, Record<string, unknown>];
 const finished = (id: string, ok = true) =>
   ["tool.finished", { id, ok }] as [string, Record<string, unknown>];
+
+describe("a turn that was drawn", () => {
+  const first = story(
+    ["message.user", { text: "one" }],
+    started("a"),
+    finished("a"),
+    ["text.delta", { text: "Done." }],
+    ["turn.completed", { stop_reason: "end_turn" }],
+  );
+  const more = (...events: [string, Record<string, unknown>?][]) => [
+    ...first,
+    ...story(...events).map((event) => ({ ...event, seq: event.seq + 5 })),
+  ];
+  it("stays as it is while the next one goes on", () => {
+    const [drawn] = run(first),
+      [now] = run(more(["message.user"], ["text.delta", { text: "x" }]));
+    expect(now).not.toBe(drawn);
+    expect(unchanged(drawn, now)).toBe(true);
+  });
+  it("is drawn again when something comes after its end", () => {
+    const [now] = run(more(["review.committed", { message: "Committed" }]));
+    expect(unchanged(run(first)[0], now)).toBe(false);
+  });
+  it("is drawn again as long as it has no end", () => {
+    const open = first.slice(0, 2);
+    expect(unchanged(run(open)[0], run(open)[0])).toBe(false);
+    expect(unchanged(run(open)[0], run(first)[0])).toBe(false);
+  });
+  it("isn't another one", () => {
+    const [a, b] = run(
+      more(["message.user"], ["turn.completed", { stop_reason: "end_turn" }]),
+    );
+    expect(unchanged(a, b)).toBe(false);
+  });
+});
+
+describe("the answer of a turn", () => {
+  it("is what the agent said after its last steps", () => {
+    const [turn] = run(
+      story(
+        ["message.user", { text: "one" }],
+        ["text.delta", { text: "I look first." }],
+        started("a"),
+        finished("a"),
+        ["text.delta", { text: "It " }],
+        ["text.delta", { text: "**works**." }],
+        ["notice", { message: "Retrying" }],
+        ["text.delta", { text: "Bye." }],
+        started("b"),
+        ["turn.completed", { stop_reason: "cancelled" }],
+      ),
+    );
+    expect(answerOf(turn)).toBe("It **works**.\n\nBye.");
+  });
+  it("is empty when it said nothing", () => {
+    expect(answerOf(run(story(["message.user", { text: "one" }]))[0])).toBe("");
+  });
+});
 
 describe("the turns of a conversation", () => {
   it("puts steps together and keeps everything in order", () => {

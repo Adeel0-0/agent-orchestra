@@ -1,3 +1,5 @@
+import type { Api } from "./api";
+
 /** Images pasted or dropped into the composer, before they are sent. The server
  * checks them again by content; these checks give an immediate, clear message. */
 export const MAX_IMAGES = 4;
@@ -62,3 +64,22 @@ export async function readImages(
   }
   return { added, problem };
 }
+
+/** The images of a message that was sent, to be sent with another one. */
+export const sentImages = (
+  api: Api,
+  sid: string,
+  images: readonly { name: string; media_type: string }[],
+): Promise<PendingImage[]> =>
+  Promise.all(
+    images.map(async ({ name, media_type }) => {
+      const blob = await api.blob(attachment(sid, name));
+      return {
+        media_type,
+        data: await readBase64(blob),
+        url: URL.createObjectURL(blob),
+      };
+    }),
+  );
+export const attachment = (sid: string, name: string) =>
+  `/api/sessions/${encodeURIComponent(sid)}/attachments/${encodeURIComponent(name)}`;
