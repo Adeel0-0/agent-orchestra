@@ -21,7 +21,7 @@ import type {
   RunMember,
 } from "./types";
 import { useSessionEvents, useTheme } from "./hooks";
-import { activity, latestVerify, splitDiff } from "./timeline";
+import { activity, latestVerify, splitDiff, type Entry } from "./timeline";
 import { Dialog, Speaker, Spoken } from "./Dialog";
 import {
   FolderDialog,
@@ -29,6 +29,7 @@ import {
   RecoverDialog,
   SessionDialog,
 } from "./Dialogs";
+import { afterSending, NOTHING, over, type Draft } from "./drafts";
 import { ErrorLine } from "./ErrorLine";
 import { Finder, type Action } from "./Finder";
 import { RailToggle, WorkspaceHeader } from "./Header";
@@ -71,7 +72,7 @@ import {
   type Command,
 } from "./commands";
 import { isFresh, notificationFor } from "./notify";
-import { readImages, type PendingImage } from "./images";
+import { readImages, sentImages, type PendingImage } from "./images";
 import { shortcut } from "./composer";
 import { QueueList } from "./QueueList";
 import {
@@ -305,18 +306,21 @@ export function App({ api }: { api: Api }) {
     });
   }
   // What is written and not sent stays with its session: in another one it could go to the
-  // wrong agent.
-  const drafts = useRef(
-    new Map<string, { text: string; images: PendingImage[] }>(),
-  );
-  const unsent = useRef({ text: "", images: pendingImages });
-  unsent.current = { text: prompt, images: pendingImages };
+  // wrong agent. `under` is the draft that an earlier message was put over, to be changed.
+  const drafts = useRef(new Map<string, Draft>()),
+    [under, setUnder] = useState<Draft | undefined>();
+  const unsent = useRef<Draft>(NOTHING);
+  unsent.current = { text: prompt, images: pendingImages, under };
   function putDraftAway() {
-    const { text, images } = unsent.current;
-    if (sessionId && (text || images.length))
-      drafts.current.set(sessionId, { text, images });
-    setPrompt("");
-    setPendingImages([]);
+    const { text, images, under } = unsent.current;
+    if (sessionId && (text || images.length || under))
+      drafts.current.set(sessionId, unsent.current);
+    fillBox(NOTHING);
+  }
+  function fillBox(draft: Draft) {
+    setPrompt(draft.text);
+    setPendingImages(draft.images);
+    setUnder(draft.under);
     setRecalled(null);
   }
   function takeDraft(id: string) {
@@ -325,6 +329,7 @@ export function App({ api }: { api: Api }) {
     drafts.current.delete(id);
     setPrompt((now) => now || draft.text);
     setPendingImages((now) => (now.length ? now : draft.images));
+    setUnder(draft.under);
   }
   const [queues, setQueues] = useState<Queues>({}),
     [heldSessions, setHeldSessions] = useState<ReadonlySet<string>>(new Set()),
@@ -618,6 +623,9 @@ export function App({ api }: { api: Api }) {
   // A message without an open session starts one with the saved default.
   const closed =
       session?.status === "merged" || session?.status === "discarded",
+    needsRecovery = ["interrupted", "cleanup_failed"].includes(
+      session?.status ?? "",
+    ),
     changedBackend = Boolean(
       session &&
         (agent !== session.player ||
@@ -917,14 +925,14 @@ export function App({ api }: { api: Api }) {
       setQueues((all) =>
         enqueue(all, sessionId, { id: ++queueId.current, text, images }),
       );
-      setPendingImages([]);
-      writePrompt("");
+      fillBox(afterSending(unsent.current, { text, images }));
       return;
     }
+    const isFresh = !session || changedBackend || closed;
     await deliver(
       text,
       images,
-      !session || changedBackend || closed
+      isFresh
         ? {
             agent,
             ...chosen,
@@ -933,30 +941,73 @@ export function App({ api }: { api: Api }) {
           }
         : null,
       () => {
-        // The box is free for the next message at once. What was added since stays.
-        setPrompt((now) => (now === text ? "" : now));
-        setRecalled(null);
-        setPendingImages((now) =>
-          now.filter((image) => !images.includes(image)),
-        );
+        // The box is free for the next message at once. What was added since stays. A draft
+        // that lay under an earlier message stays with its own session.
+        const { under, ...now } = unsent.current;
+        if (under && isFresh && sessionId) drafts.current.set(sessionId, under);
+        fillBox(afterSending(isFresh ? now : unsent.current, { text, images }));
       },
     );
   }
+  /** The user's last message, as it was sent. Null, and said, when its images can't be read. */
+  async function sentBefore(row: Entry): Promise<Draft | null> {
+    const scope = viewScope.current;
+    try {
+      const images = await sentImages(api, sessionId!, row.images ?? []);
+      if (viewScope.current === scope) return { text: row.text ?? "", images };
+      dropImages(images);
+    } catch {
+      if (viewScope.current === scope)
+        setError("The images of that message can’t be read any more.");
+    }
+    return null;
+  }
+  async function sendAgain(row: Entry) {
+    if (sending) return;
+    setError("");
+    setSubmitting(true);
+    const before = await sentBefore(row);
+    if (!before) {
+      setSubmitting(false);
+      return;
+    }
+    if (await deliver(before.text, before.images, null, () => {}))
+      setHint("Sent again as a new message. What the agent did before stays.");
+  }
+  async function editAgain(row: Entry) {
+    setError("");
+    // When it is in the box already, what was changed in it stays.
+    const before = unsent.current.under ? null : await sentBefore(row);
+    if (before && unsent.current.under) dropImages(before.images);
+    else if (before) {
+      fillBox(over(unsent.current, before));
+      setSpoken(
+        "Your last message is in the message box. It will be sent as a new one.",
+      );
+    }
+    composer.current?.focus();
+  }
+  function leaveEdit() {
+    dropImages(pendingImages);
+    fillBox(under ?? NOTHING);
+    composer.current?.focus();
+  }
   /** Sends a message, to a new session when `fresh` says how it should be. What can't be sent
-   * is not lost: it goes into the message box, or waits in its own session. */
+   * is not lost: it goes into the message box, or waits in its own session. Says whether the
+   * server has it. */
   async function deliver(
     text: string,
     images: PendingImage[],
     fresh: Parameters<typeof createSession>[0] | null,
     taken: () => void,
-  ) {
+  ): Promise<boolean> {
     setError("");
     setHint("");
     setSubmitting(true);
     const scope = projectScope.current;
     try {
       const active = fresh ? await createSession(fresh) : session!;
-      if (projectScope.current !== scope) return;
+      if (projectScope.current !== scope) return false;
       taken();
       hold(active.id, false);
       const view = JSON.stringify([active.project_id, active.id]);
@@ -977,9 +1028,11 @@ export function App({ api }: { api: Api }) {
         throw e;
       }
       composer.current?.focus();
+      return true;
     } catch (e) {
       setError(message(e));
       setStarting(false);
+      return false;
     } finally {
       setSubmitting(false);
     }
@@ -1626,6 +1679,18 @@ export function App({ api }: { api: Api }) {
                     composer.current?.focus({ preventScroll: true });
                   }}
                   onError={setError}
+                  again={
+                    session &&
+                    !closed &&
+                    !changedBackend &&
+                    !sending &&
+                    !needsRecovery
+                      ? {
+                          send: (row) => void sendAgain(row),
+                          edit: (row) => void editAgain(row),
+                        }
+                      : null
+                  }
                 />
               ) : (
                 <div className="no-session">
@@ -1662,15 +1727,15 @@ export function App({ api }: { api: Api }) {
                   start={() => void startTask()}
                 />
               )}
-              {["interrupted", "cleanup_failed"].includes(
-                session?.status ?? "",
-              ) && (
+              {needsRecovery && (
                 <div className="recovery-banner">
                   {/* The question that is open has the mark, and only one thing can. */}
                   {isNew && dialog === "recover" ? (
                     <b>This session needs recovery.</b>
                   ) : (
-                    <strong>This session needs recovery.</strong>
+                    <strong className="may-mark">
+                      This session needs recovery.
+                    </strong>
                   )}
                   <span>
                     Inspect and stop leftover processes before continuing.
@@ -1700,6 +1765,23 @@ export function App({ api }: { api: Api }) {
                     }}
                     onSend={() => void sendQueued(sessionId!, queue[0])}
                   />
+                )}
+                {under && (
+                  <div className="edit-note">
+                    <span>
+                      Sends a new message. The one before it, and what the agent
+                      did, stay.
+                      {(under.text.trim() || under.images.length > 0) &&
+                        " Your draft comes back afterwards."}
+                    </span>
+                    <button
+                      type="button"
+                      className="quiet-button"
+                      onClick={leaveEdit}
+                    >
+                      Don’t change it
+                    </button>
+                  </div>
                 )}
                 <MessageBox
                   box={composer}

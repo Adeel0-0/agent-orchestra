@@ -4,7 +4,7 @@ import type { StreamEvent } from "./types";
 import { useNewLook } from "./look";
 import { timeline } from "./timeline";
 import type { RowContext } from "./TranscriptRow";
-import { TurnView } from "./TurnView";
+import { TurnView, type Again } from "./TurnView";
 import { turnEnd, turns } from "./turns";
 
 /** Closer to the end than this, the page follows what is new. */
@@ -21,11 +21,14 @@ export function Transcript({
   onAnswered,
   active,
   restore,
+  again,
 }: RowContext & {
   events: StreamEvent[];
   active: boolean;
   /** Where the user was reading, when they come back; null follows the end. */
   restore: number | null;
+  /** What can be done with the last message; nothing where the session takes none. */
+  again: Again | null;
 }) {
   const isNew = useNewLook();
   const all = useMemo(() => turns(events, timeline(events)), [events]);
@@ -39,15 +42,29 @@ export function Transcript({
     starting =
       isNew && active && !(latest && turnEnd(latest, true)?.state === "open");
   const back = useRef(restore);
-  const context: RowContext = {
-    player,
-    agent,
-    author,
-    api,
-    sid,
-    onError,
-    onAnswered,
-  };
+  // The same one as long as nothing in it changes, so that a turn that is over isn't drawn
+  // again for every letter that the user or the agent writes.
+  const told = useRef({ onError, onAnswered, again });
+  told.current = { onError, onAnswered, again };
+  const context = useMemo<RowContext>(
+    () => ({
+      player,
+      agent,
+      author,
+      api,
+      sid,
+      onError: (text) => told.current.onError(text),
+      onAnswered: (...answer) => told.current.onAnswered?.(...answer),
+    }),
+    [player, agent, author, api, sid],
+  );
+  const lastAgain = useMemo<Again>(
+    () => ({
+      send: (row) => told.current.again?.send(row),
+      edit: (row) => told.current.again?.edit(row),
+    }),
+    [],
+  );
   const messages = () => [
     ...scroller.current!.querySelectorAll<HTMLElement>("[data-row]"),
   ];
@@ -135,6 +152,7 @@ export function Transcript({
               key={turn.key}
               turn={turn}
               active={active && index === all.length - 1}
+              again={again && index === all.length - 1 ? lastAgain : undefined}
               context={context}
             />
           ))}

@@ -8,6 +8,7 @@ import "./look.css";
 import "./look-runs.css";
 import "./look-start.css";
 import "./look-menus.css";
+import "./look-answers.css";
 
 showLook(storedLook());
 showTheme(storedTheme());

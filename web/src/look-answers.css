@@ -1,0 +1,227 @@
+/* The new look: what is in an answer, and what can be done with it. */
+:root[data-look="new"] {
+  /* Four colours for code, each at least 4.5:1 on the ground of a block. */
+  --code-word: #2b5a9b;
+  --code-value: #1c6a33;
+  --code-name: #7a4b12;
+  --code-note: #62655f;
+}
+:root[data-look="new"][data-theme="dark"] {
+  --code-word: #9db8e6;
+  --code-value: #9ccb9f;
+  --code-name: #dcbf8c;
+  --code-note: #989b95;
+}
+
+:root[data-look="new"] {
+  .quiet-button {
+    flex: none;
+    height: var(--row);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink2);
+    font: var(--plain) var(--text) / 20px var(--sans);
+    white-space: nowrap;
+  }
+  .quiet-button:hover,
+  .quiet-button[aria-pressed="true"] {
+    color: var(--ink);
+    text-decoration: underline;
+    text-decoration-color: var(--edge);
+    text-underline-offset: 3px;
+  }
+
+  /* ---------- code ---------- */
+  .code-block {
+    margin: 0 0 var(--s6);
+    background: var(--well);
+  }
+  .message-copy > .code-block:last-child {
+    margin-bottom: 0;
+  }
+  .code-head {
+    user-select: none;
+    display: flex;
+    align-items: center;
+    gap: var(--s6);
+    padding: var(--s1) var(--s5) 0;
+  }
+  .code-head .quiet-button,
+  .code-language {
+    color: var(--ink3);
+    font: var(--plain) var(--small) / 20px var(--sans);
+  }
+  .code-head .quiet-button:is(:hover, [aria-pressed="true"]) {
+    color: var(--ink);
+  }
+  .code-language {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .message-copy .code-block pre {
+    margin: 0;
+    padding-top: var(--s1);
+    background: none;
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--edge) transparent;
+    white-space: pre;
+    overflow-wrap: normal;
+    tab-size: 4;
+  }
+  .message-copy .code-block pre[data-wraps="true"] {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .code-done {
+    display: block;
+  }
+  .code-word {
+    color: var(--code-word);
+  }
+  .code-value {
+    color: var(--code-value);
+  }
+  .code-name {
+    color: var(--code-name);
+  }
+  .code-note {
+    color: var(--code-note);
+  }
+  .code-added {
+    color: var(--add-ink);
+  }
+  .code-removed {
+    color: var(--del-ink);
+  }
+
+  /* ---------- tables and lists of tasks ---------- */
+  .table-scroll {
+    margin: 0 0 var(--s6);
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--edge) transparent;
+  }
+  .message-copy > .table-scroll:last-child {
+    margin-bottom: 0;
+  }
+  /* As wide as its words want: what doesn't fit is a scroll away, not in tall thin cells. */
+  .message-copy .table-scroll table {
+    width: max-content;
+    margin: 0;
+    font-size: var(--text);
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+  }
+  .message-copy :is(td, th) {
+    max-width: 300px;
+    padding: var(--s3) var(--s10) var(--s3) 0;
+    overflow-wrap: break-word;
+    vertical-align: top;
+  }
+  .message-copy :is(td, th):last-child {
+    padding-right: 0;
+  }
+  .message-copy th {
+    border-bottom-color: var(--hard);
+    font-weight: var(--half);
+    white-space: nowrap;
+  }
+  .message-copy .contains-task-list {
+    padding-left: 0;
+    list-style: none;
+  }
+  .message-copy .task-list-item {
+    position: relative;
+    padding-left: var(--s10);
+  }
+  .task-box {
+    position: absolute;
+    left: 0;
+    top: 5px;
+    display: grid;
+    place-items: center;
+    width: 14px;
+    height: 14px;
+    border: var(--thin) solid var(--field);
+    color: var(--ink);
+  }
+
+  /* ---------- a message and its turn ---------- */
+  .message.user {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--s10);
+  }
+  .message.user .message-copy {
+    flex: 1 1 320px;
+    min-width: 0;
+  }
+  .message.user .message-images {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .message-aside,
+  .line-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--s6);
+  }
+  .message-aside {
+    height: 24px;
+    flex-direction: row-reverse;
+  }
+  .message-time {
+    color: var(--ink3);
+    font-size: var(--text);
+    line-height: 20px;
+    white-space: nowrap;
+  }
+  /* It comes over the end of the rule. */
+  .turn-line {
+    position: relative;
+  }
+  .line-actions .message-time {
+    z-index: 1;
+    position: absolute;
+    right: var(--s6);
+    padding: 0 var(--s4);
+    background: var(--page);
+  }
+  /* Nothing moves when it comes. */
+  @media (hover: hover) {
+    .turn:not(:hover, :focus-within) .message-time {
+      opacity: 0;
+    }
+  }
+  @media (pointer: coarse) {
+    .quiet-button {
+      min-width: 32px;
+      height: 32px;
+    }
+  }
+  /* Beside the text there is a margin, where the steps are too. */
+  @container pane (min-width: 1000px) {
+    .message-aside {
+      position: absolute;
+      top: 0;
+      left: calc(100% + var(--s12));
+    }
+  }
+
+  .edit-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--s6);
+    padding: var(--s3) 0 0;
+    color: var(--ink2);
+    font-size: var(--text);
+    line-height: 20px;
+  }
+}

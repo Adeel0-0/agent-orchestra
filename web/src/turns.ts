@@ -17,6 +17,8 @@ export type Turn = {
   /** Why the agent stopped, by its own word; undefined while nothing said so. */
   stop?: string;
   failed: boolean;
+  /** How many events it had: a turn that is over and has no more of them is as it was. */
+  seen: number;
 };
 
 /** How a turn stands: the line under it says so. Times are in seconds, and left out when
@@ -38,6 +40,7 @@ const newTurn = (key: string, prompt?: Entry, started?: number): Turn => ({
   after: [],
   started,
   failed: false,
+  seen: 0,
 });
 
 function place(turn: Turn, row: Entry) {
@@ -74,6 +77,7 @@ export function turns(
       place(all.at(-1)!, row);
     }
     const turn = all.at(-1);
+    if (turn) turn.seen++;
     if (!turn || turn.stop !== undefined) continue;
     if (event.type === "error") turn.failed = true;
     if (event.type === "turn.completed") {
@@ -83,6 +87,28 @@ export function turns(
   }
   return all;
 }
+
+/** Whether a turn that was drawn can stay as it is. Every event makes new rows for the whole
+ * conversation, so the rows themselves don't tell. One that isn't over can still change without
+ * an event of its own. */
+export const unchanged = (drawn: Turn, now: Turn): boolean =>
+  drawn === now ||
+  (drawn.key === now.key &&
+    drawn.seen === now.seen &&
+    drawn.stop !== undefined &&
+    now.stop !== undefined);
+
+/** What the agent said last, as it wrote it: the answer, without its words between steps. */
+export const answerOf = (turn: Turn): string =>
+  turn.parts
+    .map((part) =>
+      part.rest
+        .filter((row) => row.kind === "message")
+        .map((row) => row.text ?? "")
+        .join("\n\n"),
+    )
+    .filter(Boolean)
+    .at(-1) ?? "";
 
 const ENDS = new Map<string, "done" | "stopped" | "broken">([
   ["end_turn", "done"],

@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { Check, X } from "lucide-react";
-import Markdown, { type Components } from "react-markdown";
 import type { Api } from "./api";
 import { remarks } from "./runWords";
 import type { Words } from "./sessionWords";
 import { visible } from "./tools";
 import type { Run, RunMember, VerifyState } from "./types";
+import { Words as Written } from "./Words";
 
 /** What the page of a run can ask of the rest of the window. */
 export type RunContext = {
@@ -71,31 +71,11 @@ export function RunWords({
   );
 }
 
-/** What an agent wrote, as in the conversation: links open outside, and a picture is only its
- * description, because the page loads nothing from elsewhere. */
-const PARTS: Components = {
-  a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noreferrer">
-      {children}
-    </a>
-  ),
-  img: ({ alt }) => <>{alt}</>,
-};
-/** Markdown has a way to write any character by its number, so hidden ones are shown after it
- * was read, not before. */
-type Leaf = { type: string; value?: string; children?: Leaf[] };
-const showHidden = () => (tree: unknown) => {
-  const walk = (node: Leaf) => {
-    if (node.type === "text" && node.value) node.value = visible(node.value);
-    node.children?.forEach(walk);
-  };
-  walk(tree as Leaf);
-};
+/** What an agent wrote, as in the conversation. Here the user decides by it, so every hidden
+ * character is shown. */
 export const AgentWords = ({ text }: { text: string }) => (
   <div className="message-copy run-words">
-    <Markdown components={PARTS} rehypePlugins={[showHidden]}>
-      {text}
-    </Markdown>
+    <Written text={text} showAll />
   </div>
 );
 

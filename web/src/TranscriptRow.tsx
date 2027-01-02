@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import Markdown, { type Components } from "react-markdown";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Check,
   ChevronRight,
@@ -15,8 +14,11 @@ import {
 } from "lucide-react";
 import type { Api } from "./api";
 import { Approval } from "./ApprovalCard";
+import { attachment } from "./images";
 import type { Entry } from "./timeline";
+import { SentTime } from "./SentTime";
 import { describeTool, visible } from "./tools";
+import { Words } from "./Words";
 
 const ICONS = {
   read: FileText,
@@ -36,9 +38,14 @@ const STATUS: Record<string, string> = {
 const content = (input: unknown) => JSON.stringify(input, null, 2) ?? "";
 function Tool({ row }: { row: Entry }) {
   const tool = describeTool(row.name ?? "", row.input),
-    Icon = ICONS[tool.kind];
+    Icon = ICONS[tool.kind],
+    // A conversation can have hundreds of them, each with the whole output of a command.
+    [open, setOpen] = useState(false);
   return (
-    <details className={`tool-card ${row.status}`}>
+    <details
+      className={`tool-card ${row.status}`}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary>
         <span className="tool-icon">
           <Icon size={15} />
@@ -59,16 +66,18 @@ function Tool({ row }: { row: Entry }) {
         </span>
         <ChevronRight size={14} className="disclosure" />
       </summary>
-      <div className="tool-body">
-        <span className="field-caption">Input</span>
-        <pre>{content(row.input)}</pre>
-        {row.output && (
-          <>
-            <span className="field-caption">Output</span>
-            <pre>{row.output}</pre>
-          </>
-        )}
-      </div>
+      {open && (
+        <div className="tool-body">
+          <span className="field-caption">Input</span>
+          <pre>{content(row.input)}</pre>
+          {row.output && (
+            <>
+              <span className="field-caption">Output</span>
+              <pre>{row.output}</pre>
+            </>
+          )}
+        </div>
+      )}
     </details>
   );
 }
@@ -93,15 +102,6 @@ function NoticeText({ text, url }: { text: string; url?: string }) {
     </>
   );
 }
-
-/** Links leave the page alone: they open in a new tab, or the browser. */
-const LINKS: Components = {
-  a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noreferrer">
-      {children}
-    </a>
-  ),
-};
 
 /** What every row of one session needs to know. */
 export type RowContext = {
@@ -131,9 +131,15 @@ export function Usage({ row }: { row: Entry }) {
 export function TranscriptRow({
   row,
   context,
+  live = false,
+  actions,
 }: {
   row: Entry;
   context: RowContext;
+  /** It may still be written. */
+  live?: boolean;
+  /** What can be done with the message. */
+  actions?: ReactNode;
 }) {
   const { api, sid, player, agent, author, onError, onAnswered } = context;
   if (row.kind === "message")
@@ -143,8 +149,14 @@ export function TranscriptRow({
           {row.role === "user" ? "You" : author}
         </div>
         <div className="message-copy">
-          <Markdown components={LINKS}>{row.text ?? ""}</Markdown>
+          <Words text={row.text ?? ""} live={live} />
         </div>
+        {(row.at !== undefined || actions) && (
+          <div className="message-aside">
+            {row.at !== undefined && <SentTime at={row.at} />}
+            {actions}
+          </div>
+        )}
         {row.images && row.images.length > 0 && (
           <div className="message-images">
             {row.images.map((img) => (
@@ -176,7 +188,7 @@ export function TranscriptRow({
     return (
       <details className="reasoning">
         <summary>Reasoning</summary>
-        <Markdown components={LINKS}>{row.text ?? ""}</Markdown>
+        <Words text={row.text ?? ""} live={live} />
       </details>
     );
   if (row.kind === "usage")
@@ -221,10 +233,7 @@ function AttachmentImage({
     const abort = new AbortController();
     let objectUrl: string | null = null;
     api
-      .blob(
-        `/api/sessions/${encodeURIComponent(sid)}/attachments/${encodeURIComponent(name)}`,
-        abort.signal,
-      )
+      .blob(attachment(sid, name), abort.signal)
       .then((blob) => {
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);

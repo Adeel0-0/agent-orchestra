@@ -305,21 +305,23 @@
 
   /* The one mark. It stands behind the words that wait for a decision, never on a button, and
      once on the screen: on the open request, else on a question in Changes, else on the
-     request in this conversation, else on the first thing in the foot. */
-  .peek .approval-heading strong,
+     request in this conversation, else on the first thing in the foot.
+     Only what has the class can get it. With "span" or "strong" here, the browser looked at
+     every one on the page again for every letter that was typed. */
+  .peek .approval-heading .may-mark,
   .workspace[data-diff="true"]:not(:has(.peek)) .review-ask,
   .workspace:not(:has(.peek)):not([data-diff="true"]:has(.review-ask))
     :is(
       section.approval:not(.answered):not(.approval:not(.answered) ~ .approval)
         .approval-heading
-        strong,
-      .recovery-banner > strong
+        .may-mark,
+      .recovery-banner > .may-mark
     ),
   .workspace:not(
       :has(.peek, .recovery-banner, .transcript .approval:not(.answered))
     ):not([data-diff="true"]:has(.review-ask))
     .foot-need:is(.approval, .blocked)
-    > span {
+    > .may-mark {
     margin: 0 calc(-1 * var(--s4));
     padding: 0 var(--s4);
     background: var(--mark);
@@ -2269,15 +2271,15 @@
       background: ButtonText;
       color: ButtonFace;
     }
-    .peek .approval-heading strong,
+    .peek .approval-heading .may-mark,
     .workspace[data-diff="true"]:not(:has(.peek)) .review-ask,
-    .workspace:not(:has(.peek)) .transcript .approval-heading strong,
-    .workspace:not(:has(.peek)) .recovery-banner > strong,
+    .workspace:not(:has(.peek)) .transcript .approval-heading .may-mark,
+    .workspace:not(:has(.peek)) .recovery-banner > .may-mark,
     .workspace:not(
         :has(.peek, .recovery-banner, .transcript .approval:not(.answered))
       ):not([data-diff="true"]:has(.review-ask))
       .foot-need:is(.approval, .blocked)
-      > span {
+      > .may-mark {
       forced-color-adjust: none;
       background: Mark;
       color: MarkText;

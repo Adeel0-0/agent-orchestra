@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeTool, visible } from "./tools";
+import { copyable, describeTool, visible } from "./tools";
 
 describe("describeTool", () => {
   it.each([
@@ -86,5 +86,17 @@ describe("visible", () => {
     );
     expect(visible("one\r\ntwo")).toBe("one\ntwo");
     expect(visible("one\rtwo")).toBe("one\\u{d}two");
+  });
+});
+
+describe("an answer that is copied", () => {
+  it("has no hidden character that could change what is read", () => {
+    expect(copyable("rm \u202e-rf\u2066 \u200bx\u{e0041}\u0007")).toBe(
+      "rm \\u{202e}-rf\\u{2066} \\u{200b}x\\u{e0041}\\u{7}",
+    );
+  });
+  it("keeps what languages and emoji need", () => {
+    const text = "می\u200cخواهم क्\u200dष 👩\u200d💻 line\n\ttab";
+    expect(copyable(text)).toBe(text);
   });
 });

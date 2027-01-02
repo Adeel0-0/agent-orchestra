@@ -14,15 +14,7 @@ import {
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-let child: ChildProcessWithoutNullStreams,
-  url: string,
-  reviewUrl: string,
-  runUrl: string,
-  uiUrl: string,
-  imageUrl: string,
-  prUrl: string,
-  replayUrl: string,
-  project: string;
+let child: ChildProcessWithoutNullStreams, project: string;
 const fixtureErrors: string[] = [];
 // All tests run in the look that ORCHESTRA_E2E_LOOK names: "new" (when it isn't set) or "old".
 const LOOK = process.env.ORCHESTRA_E2E_LOOK ?? "new";
@@ -298,12 +290,6 @@ test.beforeEach(async ({ context }) => {
 });
 type Ready = {
   url: string;
-  review_url: string;
-  run_url: string;
-  ui_url: string;
-  image_url: string;
-  pr_url: string;
-  replay_url: string;
   project: string;
 };
 /** Starts a server of its own, on a port of its own as every start of Orchestra. */
@@ -348,6 +334,22 @@ async function startServer(): Promise<[ChildProcessWithoutNullStreams, Ready]> {
   });
   return [child, ready];
 }
+/** A one-use address of the page. It lasts a minute, so each test asks for its own. */
+const freshLink = () =>
+  new Promise<string>((yes, no) => {
+    let output = "";
+    const timer = setTimeout(() => no(new Error("No address came")), 5000);
+    const read = (chunk: Buffer) => {
+      output += chunk;
+      const match = output.match(/ORCHESTRA_E2E_LINK (.+?)\r?\n/);
+      if (!match) return;
+      clearTimeout(timer);
+      child.stdout.off("data", read);
+      yes(match[1]);
+    };
+    child.stdout.on("data", read);
+    child.stdin.write("link\n");
+  });
 async function stopServer(child: ChildProcessWithoutNullStreams | undefined) {
   if (child?.pid && child.exitCode === null && child.signalCode === null) {
     const exit = new Promise<number | null>((resolve) =>
@@ -360,18 +362,9 @@ async function stopServer(child: ChildProcessWithoutNullStreams | undefined) {
 }
 test.beforeAll(async () => {
   test.setTimeout(600000); // the first `cargo run` compiles the fixture server
-  let ready: Ready;
-  [child, ready] = await startServer();
-  ({
-    url,
-    review_url: reviewUrl,
-    run_url: runUrl,
-    ui_url: uiUrl,
-    image_url: imageUrl,
-    pr_url: prUrl,
-    replay_url: replayUrl,
-    project,
-  } = ready);
+  const [started, ready] = await startServer();
+  child = started;
+  project = ready.project;
 });
 /** The run that is open: a dialog in the old look, a page in the new one. */
 const openRun = (page: Page) =>
@@ -404,6 +397,7 @@ test("cold start, folder selection, approval, diff, model switch and themes", as
     serverSocket = ws.connectToServer();
     servers.push(serverSocket);
   });
+  const url = await freshLink();
   await page.goto(url);
   await expect(
     page.getByRole("heading", { name: "Open a project to start" }),
@@ -652,7 +646,7 @@ test("isolated session: approve an edit, commit, verify state and merge back", a
     readFileSync(join(project, "greeting.py"), "utf8").replaceAll("\r", "");
   // The first test left its edit uncommitted in the project; start clean.
   execFileSync("git", ["-C", project, "checkout", "--", "greeting.py"]);
-  await page.goto(reviewUrl);
+  await page.goto(await freshLink());
   // The project opened by the first test is remembered and selected again.
   await expect(
     page.getByText("Sample project", { exact: true }).first(),
@@ -709,7 +703,7 @@ test("runs: a race keeps one entry, a relay finishes after an approving review",
   page.on("pageerror", (error) => browserErrors.push(error.message));
   const greeting = () =>
     readFileSync(join(project, "greeting.py"), "utf8").replaceAll("\r", "");
-  await page.goto(runUrl);
+  await page.goto(await freshLink());
   await expect(
     page.getByText("Sample project", { exact: true }).first(),
   ).toBeVisible();
@@ -758,7 +752,7 @@ test("session search, slash commands and desktop notification setting", async ({
   const browserErrors: string[] = [];
   page.on("pageerror", (error) => browserErrors.push(error.message));
   await context.grantPermissions(["notifications"]);
-  await page.goto(uiUrl);
+  await page.goto(await freshLink());
   await expect(
     page.getByText("Sample project", { exact: true }).first(),
   ).toBeVisible();
@@ -1320,7 +1314,7 @@ test("paste an image into the message and see it in the transcript", async ({
     });
     return route.fulfill({ json: {} });
   });
-  await page.goto(imageUrl);
+  await page.goto(await freshLink());
   await expect(
     page.getByRole("heading", { name: "Couldn't load your workspace" }),
   ).toBeVisible();
@@ -1394,6 +1388,14 @@ test("paste an image into the message and see it in the transcript", async ({
   await expect(page.getByRole("img", { name: "Attached image 1" })).toHaveCount(
     0,
   );
+
+  // The server gets the same image again, from what it kept of the first message.
+  if (LOOK === "new") {
+    await page.getByRole("button", { name: "Try again", exact: true }).click();
+    await expect(page.getByText("I can see 1 image(s).")).toHaveCount(2);
+    await expect(shown).toHaveCount(2);
+    await expect(page.getByText("Sent again as a new message.")).toBeVisible();
+  }
 
   // The look changes in the middle of a turn: at once, and nothing is lost.
   await ways.start(page, "Change the look", { agent: "codex", enter: true });
@@ -1778,7 +1780,7 @@ test("pull request: an address changed by an agent has to be confirmed", async (
   for (const repository of [mine, other])
     git("init", "-q", "--bare", repository);
   git("-C", project, "remote", "add", "origin", mine);
-  await page.goto(prUrl);
+  await page.goto(await freshLink());
   await expect(
     page.getByText("Sample project", { exact: true }).first(),
   ).toBeVisible();
@@ -1910,7 +1912,7 @@ test("opening a long session asks for its state a few times, not once per old tu
     const after = Number(new URL(ws.url()).searchParams.get("after"));
     for (const line of old.slice(after)) ws.send(line);
   });
-  await page.goto(replayUrl);
+  await page.goto(await freshLink());
   await page.getByRole("button", { name: "Long work" }).first().click();
   await expect(page.getByText(`Answer ${turns}`)).toBeVisible();
   await page.waitForTimeout(1500); // longer than a change may wait
@@ -1941,6 +1943,193 @@ test("opening a long session asks for its state a few times, not once per old tu
       while (performance.now() < until);
     });
   await expect(page.getByText("Fix the cart")).toBeVisible();
+  expect(browserErrors).toEqual([]);
+  await page.close();
+});
+
+test("answers: code, tables, copy, edit and send again, and nothing is read twice", async ({
+  page,
+}) => {
+  const browserErrors: string[] = [];
+  page.on("pageerror", (error) => browserErrors.push(error.message));
+  const outside: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("evil.invalid")) outside.push(request.url());
+  });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  // Who reads an answer asks it for its line ends first. Nothing else of the page tells that it
+  // was read again, because the same elements come out.
+  await page.addInitScript(() => {
+    const real = String.prototype.replaceAll;
+    Object.assign(window, { reads: 0 });
+    String.prototype.replaceAll = function (...args: [never, never]) {
+      if (this.includes("The first answer"))
+        (window as unknown as { reads: number }).reads++;
+      return real.apply(this, args);
+    };
+  });
+  const reads = () =>
+    page.evaluate(() => (window as unknown as { reads: number }).reads);
+  await page.route("**/api/projects", (route) =>
+    route.fulfill({ json: [{ id: "far", path: "/far", name: "api-server" }] }),
+  );
+  const session = (id: string, title: string, player: string) => ({
+    id,
+    project_id: "far",
+    player,
+    model: null,
+    effort: null,
+    permission: "edit",
+    title,
+    status: "idle",
+    backend_session_id: null,
+    worktree: null,
+    created: 1,
+    updated: 2,
+  });
+  const sessions = [session("answers", "Answers", "codex")];
+  await page.route("**/api/projects/far/sessions", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: sessions });
+    sessions.push(session("elsewhere", "Elsewhere", "claude"));
+    return route.fulfill({ json: sessions.at(-1) });
+  });
+  await page.route("**/api/sessions/elsewhere/*", (route) =>
+    route.fulfill({ status: 404, json: { error: "none" } }),
+  );
+  const elsewhere: string[] = [];
+  await page.route("**/api/sessions/elsewhere/messages", (route) => {
+    elsewhere.push(route.request().postDataJSON().prompt);
+    return route.fulfill({ json: {} });
+  });
+  await page.routeWebSocket(/elsewhere\/events/, () => {});
+  await page.route("**/api/projects/*/runs", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.route("**/api/sessions/answers/*", (route) =>
+    route.fulfill({ status: 404, json: { error: "none" } }),
+  );
+  const sent: string[] = [];
+  await page.route("**/api/sessions/answers/messages", (route) => {
+    sent.push(route.request().postDataJSON().prompt);
+    return route.fulfill({ json: {} });
+  });
+  const fence = "```";
+  const code = 'const a = "b"; // \u202ehidden';
+  const answer = [
+    "The first answer. <b>bold</b> ![shot](https://evil.invalid/x.png)",
+    `${fence}ts\n${code}\n${fence}`,
+    "| Name | Size |\n|---|--:|\n| one | 12 |",
+    "- [x] built\n- [ ] saved",
+  ].join("\n\n");
+  let socket: WebSocketRoute | undefined,
+    seq = 0;
+  const event = (type: string, more: object = {}) =>
+    socket!.send(
+      JSON.stringify({ seq: ++seq, timestamp: 1700000000, type, ...more }),
+    );
+  await page.routeWebSocket(/answers\/events/, (ws) => {
+    socket = ws;
+    event("message.user", { text: "How?" });
+    event("tool.started", { id: "t", name: "Bash", input: { command: "ls" } });
+    event("tool.output", { id: "t", chunk: "a long output" });
+    event("tool.finished", { id: "t", ok: true });
+    event("text.delta", { text: answer });
+    event("turn.completed", { stop_reason: "end_turn" });
+  });
+  await page.goto(await freshLink());
+  const shown = page.locator(".message.assistant");
+  await expect(shown).toContainText("The first answer. <b>bold</b> shot");
+  await expect(shown.locator("img, b, input")).toHaveCount(0);
+  expect(outside).toEqual([]);
+  await expect(shown.getByRole("cell", { name: "12" })).toBeVisible();
+  await expect(
+    shown.getByRole("img", { name: "Done:", exact: true }),
+  ).toBeVisible();
+  await expect(shown.getByRole("img", { name: "Not done:" })).toBeVisible();
+  const safe = 'const a = "b"; // \\u{202e}hidden';
+  await expect(shown.locator("pre code")).toHaveText(safe);
+
+  // A tool's output is in the page only when somebody looks at it.
+  const card = page.locator(".tool-card");
+  await expect(card).toHaveCount(1);
+  await expect(page.getByText("a long output")).toHaveCount(0);
+  await card.locator("summary").click();
+  await expect(page.getByText("a long output")).toBeVisible();
+
+  const box = ways.box(page);
+  // The Changes panel can have one of its own.
+  const again = page
+    .locator(".transcript")
+    .getByRole("button", { name: "Try again" });
+  const before = await reads();
+  expect(before).toBeGreaterThan(0);
+  await box.pressSequentially("half a thought");
+  await expect(box).toHaveValue("half a thought");
+  expect(await reads(), "read again while the user writes").toBe(before);
+
+  if (LOOK === "new") {
+    await expect(shown.locator(".code-word")).toHaveText("const");
+    const clipboard = async () =>
+      // Windows gives line ends of its own.
+      (await page.evaluate(() => navigator.clipboard.readText())).replace(
+        /\r\n/g,
+        "\n",
+      );
+    await page.getByRole("button", { name: "Copy code" }).click();
+    await expect(page.getByRole("status").getByText("Copied")).toBeAttached();
+    expect(await clipboard()).toBe(safe);
+    await page.getByRole("button", { name: "Copy answer" }).click();
+    await expect.poll(clipboard).toBe(answer.replace("\u202e", "\\u{202e}"));
+
+    // The last message comes back to be changed, and the draft after it.
+    const edit = page.getByRole("button", { name: "Edit and send again" });
+    await edit.click();
+    await expect(box).toHaveValue("How?");
+    await expect(box).toBeFocused();
+    await expect(page.getByText("Your draft comes back")).toBeVisible();
+    await page.getByRole("button", { name: "Don’t change it" }).click();
+    await expect(box).toHaveValue("half a thought");
+    await edit.click();
+    await box.fill("How exactly?");
+    await edit.click(); // it is there already: what was changed stays
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue("How exactly?");
+    await box.press("Enter");
+    await expect(box).toHaveValue("half a thought");
+    await expect.poll(() => sent).toEqual(["How exactly?"]);
+  }
+
+  // The next answer comes in pieces; the one before it is left alone.
+  const started = await reads();
+  event("message.user", { text: "And then?" });
+  for (let i = 0; i < 10; i++) {
+    event("text.delta", { text: `word${i} ` });
+    await page.waitForTimeout(60); // longer than the page collects events
+  }
+  await expect(shown.last()).toContainText("word9");
+  expect(await reads(), "read again while the agent writes").toBe(started);
+  await expect(page.getByText("a long output")).toBeVisible();
+  if (LOOK === "new") {
+    await expect(again).toHaveCount(0);
+    event("error", { message: "Limit reached" });
+    event("turn.completed", { stop_reason: "error" });
+    await again.click();
+    await expect.poll(() => sent).toEqual(["How exactly?", "And then?"]);
+    await expect(box).toHaveValue("half a thought");
+
+    // Sent to another agent, in a session of its own: the draft stays with this one.
+    event("message.user", { text: "And then?" });
+    event("turn.completed", { stop_reason: "end_turn" });
+    await page.getByRole("button", { name: "Edit and send again" }).click();
+    await expect(box).toHaveValue("And then?");
+    await ways.pick(page, "Agent", "Claude Code");
+    await box.press("Enter");
+    await expect.poll(() => elsewhere).toEqual(["And then?"]);
+    await expect(box).toHaveValue("");
+    await page.getByRole("button", { name: /^Answers/ }).click();
+    await expect(box).toHaveValue("half a thought");
+  }
   expect(browserErrors).toEqual([]);
   await page.close();
 });

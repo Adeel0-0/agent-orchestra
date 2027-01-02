@@ -120,7 +120,7 @@ export function Foot({
           onClick={() => open(first)}
         >
           <Mark kind={first.kind} />
-          <span>{needWords(first)}</span>
+          <span className="may-mark">{needWords(first)}</span>
           <kbd aria-hidden="true">F8</kbd>
         </button>
       ) : (

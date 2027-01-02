@@ -30,6 +30,8 @@ export type Entry = {
   data?: StreamEvent;
   /** When a tool started and ended, in seconds. */
   from?: number;
+  /** When the user sent a message, in seconds. */
+  at?: number;
   until?: number;
 };
 export function mergeEvents(
@@ -84,6 +86,7 @@ export function timeline(events: StreamEvent[]): Entry[] {
         key,
         kind: "message",
         role: "user",
+        at: moment(e),
         text: String(e.text ?? ""),
         images: Array.isArray(e.images)
           ? (e.images as { name: string; media_type: string }[])

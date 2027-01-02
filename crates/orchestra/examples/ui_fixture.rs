@@ -3,8 +3,9 @@
 //! `internal/app/uifixture` (Go), which the tests start unless `ORCHESTRA_E2E_FIXTURE` names
 //! this program. As an example, it is never built into a release.
 //!
-//! It prints one `ORCHESTRA_E2E_READY` line with one-use addresses, one per test, and stops when
-//! a line arrives on stdin or stdin closes. What the server logs goes to stderr, which the tests
+//! It prints one `ORCHESTRA_E2E_READY` line with a one-use address. For each line `link` on stdin
+//! it prints another one (`ORCHESTRA_E2E_LINK`), because they last a minute at most and the tests
+//! take longer. It stops at any other line, or when stdin closes. What the server logs goes to stderr, which the tests
 //! treat as a failure.
 //!
 //! It starts itself again with the environment that Go's fixture gives itself: a made-up `gh`
@@ -16,10 +17,9 @@ use std::io::{self, BufRead as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use orchestra::app::server::{Running, reserve_listener, start};
-use orchestra::app::{App, AppConfig, PlayerHealth, Web};
+use orchestra::app::{App, AppConfig, BOOTSTRAP_TTL, PlayerHealth, Web};
 use orchestra::gojson::{self, Value};
 use orchestra::players::offer::OfferedModel;
 use orchestra::players::{
@@ -32,19 +32,6 @@ type Failure = Box<dyn Error>;
 
 /// Set in the second process: the folder that holds everything.
 const ROOT: &str = "ORCHESTRA_E2E_ROOT";
-/// How long the one-use addresses last.
-const LINK_TTL: Duration = Duration::from_secs(120);
-/// The addresses in the ready line, one per browser test.
-const LINKS: [&str; 7] = [
-    "url",
-    "review_url",
-    "run_url",
-    "ui_url",
-    "image_url",
-    "pr_url",
-    "replay_url",
-];
-
 fn main() -> ExitCode {
     let done = match std::env::var_os(ROOT) {
         Some(root) => serve(Path::new(&root)).map(|()| 0),
@@ -160,20 +147,29 @@ fn serve(root: &Path) -> Result<(), Failure> {
     let ready = ready_line(&running, &project)?;
     writeln!(io::stdout(), "ORCHESTRA_E2E_READY {ready}")?;
 
-    io::stdin().lock().read_line(&mut String::new())?;
+    for line in io::stdin().lock().lines() {
+        if line? != "link" {
+            break;
+        }
+        writeln!(io::stdout(), "ORCHESTRA_E2E_LINK {}", link(&running)?)?;
+    }
     let stopped = running.stop();
     // Here too: the first process may have been killed.
     let _ = std::fs::remove_dir_all(root);
     Ok(stopped?)
 }
 
+/// A one-use address of the page.
+fn link(running: &Running) -> Result<String, Failure> {
+    let nonce = running.app().bootstrap().issue(BOOTSTRAP_TTL)?;
+    Ok(format!("{}/#bootstrap={nonce}", running.origin()))
+}
+
 fn ready_line(running: &Running, project: &str) -> Result<String, Failure> {
-    let mut line = BTreeMap::from([("project".to_owned(), text(project))]);
-    for name in LINKS {
-        let nonce = running.app().bootstrap().issue(LINK_TTL)?;
-        let link = format!("{}/#bootstrap={nonce}", running.origin());
-        line.insert(name.to_owned(), Value::String(link));
-    }
+    let line = BTreeMap::from([
+        ("project".to_owned(), text(project)),
+        ("url".to_owned(), Value::String(link(running)?)),
+    ]);
     let mut json = String::new();
     gojson::encode(&Value::Object(line), &mut json).map_err(|err| err.to_string())?;
     Ok(json)

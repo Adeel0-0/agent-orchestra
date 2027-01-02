@@ -39,6 +39,14 @@ change holds from the next message, and the conversation shows from where on. A 
 on as it began. If the server refuses a change, the message isn't sent, and queued messages wait
 until you send them. Only another agent starts a new session.
 
+**Answers:** code has its language, colours, **Copy**, and **Wrap lines** when a line is long;
+the line under a finished turn has **Copy** for the agent's last words as Markdown. **Try again**
+sends your last message once more, with its pictures. **Edit and send again** puts it into the
+message box first; a draft that was there comes back after sending. Both make a new message:
+what the agent did before stays. Point at a turn to see its times. Agents' words are never run
+as HTML and load nothing from elsewhere; hidden characters in code are shown, and copied as
+shown. The old look draws tables and code, without the buttons.
+
 **Needs you** in the sidebar and the line under the conversation list what waits in every
 project: requests first, then blocked, failed and finished work. The page asks the server for
 it every 3 seconds while an agent works, else every 20, and when the window gets the focus.

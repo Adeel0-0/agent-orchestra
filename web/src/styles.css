@@ -2284,3 +2284,32 @@ kbd {
 .composer-buttons {
   display: contents;
 }
+
+/* Only for a screen reader. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.table-scroll {
+  overflow-x: auto;
+}
+.task-box::before {
+  content: "☐ ";
+}
+.task-box:has(svg)::before {
+  content: "☑ ";
+}
+.task-box svg,
+:root:not([data-look="new"]) .message-aside {
+  display: none;
+}
+:root[data-look="new"] .task-box::before {
+  content: none;
+}
+:root[data-look="new"] .task-box svg {
+  display: block;
+}

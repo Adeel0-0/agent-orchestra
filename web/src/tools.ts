@@ -79,3 +79,8 @@ export const visible = (text: string) =>
       /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/gu,
       (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`,
     );
+
+/** An answer as it goes to the clipboard, and from there maybe into a terminal. Like `visible`,
+ * but joiners and marks of direction stay: Persian, Hindi and many emoji are made with them. */
+export const copyable = (text: string) =>
+  text.replace(/[^\u00ad\u200c-\u200f]+/g, visible);

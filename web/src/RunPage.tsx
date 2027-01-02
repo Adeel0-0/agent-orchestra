@@ -60,7 +60,9 @@ function Asking({
       aria-describedby={textId}
       tabIndex={-1}
     >
-      <strong id={titleId}>{question.title}</strong>
+      <strong id={titleId} className="may-mark">
+        {question.title}
+      </strong>
       <div id={textId}>
         {question.warnings?.map((warning) => (
           <p key={warning} className="run-warning">
