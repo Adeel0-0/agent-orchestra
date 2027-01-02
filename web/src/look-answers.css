@@ -207,6 +207,13 @@
     padding: 0 var(--s4);
     background: var(--page);
   }
+  /* In a narrow column there is no rule to cover, only the buttons: it has a place of its own. */
+  @container pane (width < 640px) {
+    .line-actions .message-time {
+      position: static;
+      padding: 0;
+    }
+  }
   /* Nothing moves when it comes. */
   @media (hover: hover) {
     .turn:not(:hover, :focus-within) .message-time {

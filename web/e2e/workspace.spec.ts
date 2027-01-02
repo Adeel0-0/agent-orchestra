@@ -257,19 +257,22 @@ async function changeDuringAConversation(page: Page) {
   await look(false);
   await expect(access).toHaveAccessibleName("Access: Edit");
   await deny.click();
-  await expect(deny).toHaveCount(0);
+  // The server refuses a change until the turn is over, which takes a moment on a busy computer.
+  await expect(page.locator(".turn-line").last()).toHaveClass(/\bdone\b/);
 
   // Another window changes the session: this one shows it at once.
-  await page.evaluate(
+  const answered = await page.evaluate(
     async ([url, authorization]) => {
-      await fetch(url, {
+      const response = await fetch(url, {
         method: "PATCH",
         headers: { authorization, "Content-Type": "application/json" },
         body: JSON.stringify({ permission: "read-only" }),
       });
+      return `${response.status} ${await response.text()}`;
     },
     [sessionAt, key],
   );
+  expect(answered).toMatch(/^200 /);
   await expect(note("From here on: access Read only.")).toBeVisible();
   await expect(access).toHaveAccessibleName("Access: Read only");
   expect(patches).toEqual([{ permission: "read-only" }]);
