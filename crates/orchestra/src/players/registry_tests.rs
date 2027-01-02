@@ -129,6 +129,46 @@ fn check_health_override() {
     assert!(h.ready() && h.id == "openrouter", "{h:?}");
 }
 
+/// The checks run at the same time, so a slow agent doesn't hold up the others, and the
+/// results keep the players' order, whichever ends first.
+#[test]
+fn checks_run_together_and_keep_their_order() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static STARTED: AtomicUsize = AtomicUsize::new(0);
+    /// Ready if all three checks were under way at once.
+    fn meet(id: &str, pause: u64) -> Health {
+        STARTED.fetch_add(1, Ordering::SeqCst);
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while STARTED.load(Ordering::SeqCst) < 3 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        std::thread::sleep(Duration::from_millis(pause));
+        Health {
+            id: id.into(),
+            path: "x".into(),
+            logged_in: Some(STARTED.load(Ordering::SeqCst) == 3),
+            ..Health::default()
+        }
+    }
+    let checks: [fn() -> Health; 3] = [
+        || meet("slowest", 60),
+        || meet("slower", 30),
+        || meet("fast", 0),
+    ];
+    let begun = std::time::Instant::now();
+    let found = check_each(&checks.map(|health| Spec {
+        health: Some(health),
+        ..fake_spec("", None)
+    }));
+    let ids: Vec<&str> = found.iter().map(|h| h.id.as_str()).collect();
+    assert_eq!(ids, ["slowest", "slower", "fast"]);
+    assert!(
+        begun.elapsed() < Duration::from_secs(5),
+        "one after another"
+    );
+    assert!(found.iter().all(Health::ready), "{found:?}");
+}
+
 /// Writes an executable that prints a version for `--version` and `login_output` for
 /// anything else (Go: `writeFakeCLI`). Go puts it on a `PATH` of its own; Rust tests
 /// can't change the environment safely, so the spec names its full path instead, which

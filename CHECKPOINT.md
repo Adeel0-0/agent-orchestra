@@ -1807,3 +1807,10 @@ Combined from the uncommitted entry "Rust migration — started 2026-11-29" in w
 - **Also:** a transcript that can't be repaired no longer keeps the app from starting after a crash; it is a warning.
 - **Known:** a damaged transcript of a session that nobody uses stays damaged on the disk until it is opened.
 - **Next:** 1.6 (agent checks at the same time), then 1.8 (join text pieces), if it stays simple.
+
+## 2027-01-02 Claude: phase 1, part B, 1.6 (agent checks at the same time)
+
+- **Status / writer:** 1.5 is merged (#101). This part is done; writer Claude (cloud session, Linux). Branch `claude/phase-1-repair-speed-6055f0-03aju3`, on `f8eba0b`.
+- **Change:** `registry::check_all` runs every agent's check on a thread of its own; the results keep their order. It is used by the app and by `orchestra doctor`.
+- **Measured** with made-up agents that take 1 s for each command: `orchestra doctor` 5.1 s before, 2.0 s now. It takes as long as the slowest agent.
+- **Next:** 1.8 (join text pieces), if it stays simple.
