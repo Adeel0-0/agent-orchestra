@@ -63,6 +63,7 @@ export function Menu({
   disabled,
   button,
   opened,
+  icon,
   children,
 }: {
   /** What is chosen here, for the accessible name: "Model". */
@@ -74,6 +75,8 @@ export function Menu({
   disabled?: boolean;
   button?: RefObject<HTMLElement | null>;
   opened?: () => void;
+  /** Instead of the text, for a menu of things to do. */
+  icon?: ReactNode;
   children: (close: () => void) => ReactNode;
 }) {
   const own = useRef<HTMLButtonElement>(null),
@@ -155,7 +158,9 @@ export function Menu({
           own.current = element;
           if (button) button.current = element;
         }}
-        className={strong ? "menu-button strong" : "menu-button"}
+        className={
+          icon ? "menu-dots" : strong ? "menu-button strong" : "menu-button"
+        }
         aria-label={`${label}: ${text}`}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -163,7 +168,7 @@ export function Menu({
         disabled={disabled}
         popoverTarget={id}
       >
-        <span>{text}</span>
+        {icon ?? <span>{text}</span>}
       </button>
       <div
         id={id}

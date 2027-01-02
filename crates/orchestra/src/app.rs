@@ -396,7 +396,11 @@ impl App {
                     Route::Bootstrap => self.exchange(&call, body, resp).await,
                     Route::Players => self.players(resp).await,
                     Route::PlayerOptions(id) => self.player_options(&call, id, resp).await,
+                    Route::Session(sid) if call.method == "DELETE" => {
+                        self.delete_session(sid, resp).await
+                    }
                     Route::Session(sid) => self.change_session(&call, sid, body, resp).await,
+                    Route::Project(pid) => self.remove_project(pid, resp).await,
                     Route::Projects => self.projects(&call, body, resp).await,
                     Route::ProjectSessions(pid) => self.sessions(&call, pid, body, resp).await,
                     Route::ProjectSearch(pid) => self.search(&call, pid, resp).await,

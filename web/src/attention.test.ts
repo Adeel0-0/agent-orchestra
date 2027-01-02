@@ -22,6 +22,7 @@ const session = (id: string, status: string, updated = 1): Session => ({
   worktree: null,
   created: 0,
   updated,
+  archived: false,
 });
 const run = (id: string, status: string, members: string[] = []): Run =>
   ({

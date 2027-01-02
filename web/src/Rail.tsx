@@ -11,6 +11,7 @@ import type { Need } from "./attention";
 import { shortcut } from "./composer";
 import { useNewLook } from "./look";
 import { NeedsList } from "./Needs";
+import { RowMenu } from "./RowMenu";
 import type { Project } from "./types";
 
 /** A command at the top of the sidebar, with its keys. */
@@ -38,6 +39,37 @@ function Command({
   );
 }
 
+/** A project with its menu. In the old look it is only the project. */
+function ProjectRow({
+  project,
+  noRemoval,
+  remove,
+  children,
+}: {
+  project: Project;
+  noRemoval: () => string;
+  remove: () => void;
+  children: ReactNode;
+}) {
+  if (!useNewLook()) return children;
+  return (
+    <RowMenu
+      label={project.name}
+      actions={[
+        {
+          name: "Remove from the list",
+          about:
+            "The folder and its sessions stay. Open the folder again to get them back.",
+          not: noRemoval(),
+          act: remove,
+        },
+      ]}
+    >
+      {children}
+    </RowMenu>
+  );
+}
+
 /** The sidebar: commands, what needs the user, and the projects with their sessions. */
 export function Rail({
   projects,
@@ -60,6 +92,8 @@ export function Rail({
   findProject,
   refreshAgents,
   openSettings,
+  noRemoval,
+  removeProject,
   children,
 }: {
   projects: readonly Project[];
@@ -86,6 +120,9 @@ export function Rail({
   findProject: () => void;
   refreshAgents: () => void;
   openSettings: () => void;
+  /** Why a project can't leave the list now; empty when it can. */
+  noRemoval: (id: string) => string;
+  removeProject: (project: Project) => void;
   /** The sessions of the open project. */
   children: ReactNode;
 }) {
@@ -158,15 +195,21 @@ export function Rail({
         ) : (
           projects.map((item) => (
             <div className="project-group" key={item.id}>
-              <button
-                className={`project-item ${item.id === projectId ? "selected" : ""}`}
-                onClick={() => openProject(item.id)}
-                title={item.path}
+              <ProjectRow
+                project={item}
+                noRemoval={() => noRemoval(item.id)}
+                remove={() => removeProject(item)}
               >
-                <FolderOpen size={15} />
-                <span>{item.name}</span>
-                <ChevronDown size={13} />
-              </button>
+                <button
+                  className={`project-item ${item.id === projectId ? "selected" : ""}`}
+                  onClick={() => openProject(item.id)}
+                  title={item.path}
+                >
+                  <FolderOpen size={15} />
+                  <span>{item.name}</span>
+                  <ChevronDown size={13} />
+                </button>
+              </ProjectRow>
               {isNew && item.id === projectId && (
                 <p className="project-path">{item.path}</p>
               )}

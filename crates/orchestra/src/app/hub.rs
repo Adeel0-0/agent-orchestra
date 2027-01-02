@@ -198,6 +198,19 @@ impl Hub {
         Ok(())
     }
 
+    /// Deletes a session ([`Store::delete_session`]) and lets go of who follows it. It blocks.
+    pub(crate) fn delete_session(&self, store: &SharedStore, sid: &str) -> Result<(), ApiError> {
+        // No event of it is on its way while it goes.
+        let _one = lock(&self.publishing);
+        with_store(store, |store| store.delete_session(sid))?;
+        if let Some(subs) = lock(&self.state).subs.remove(sid) {
+            for queue in subs.values() {
+                queue.drop_subscriber();
+            }
+        }
+        Ok(())
+    }
+
     /// Queues a journaled record for every subscriber; the publishing lock is held.
     fn deliver(&self, sid: &str, rec: Record) -> Record {
         let rec = Arc::new(rec);

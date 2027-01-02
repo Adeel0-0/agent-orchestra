@@ -187,7 +187,7 @@ pub(crate) fn is_plain_dir(path: &Path) -> bool {
 
 impl Store {
     /// Go's `attachmentFolder`.
-    fn attachment_folder(&self, sid: &str) -> PathBuf {
+    pub(super) fn attachment_folder(&self, sid: &str) -> PathBuf {
         self.root.join(ATTACHMENTS_DIR).join(sid)
     }
 

@@ -186,6 +186,20 @@
   .turn-line {
     position: relative;
   }
+  /* In a narrow column the count of tokens gets shorter, not the words about the end. */
+  .turn-line:not(.open) > .line-words {
+    flex: none;
+    white-space: nowrap;
+  }
+  .line-usage {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .line-actions {
+    flex: none;
+  }
   .line-actions .message-time {
     z-index: 1;
     position: absolute;

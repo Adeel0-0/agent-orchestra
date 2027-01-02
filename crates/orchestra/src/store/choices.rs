@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use rusqlite::params;
 
 use super::projects::{py_len, py_strip};
+use super::remove::{check_archived, set_archived};
 use super::{PERMISSION_MODES, Record, Session, Store, StoreError};
 use crate::gojson::Value;
 
@@ -116,11 +117,12 @@ pub struct SessionChange {
     effort: Option<Option<String>>,
     permission: Option<String>,
     title: Option<String>,
+    archived: Option<bool>,
 }
 
 impl SessionChange {
     /// The keys of the JSON object that [`SessionChange::parse`] reads.
-    pub const KEYS: [&'static str; 4] = ["model", "effort", "permission", "title"];
+    pub const KEYS: [&'static str; 5] = ["model", "effort", "permission", "title", "archived"];
 
     /// Checks the JSON values sent for a session of `player`.
     ///
@@ -147,10 +149,14 @@ impl SessionChange {
                 Some(value) => Some(check_new_title(value)?.to_owned()),
                 None => None,
             },
+            archived: match sent.get("archived") {
+                Some(value) => Some(check_archived(value)?),
+                None => None,
+            },
         };
         if change == Self::default() {
             return Err(StoreError::Request(
-                "Send at least one of model, effort, permission and title",
+                "Send at least one of model, effort, permission, title and archived",
             ));
         }
         Ok(change)
@@ -163,6 +169,7 @@ impl SessionChange {
         self.effort = self.effort.filter(|effort| *effort != session.effort);
         self.permission = self.permission.filter(|mode| *mode != session.permission);
         self.title = self.title.filter(|title| *title != session.title);
+        self.archived = self.archived.filter(|on| *on != session.archived);
         self
     }
 
@@ -170,6 +177,12 @@ impl SessionChange {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether the session would leave the list.
+    #[must_use]
+    pub fn archives(&self) -> bool {
+        self.archived == Some(true)
     }
 
     /// Whether more than the title would change: that needs a session without a turn.
@@ -187,6 +200,7 @@ impl SessionChange {
             ("effort", self.effort.as_ref().map(nullable)),
             ("permission", self.permission.as_ref().map(text)),
             ("title", self.title.as_ref().map(text)),
+            ("archived", self.archived.map(Value::Bool)),
             ("type", Some(Value::String(SESSION_CHANGED.to_owned()))),
         ]
         .into_iter()
@@ -225,6 +239,9 @@ impl Store {
                     sid
                 ],
             )?;
+            if let Some(archived) = change.archived {
+                set_archived(tx, sid, archived)?;
+            }
             if change.model.is_none() && change.effort.is_none() {
                 return Ok(());
             }

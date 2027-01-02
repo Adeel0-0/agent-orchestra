@@ -884,6 +884,7 @@ mod gitsettings;
 mod hold;
 mod isolated;
 mod jobs;
+mod remove;
 mod review;
 mod runs;
 mod turn;

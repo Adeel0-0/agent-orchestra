@@ -11,6 +11,7 @@ pub(crate) enum Route<'a> {
     Players,
     Projects,
     Settings,
+    Project(&'a [u8]),
     ProjectSessions(&'a [u8]),
     ProjectSearch(&'a [u8]),
     ProjectRuns(&'a [u8]),
@@ -59,6 +60,9 @@ pub(crate) fn match_route(path: &[u8], websocket: bool, web: bool) -> Route<'_> 
         b"/api/projects" => return Route::Projects,
         b"/api/settings" => return Route::Settings,
         _ => {}
+    }
+    if api(3, b"projects") {
+        return Route::Project(parts[2]);
     }
     if api(4, b"projects") {
         match parts[3] {
@@ -134,7 +138,8 @@ impl Route<'_> {
             | Route::ProjectRuns(_)
             | Route::SessionReview(_) => &["GET", "POST"],
             Route::Settings => &["GET", "PUT"],
-            Route::Session(_) => &["PATCH"],
+            Route::Session(_) => &["PATCH", "DELETE"],
+            Route::Project(_) => &["DELETE"],
             Route::Events(_) | Route::WebSocketElsewhere | Route::NotFound => &[],
         }
     }

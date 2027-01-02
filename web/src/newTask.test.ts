@@ -138,6 +138,7 @@ describe("what will be in the way", () => {
     worktree: null,
     created: 0,
     updated: 0,
+    archived: false,
     ...o,
   });
   const run = (status: string) =>

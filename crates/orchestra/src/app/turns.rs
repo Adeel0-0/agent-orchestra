@@ -97,8 +97,34 @@ impl App {
         Ok(())
     }
 
+    /// `DELETE /api/sessions/<sid>`: for good, with its transcript and its pictures.
+    pub(super) async fn delete_session(
+        &self,
+        sid: &[u8],
+        resp: &mut Response,
+    ) -> Result<(), ApiError> {
+        let sid = path_id(sid);
+        let manager = Arc::clone(&self.inner.manager);
+        blocking(move || manager.delete_session(&sid)).await??;
+        write_json(resp, 200, "{}".to_owned());
+        Ok(())
+    }
+
+    /// `DELETE /api/projects/<pid>`: out of the list. Nothing of it is deleted.
+    pub(super) async fn remove_project(
+        &self,
+        pid: &[u8],
+        resp: &mut Response,
+    ) -> Result<(), ApiError> {
+        let pid = path_id(pid);
+        let manager = Arc::clone(&self.inner.manager);
+        blocking(move || manager.remove_project(&pid)).await??;
+        write_json(resp, 200, "{}".to_owned());
+        Ok(())
+    }
+
     /// `PATCH /api/sessions/<sid>`: another model, effort or access from the next turn on,
-    /// or another title. The answer is the session.
+    /// another title, or out of the list and back. The answer is the session.
     pub(super) async fn change_session(
         &self,
         call: &Call<'_>,

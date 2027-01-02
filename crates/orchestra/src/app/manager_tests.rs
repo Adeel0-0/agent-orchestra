@@ -76,6 +76,9 @@ mod permission;
 #[path = "manager/change_tests.rs"]
 mod change;
 
+#[path = "manager/remove_tests.rs"]
+mod remove;
+
 type CustomSend =
     Box<dyn Fn(&Context, &str, players::Emit<'_>) -> Result<(), SendError> + Send + Sync>;
 type OnAnswer = Arc<dyn Fn(&str) -> Result<(), PermissionError> + Send + Sync>;
